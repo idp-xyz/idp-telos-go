@@ -6,7 +6,7 @@ contracts:
   idp.telos.cmi: 1.7.0
   idp.telos.host: 1.13.0
   idp.telos.mcp: 1.4.0
-  idp.telos.workspace: 1.4.0
+  idp.telos.workspace: 1.5.0
 components:
 - name: idp-mcp
   repository: idp-xyz/idp-mcp
@@ -47,14 +47,14 @@ components:
     id: sha256:312d5074f229ce53018712831be95d3d1f72653e1c2a20ac27db7c8ec7d63bc9
 - name: idp-workspace
   repository: idp-xyz/idp-workspace
-  commit: 032c65c3006a52cea062eb5d5777900942c7ebc6
+  commit: b695f77a053144d0b4f9c1ac024fd217f2d08615
   clean: true
   contract:
     namespace: idp.telos.workspace
-    version: 1.4.0
+    version: 1.5.0
   image:
     reference: idp-workspace:dev
-    id: sha256:58708b3db93141413909e7a7e6508c65fde93cd211ab74161b9f07e92b40f965
+    id: sha256:63c6ddb7b544e34efb3c9359265f6aeac2b3d33b6b6b4120b5668bbd822c9cd3
 - name: idp-sandbox
   repository: idp-xyz/idp-sandbox
   commit: 902d4399aca53e9c6238f23d6fa222bddc910ace
