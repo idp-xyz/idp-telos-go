@@ -20,7 +20,7 @@ components:
     id: sha256:1bbffa4e8ea848c78963ec075fa63e95da88a555d160ececcc4910087ead8a73
 - name: idp-host
   repository: idp-xyz/idp-host
-  commit: a82fc3bad89a8a8491a133acfa3ef7ece2b404eb
+  commit: ccdf4806c63e8f27846c441eb93741d801c3de42
   clean: true
   contract:
     namespace: idp.telos.host
