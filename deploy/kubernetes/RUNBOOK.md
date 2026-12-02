@@ -570,3 +570,13 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 | idp-host 契约 `idp.telos.host` 1.13.0（只做新增） | `sources[].n` 是 HOST 在这条线程里的编号，idp-web 原来的编号在新字段 `webN`；知识来源在新数组 `knowledgeSources`；新字段 `unlistedCitations`（编号有效、但不在这次运行的清单里） | 运行的表示与 `idp.host/run.sources` 事件 | Workspace 现在只读 `sources`，知识来源和 `unlistedCitations` 暂时不显示；做 Workspace 的引用界面时按 `n` 合并两个清单 |
 | 子运行的网关凭证改为引用根运行 | 子运行不再各存一份网关凭证与刷新令牌，`credential_ref` 指向根运行；续期单飞（租约加比对写回），与 CMI 凭证同一套实现 | 迁移之前创建、还在跑的子运行保留自己那份 | 无需操作 |
 | 验收 | 新路径 P4（混合知识与联网、同线程追问、并行委派给子代理），只在 compose 上跑；M5、P3 的预期按 HOST 编号更新 | `tests/paths.yaml` | 无需操作 |
+
+## 升级须知（CMI 投影的 BOM，2026-12-01）
+
+从引用编号统一的 BOM 升到这个 BOM：**擦除在自己的事务里撤下被擦除对象排队的投影事件，投影与补算分成两个循环**（idp-cmi ADR-0001 D79）。
+
+| 组件 | 变了什么 | 怎么看出来 | 怎么处理 |
+|---|---|---|---|
+| idp-cmi 迁移 0020 | `projection_events` 增 `processed_reason`（`erased` 表示因擦除撤下，空表示由投影处理）；一次性把已经擦除、还在排队的对象的事件标为撤下 | 升级后投影落后指标（`ProjectionLag`、按类别的积压）不再把这些事件算进去，数值可能一下子变小 | 无需操作；回填在迁移事务里跑，只扫未处理的事件，通常很快 |
+| idp-cmi 投影与补算分开 | 两个循环各自按 `embedding.backfill` 的间隔跑（缺省 30 秒，上限仍是 200 与 100）；慢的补算不再挡住新事件的投影；补算写块向量时要求块里还是它算过的那段文字，并且没有当前模型的向量 | 日志里投影与补算各自打印 | 无需操作 |
+| 验收 P2g | 擦除请求一返回，被擦除对象没有未处理的投影事件（两种嵌入方式都要求）；之后没有任何向量 | `tests/paths.yaml` | 无需操作 |
