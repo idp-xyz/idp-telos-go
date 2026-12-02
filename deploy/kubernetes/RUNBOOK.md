@@ -602,3 +602,21 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 | 擦除 | 擦除请求立即返回（本地真实嵌入实测 0.11 秒，排队的 145 条被擦对象事件全部撤下） | 擦除请求不再挂住 | 无需操作；之前挂住的擦除请求在升级后会正常完成 |
 | 补算 | 同样不跨嵌入调用开事务；写回时还要求文档没被擦除、仍是现行或已被取代 | — | 旧版本里，补算等嵌入时被擦除的文档仍可能拿到向量；升级后不会，擦除的清除（purge）也会清掉 |
 | 平台验收 | P2g 打印擦除请求本身的耗时 | — | 无需操作 |
+
+## 升级须知（知识库 KB5 的 BOM：去重、压缩包导入、报错、"我的知识库"与管理页，草稿，2026-12-02）
+
+从 CMI 投影修正的 BOM 升到这个 BOM：**同一个知识库里内容相同的原件只入一份；成员可以导入 zip、对出处报错、看文档大纲；Workspace 有"我的知识库"、"知识库管理"与文档页，回答里的引用可以"打开"到原件的那一处**（idp-cmi ADR-0001 D81 与它的补充，idp-workspace D35–D36，idp-host 契约 1.14.0，约定 `docs/adr/kb5-api.md`）。
+
+**升级顺序：HOST → CMI → Workspace。** HOST 先升（契约 1.14.0 只多一个可选字段 `knowledgeSources[].locator`，旧的 CMI 与 Workspace 不受影响）；再升 CMI（迁移 0022，见下）；最后升 Workspace（它钉住 HOST 1.14.0 与 CMI 1.8.0，调用 CMI 的新路由，CMI 还是旧版时这些页面是 404）。
+
+| 组件 | 变了什么 | 怎么看出来 | 怎么处理 |
+|---|---|---|---|
+| **idp-cmi 的内存，必须在升级时一起调**（pod 限制不升会被 OOM 杀死） | 导入要把压缩包整个放进内存：一个任务拿 2 倍压缩包加 100 MiB，接收中的压缩包另有一份预算。部署里写明：`GOMEMLIMIT=1300MiB`、`IDP_CMI_IMPORT_MEMORY_BYTES=536870912`（导入任务的预算）、`IDP_CMI_IMPORT_UPLOAD_BYTES=268435456`（同时在接收的压缩包的预算，一个租户至多占一半，即 128 MiB）。容器限制 **1.5 GiB**（Kubernetes 清单已是 `requests.memory: 512Mi`、`limits.memory: 1.5Gi`；compose 是 `mem_limit: 1536m`）。最坏的叠加：接收中的压缩包（256 MiB）、一个导入任务（至多 512 MiB）、接收中的原件（256 MiB）、服务自己的堆（不到 250 MiB） | 限制没升时：CMI 在导入进行中被 `OOMKilled`，导入任务重启后接着做，但上传中的请求失败；`kubectl describe pod` 里是 `Reason: OOMKilled` | **先把 pod 的内存限制升到 1.5Gi，再放开导入。** 自己的清单（不是用本仓库的 overlay）要同时设上面三个环境变量；`GOMEMLIMIT` 必须低于限制。节点要多留 1 GiB 的余量（限制不是请求：调度按 512Mi，最坏时多占 1 GiB）。`tools/k8s_check.py --full` 检查完整 overlay 里的这三项 |
+| **idp-cmi 迁移 0022** | 新表 `knowledge_aliases`（别名）、`knowledge_reports`（报错）、`knowledge_imports` 与 `knowledge_import_entries`（导入任务与条目），都有行级安全；文档版本的状态增 `duplicate`、`orphaned` | 启动时自动迁移，不用停机；全是新表，没有回填 | 无需操作 |
+| 新的文档状态 | `duplicate`：别名占位（没有文字、没有原件、不进索引、不计配额，撤回它就是删除这个别名）；`orphaned`：它对上的那份文档不在了（`duplicateOf.reason`：`withdrawn`、`expired`、`erased`、`failed`、`replaced`）。**只有读得到、ACL 与敏感级别都相同的规范版本才会被当作"相同"**；跨库不去重 | 文档列表、文档页与契约 `idp.telos.cmi` 1.8.0 | 消费者（自己写的客户端）要认得这两个状态；不认得的当作"没有文字"。**同一个库里把同样的字节存两次，第二份现在是别名**：依赖"存两份"的脚本要改 |
+| **导入的上限** | 压缩包至多 **128 MiB**，请求必须带 `Content-Length`（没有是 411，超过是 413，都在读请求体之前回答）；每个发起人同时至多 3 个导入，每个租户 10 个，租户里排队的压缩包合计至多 1 GiB（超出是 429 `IMPORT_LIMIT`）；每个条目至多 50 MiB、压缩比至多 100，一个包至多 1000 个条目；条目名必须干净（NFC，没有控制与双向字符、盘符、`..`，至多 1024 字节）；一个任务至多 2 小时加每个条目 5 分钟 | 导入状态 `GET /v1/knowledge/imports/{id}`（分页：`after`、`limit`、`next`），整包被拒时 `status: failed` 与 `error` | 前面的反向代理要允许 128 MiB 的请求体和 5 分钟的传输时间；Workspace 自己在问 CMI 之前也拒绝超限的包 |
+| **对象存储的前缀 `kb-import/` 归导入任务专用** | 压缩包在导入期间放在原件那个桶的 `kb-import/` 下（键的最后一段是任务编号），任务结束（成功、失败或被擦除）就删；CMI 的清扫任务删除没有对应任务行的、超过一小时的对象 | 桶里 `kb-import/` 下只在导入期间有对象 | **不要往这个前缀放别的东西**（清扫会删）；桶的生命周期规则不要作用到它（对象要活到任务结束）；备份与异地复制可以排除它（只是临时暂存）；原件的键不受影响 |
+| 报错 | `POST /v1/knowledge/documents/{id}/reports`（看得到文档的成员），`GET /v1/knowledge/reports`，`POST .../resolve`；每个报错人每小时 20 个；文字是报错人的个人数据，主体擦除时清掉 | 429 `RATE_LIMITED` | 负责人与库的管理者在 Workspace 的收件箱"知识库报错"里实时看到（Workspace 不另存） |
+| 原件下载的响应头 | `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`（CMI）；Workspace 的下载路由另设自己的（`default-src 'none'; sandbox`） | 浏览器保存文件而不是在页面里打开 | 前面的代理不要去掉这些头 |
+| idp-workspace 契约 `idp.telos.workspace` 1.6.0、HOST 契约 `idp.telos.host` 1.14.0、CMI 契约 `idp.telos.cmi` 1.8.0（都只做新增） | 见各自的 CHANGELOG | `idp-contracts` 已发布 | 无需操作 |
+| 验收 | 新路径 **P5**（经 Workspace 的路由，以成员的身份：上传、重复、zip 与它的限制、元数据、大纲与下载、部门外成员的 404、报错、别名失效、引用的位置、擦除；compose）与 **U1**（第一条浏览器路径：Chromium 经 Keycloak 登录，两个成员用知识库页面；compose，要 node 与 idp-workspace 的 `npm ci`；CI 用 playwright-core 固定版本自带的 Chromium（`npx playwright-core install --with-deps chromium`，`~/.cache/ms-playwright` 按版本缓存）） | `tests/paths.yaml` | 无需操作；P5 擦除 dave 与 erin，之后不能再用他们 |

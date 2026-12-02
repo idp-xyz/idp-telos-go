@@ -3,10 +3,10 @@
 platform: idp-telos
 release: 0.1.0-dev
 contracts:
-  idp.telos.cmi: 1.7.0
-  idp.telos.host: 1.13.0
+  idp.telos.cmi: 1.8.0
+  idp.telos.host: 1.14.0
   idp.telos.mcp: 1.4.0
-  idp.telos.workspace: 1.5.0
+  idp.telos.workspace: 1.6.0
 components:
 - name: idp-mcp
   repository: idp-xyz/idp-mcp
@@ -20,14 +20,14 @@ components:
     id: sha256:1bbffa4e8ea848c78963ec075fa63e95da88a555d160ececcc4910087ead8a73
 - name: idp-host
   repository: idp-xyz/idp-host
-  commit: 849b17ff4e5d34ddad05077ee2a47c659faccf49
+  commit: a82fc3bad89a8a8491a133acfa3ef7ece2b404eb
   clean: true
   contract:
     namespace: idp.telos.host
-    version: 1.13.0
+    version: 1.14.0
   image:
     reference: idp-host:dev
-    id: sha256:3a58281fdb09841b185e714b13a1006d46d0cbe93796149c7a3642fc178cbf77
+    id: sha256:8ac202c01fed418baa38e99c059db07936b4fdd2caf2d21b7a93ccfd3ff807e2
 - name: idp-eer
   repository: idp-xyz/idp-eer
   commit: 2f1663dd325ba50158a4c6eca03df0598e45fbe2
@@ -37,24 +37,24 @@ components:
     id: sha256:c6c49d7c83f3771b6f63cb4d95401c250e648ce536bf8044aa21fd96427b027d
 - name: idp-cmi
   repository: idp-xyz/idp-cmi
-  commit: db0aca9518abe489016f470c01c1264fb91f3d4d
+  commit: e905109349436eceb06c2f2c5c9d42eb9caf5a89
   clean: true
   contract:
     namespace: idp.telos.cmi
-    version: 1.7.0
+    version: 1.8.0
   image:
     reference: idp-cmi:dev
-    id: sha256:df8b4087f064799d3a4f58a0dda985dee495f43144d13b84b86e7fecbadf16c1
+    id: sha256:0deb8347db181b0a9d802e56b0c23a429faac40b16795a9e46396c6d68597d3e
 - name: idp-workspace
   repository: idp-xyz/idp-workspace
-  commit: b695f77a053144d0b4f9c1ac024fd217f2d08615
+  commit: 2660bff28516b0f515a51652d2d19cb64a046606
   clean: true
   contract:
     namespace: idp.telos.workspace
-    version: 1.5.0
+    version: 1.6.0
   image:
     reference: idp-workspace:dev
-    id: sha256:63c6ddb7b544e34efb3c9359265f6aeac2b3d33b6b6b4120b5668bbd822c9cd3
+    id: sha256:061473e0974feabdda15f02fcd472e540ac4112675834050935e364aa3e6df7d
 - name: idp-sandbox
   repository: idp-xyz/idp-sandbox
   commit: 902d4399aca53e9c6238f23d6fa222bddc910ace
