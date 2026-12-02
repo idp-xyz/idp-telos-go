@@ -64,6 +64,24 @@ jobs:
         with:
           python-version-file: idp-eer/.python-version
       - run: pip install --disable-pip-version-check 'PyYAML==6.0.3'
+      - name: playwright-core's version (from idp-workspace's package-lock)
+        id: pw
+        run: echo "version=$(node -p "require('./idp-workspace/package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - name: Playwright's Chromium, cached per playwright-core version
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ steps.pw.outputs.version }}-${{ runner.os }}
+      - name: The browser for the knowledge-base smoke (PATH U1)
+        # the first browser path (deploy/compose/browser_kb.mjs) drives the Chromium that the pinned playwright-core (idp-workspace's package-lock) installs: reproducible, the same protocol as the library.
+        # On a cache hit `install` downloads nothing; --with-deps still runs apt-get for the system libraries of a fresh runner (the install-deps half cannot be cached, so it is not split off).
+        # CHROMIUM is left unset: the path finds the cached browser as it does locally (the headless shell of the cache if there is one, else the library's own Chromium). Its failure artifacts
+        # (a screenshot and a Playwright trace) go to u1-artifacts in the workspace
+        run: |
+          cd idp-workspace
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright-core install --with-deps chromium
+          echo "U1_ARTIFACTS=$GITHUB_WORKSPACE/u1-artifacts" >> "$GITHUB_ENV"
       - name: Which tier, which paths
         id: tier
         env:
@@ -98,6 +116,13 @@ jobs:
           set -o pipefail
           bash deploy/compose/e2e.sh 2>&1 | tee e2e.log
           python3 -I tools/acceptance.py verify --log e2e.log --paths "$PATHS" --embed double
+      - name: Browser path artifacts (screenshots and traces, failures only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u1-browser-artifacts
+          path: u1-artifacts
+          if-no-files-found: ignore
       - name: Timings against the budgets
         if: always()
         run: python3 -I tools/acceptance.py report --timings timings.json | tee -a "$GITHUB_STEP_SUMMARY" || true

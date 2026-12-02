@@ -145,7 +145,13 @@ services:
       IDP_CMI_INGEST_LISTEN: 10.253.77.2:8551   # KB3 (idp-cmi D62): the internal file endpoint of the conversion; never the API's address
       IDP_CMI_INGEST_TICKET_KEY_FILE: /run/ingest-key/ticket.key
       IDP_CMI_TEMP_DIR: /var/cache/idp-cmi   # downloads of originals are verified through a file here: the root is read-only (idp-cmi deploy/compose.yaml)
+      # KB5 (idp-cmi D81): the memory of the zip import. The container is 1.5 GiB (mem_limit) and the Go runtime is held to 1300 MiB; the two import budgets are idp-cmi's defaults, written out
+      # (a job takes 2 x its archive + 100 MiB from the first, an archive is at most 128 MiB and one tenant may hold half of the second). The pod limit MUST be raised with them: see RUNBOOK
+      GOMEMLIMIT: 1300MiB
+      IDP_CMI_IMPORT_MEMORY_BYTES: '536870912'
+      IDP_CMI_IMPORT_UPLOAD_BYTES: '268435456'
     tmpfs: ['/var/cache/idp-cmi:size=512m,mode=1777']
+    mem_limit: 1536m   # 1.5 GiB (KB5 imports; idp-cmi deploy/kubernetes/cmi.yaml has the same limit and requests 512Mi)
     volumes: ['../../.local/platform/kb-s3.access:/etc/idp/kb-s3.access:ro', '../../.local/platform/kb-s3.secret:/etc/idp/kb-s3.secret:ro',
               '../../.local/platform/cmi.yaml:/etc/idp/cmi.yaml:ro', '../../.local/platform/embedding.key:/etc/idp/embedding.key:ro',
               'ingestkey:/run/ingest-key:ro', '../../.local/platform/cmi-ingest.secret:/etc/idp/cmi-ingest.secret:ro']

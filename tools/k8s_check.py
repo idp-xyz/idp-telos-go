@@ -16,6 +16,7 @@ an instance of idp-sandbox in the namespace idp-sandbox-ingest).
                                                 infrastructure (catalog/infrastructure.yaml) are checked too
 Rendering uses kustomize through `go run sigs.k8s.io/kustomize/kustomize/v5@KUSTOMIZE` (no binary needed).
 """
+import re
 import argparse
 import subprocess
 import sys
@@ -64,6 +65,17 @@ def allows(policies, direction, other_labels, port):
     return False
 
 
+_UNITS = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "MiB": 2**20, "GiB": 2**30, "K": 10**3, "M": 10**6, "G": 10**9}
+
+
+def _bytes(text):
+    """a Kubernetes quantity or a GOMEMLIMIT value (1.5Gi, 1300MiB, 536870912) as bytes"""
+    m = re.fullmatch(r"([0-9.]+)\s*([A-Za-z]*)", str(text).strip())
+    if not m:
+        return 0
+    return int(float(m.group(1)) * (_UNITS.get(m.group(2), 1) if m.group(2) else 1))
+
+
 def check_full(root):
     """the composed platform of deploy/kubernetes/full: every namespace restricted and default-deny, every integration of
     the catalog (between components) and every flow to the in-cluster infrastructure open at both ends"""
@@ -89,6 +101,22 @@ def check_full(root):
             problems.append(f"{fid}: {a} has no egress to {b}:{port}")
         if not allows(policies[b], "ingress", namespaces[a], port):
             problems.append(f"{fid}: {b} admits no ingress from {a} on {port}")
+    # KB5 (idp-cmi D81): the zip import is sized for a pod of 1.5 GiB with the Go runtime held to 1300 MiB; a pod limit below that is the failure the RUNBOOK warns of (an OOM kill in the middle of an import)
+    cmi = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "idp-cmi"]
+    if len(cmi) != 1:
+        problems.append("the full overlay has no single Deployment idp-cmi")
+    else:
+        c = cmi[0]["spec"]["template"]["spec"]["containers"][0]
+        limit = _bytes((c.get("resources", {}).get("limits") or {}).get("memory", "0"))
+        env = {e["name"]: e.get("value") for e in c.get("env", [])}
+        if limit < 1536 * 2**20:
+            problems.append(f"idp-cmi's memory limit is {c.get('resources', {}).get('limits', {}).get('memory')}: the import needs at least 1.5Gi")
+        gomem = _bytes(env.get("GOMEMLIMIT", "0"))
+        if not 0 < gomem < limit:
+            problems.append(f"idp-cmi's GOMEMLIMIT is {env.get('GOMEMLIMIT')!r}: it must be set and below the pod limit (1300MiB)")
+        for name in ("IDP_CMI_IMPORT_MEMORY_BYTES", "IDP_CMI_IMPORT_UPLOAD_BYTES"):
+            if not env.get(name):
+                problems.append(f"idp-cmi does not set {name} (the import budgets are written out in the manifest)")
     for line in problems:
         print("FAIL:", line)
     if problems:

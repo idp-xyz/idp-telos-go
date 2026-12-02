@@ -1354,9 +1354,14 @@ if want M4; then path_start M4
 M4USED="$(web_sql "$SEARCHES_TODAY")"
 (( M4USED + 2 <= MLIMIT )) || { echo "FAIL: PATH M4: the database counts $M4USED searches of $MLIMIT, and this path needs two (PATH M3 zeroes the count when it ends; if the check ran across 00:00 UTC, run it again)" >&2; exit 1; }
 M4Q="what does the carrier tariff pdf say about the fuel surcharge for zone 3"
-M4ANS="$(run_summary "$(ask_agent websearch ask "web: $M4Q")")"
-[[ "$M4ANS" == *"[page 1]"* && "$M4ANS" == *"[page 2]"* && "$M4ANS" == *"29.47"* && "$M4ANS" == *"PDF, 2 pages"* ]] \
-  || { echo "FAIL: PATH M4: the page markers, the figure of page 2 (29.47) or the PDF header are not in what the model received in bob's inbox: $M4ANS" >&2; exit 1; }
+M4RUN="$(ask_agent websearch ask "web: $M4Q")"; M4ANS="$(run_summary "$M4RUN")"
+# what the model received is the tool result on the run's stream, not the 300 characters the double repeats in its answer: since idp-host D71 the result starts with a header (number, title, address, ref), whose
+# length depends on the address (a cluster's host names are long) and pushes the figure of page 2 out of those 300 characters
+M4SEEN="$(call 200 GET "$WS/v1/workspaces/us-ops/runs/$M4RUN/events?limit=500" "$BOB" | python3 -c "
+import json,sys
+print(' '.join(x['event'].get('content','') for x in json.load(sys.stdin)['events'] if x['event'].get('type')=='TOOL_CALL_RESULT'))")"
+[[ "$M4SEEN" == *"[page 1]"* && "$M4SEEN" == *"[page 2]"* && "$M4SEEN" == *"29.47"* && "$M4SEEN" == *"PDF, 2 pages"* && "$M4ANS" == *"[page 1]"* ]] \
+  || { echo "FAIL: PATH M4: the page markers, the figure of page 2 (29.47) or the PDF header are not in what the model received (the tool results of the run $M4RUN): ${M4SEEN:0:400}; its answer: $M4ANS" >&2; exit 1; }
 M4SQ="what is on the scanned receipt pdf"
 M4SCAN="$(run_summary "$(ask_agent websearch ask "web: $M4SQ")")"
 [[ "$M4SCAN" == *"has no text layer"* && "$M4SCAN" == *"character recognition"* && "$M4SCAN" != *"[page"* ]] \
@@ -1633,6 +1638,25 @@ else
   source deploy/compose/path_p4.sh
 fi
 path_end P4; else path_skip P4; fi
+
+if want U1; then path_start U1
+# ---- PATH U1: the first browser path (KB5; idp-workspace D35, D36): Chromium signs dave and erin in through Keycloak and uses the knowledge pages of the shell (deploy/compose/path_u1.sh, browser_kb.mjs); uses the model double's know: flow ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH U1 uses the model double's know: flow (MODEL=fake)"
+else
+  source deploy/compose/path_u1.sh
+fi
+path_end U1; else path_skip U1; fi
+
+if want P5; then path_start P5
+# ---- PATH P5: the knowledge base as members use it (KB5; idp-cmi D81, idp-workspace D35 and D36, idp-host 1.14.0): uploads, duplicates, zip imports and their limits, metadata, outline and download, a member outside the department,
+# reports, an orphaned alias, a citation's locator, the erasure of the importer and the reporter; through the Workspace's routes as members (deploy/compose/path_p5.sh, kb5_check.py). Erases dave and erin: nothing after it uses them ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH P5 uses the model double's know-read: flow (MODEL=fake)"
+else
+  source deploy/compose/path_p5.sh
+fi
+path_end P5; else path_skip P5; fi
 
 if want C; then path_start C
 # ---- PATH C: EER Intelligence draws Decision context from the platform's CMI and leaves memory ----

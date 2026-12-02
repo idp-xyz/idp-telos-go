@@ -1386,9 +1386,14 @@ if want M4; then path_start M4
 M4USED="$(web_sql "$SEARCHES_TODAY")"
 (( M4USED + 2 <= MLIMIT )) || { echo "FAIL: PATH M4: the database counts $M4USED searches of $MLIMIT, and this path needs two (PATH M3 zeroes the count when it ends; if the check ran across 00:00 UTC, run it again)" >&2; exit 1; }
 M4Q="what does the carrier tariff pdf say about the fuel surcharge for zone 3"
-M4ANS="$(run_summary "$(ask_agent websearch ask "web: $M4Q")")"
-[[ "$M4ANS" == *"[page 1]"* && "$M4ANS" == *"[page 2]"* && "$M4ANS" == *"29.47"* && "$M4ANS" == *"PDF, 2 pages"* ]] \
-  || { echo "FAIL: PATH M4: the page markers, the figure of page 2 (29.47) or the PDF header are not in what the model received in bob's inbox: $M4ANS" >&2; exit 1; }
+M4RUN="$(ask_agent websearch ask "web: $M4Q")"; M4ANS="$(run_summary "$M4RUN")"
+# what the model received is the tool result on the run's stream, not the 300 characters the double repeats in its answer: since idp-host D71 the result starts with a header (number, title, address, ref), whose
+# length depends on the address (a cluster's host names are long) and pushes the figure of page 2 out of those 300 characters
+M4SEEN="$(call 200 GET "$WS/v1/workspaces/us-ops/runs/$M4RUN/events?limit=500" "$BOB" | python3 -c "
+import json,sys
+print(' '.join(x['event'].get('content','') for x in json.load(sys.stdin)['events'] if x['event'].get('type')=='TOOL_CALL_RESULT'))")"
+[[ "$M4SEEN" == *"[page 1]"* && "$M4SEEN" == *"[page 2]"* && "$M4SEEN" == *"29.47"* && "$M4SEEN" == *"PDF, 2 pages"* && "$M4ANS" == *"[page 1]"* ]] \
+  || { echo "FAIL: PATH M4: the page markers, the figure of page 2 (29.47) or the PDF header are not in what the model received (the tool results of the run $M4RUN): ${M4SEEN:0:400}; its answer: $M4ANS" >&2; exit 1; }
 M4SQ="what is on the scanned receipt pdf"
 M4SCAN="$(run_summary "$(ask_agent websearch ask "web: $M4SQ")")"
 [[ "$M4SCAN" == *"has no text layer"* && "$M4SCAN" == *"character recognition"* && "$M4SCAN" != *"[page"* ]] \

@@ -246,6 +246,25 @@ paths:
     script: deploy/compose/path_p4.sh
     files: [deploy/compose/cite_check.py]
     notes: unified citation numbering (idp-host D70 to D85). Compose only (no manifest, policy or sandbox runtime). Makes three web searches of the tenant's three a day and zeroes the count before and after
+  - id: U1
+    pass: [U1]
+    components: [idp-workspace, idp-cmi, idp-host]
+    needs: []
+    uses: [dave, erin]
+    budgetSeconds: 120
+    script: deploy/compose/path_u1.sh
+    files: [deploy/compose/browser_kb.mjs]
+    notes: the first browser path (Chromium through playwright-core, Keycloak sign-in). Needs node and idp-workspace's node_modules; BLOCKED without them. Compose only
+  - id: P5
+    pass: [P5a, P5b, P5c, P5d, P5e, P5f, P5g, P5h, P5i, P5j, P5k]
+    components: [idp-cmi, idp-workspace, idp-host]
+    needs: []
+    uses: [dave, erin]
+    erases: [dave, erin]
+    budgetSeconds: 240
+    script: deploy/compose/path_p5.sh
+    files: [deploy/compose/kb5_check.py]
+    notes: KB5 through the Workspace's routes as members. Compose only. Erases dave and erin as subjects at its end, after P3 and P4 and U1 that use them
   - id: C
     pass: [C]
     components: [idp-eer, idp-cmi]

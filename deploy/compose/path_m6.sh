@@ -7,7 +7,12 @@
 # m6_canary_log m6_render_origin_log (the logs), m6_get URL (a GET from where idp-web is: the metrics, the renderer's readiness), m6_quota_reset (idp-web's daily search count: the
 # tenant may search 3 times a day and this path searches ten times), m6_renderer_stop and m6_renderer_start (the renderer, which must be ready when the latter returns).
 BCHK=(python3 -I deploy/compose/browser_check.py)
-m6_ask() { m6_quota_reset; M6RUN="$(ask_agent websearch ask "web: $1")"; M6ANS="$(run_summary "$M6RUN")"; }   # the answer that reached bob's inbox: $M6ANS
+m6_ask() { m6_quota_reset; M6RUN="$(ask_agent websearch ask "web: $1")"; M6ANS="$(run_summary "$M6RUN")"; 
+  # M6SEEN: what the model received (the tool results on the run's stream); the double repeats only the first 300 characters of it in its answer, and since idp-host D71 a result starts with a header whose length depends on the address
+  M6SEEN="$(call 200 GET "$WS/v1/workspaces/us-ops/runs/$M6RUN/events?limit=500" "$BOB" | python3 -c "
+import json,sys
+print(' '.join(x['event'].get('content','') for x in json.load(sys.stdin)['events'] if x['event'].get('type')=='TOOL_CALL_RESULT'))")"
+}   # the answer that reached bob's inbox: $M6ANS
 renders_ok() { m6_get "$M6_WEB_METRICS" | "${BCHK[@]}" metric idp_web_renders_total outcome=ok; }
 want_in() { [[ "$2" == *"$3"* ]] || { echo "FAIL: PATH M6 $1: the answer does not say '$3': ${2:0:300}" >&2; exit 1; }; }
 NS_SENTENCE="produced by script and cannot be read now"; BLOCKED_SENTENCE="refused to show this page to an automated reader"
@@ -61,7 +66,7 @@ echo "PASS: PATH M6e — an HTTP 200 'Access Denied' page gives the blocked_by_s
 # (f) a PDF on a host the test tenant lists in alwaysRender goes to the PDF reader, and the renderer is not called
 FO0="$(m6_render_origin_log | grep -c 'tariff.pdf' || true)"; RL0="$(m6_renderer_log | "${BCHK[@]}" render-lines)"; PX0="$(m6_proxy_log | "${BCHK[@]}" proxy-host "$WEB_RENDER_ORIGIN")"; OK_F0="$(renders_ok)"
 m6_ask m6pdf
-want_in "(f)" "$M6ANS" "29.47"; want_in "(f)" "$M6ANS" "PDF, 2 pages"
+want_in "(f)" "$M6SEEN" "29.47"; want_in "(f)" "$M6SEEN" "PDF, 2 pages"
 F_AUD="$(m6_web_log | "${BCHK[@]}" no-audit "http://$WEB_RENDER_ORIGIN/tariff.pdf")" || exit 1
 RL1="$(m6_renderer_log | "${BCHK[@]}" render-lines)"; PX1="$(m6_proxy_log | "${BCHK[@]}" proxy-host "$WEB_RENDER_ORIGIN")"
 [[ "$RL1" == "$RL0" && "$PX1" == "$PX0" && "$(renders_ok)" == "$OK_F0" ]] || { echo "FAIL: PATH M6 (f): the renderer was called for a PDF (renders $RL0 -> $RL1, its proxy lines for the host $PX0 -> $PX1)" >&2; exit 1; }

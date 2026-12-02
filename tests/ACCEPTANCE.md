@@ -103,6 +103,24 @@ pods are what made it 10.8 GiB (they request 5.5 GiB and may use 7: measured 2.7
 4. `python3 -m unittest tools.tests.test_acceptance` checks the manifest against the scripts: every PASS id is printed by a script and no script prints one the manifest lacks, every path has its guard, and the
    `needs` and `erases` rules hold. CI's `verify` takes its list from the manifest, so there is nothing else to update.
 
+## Browser paths
+
+PATH U1 (deploy/compose/browser_kb.mjs, set up by path_u1.sh) is the first path that drives a browser: Chromium, through the `playwright-core` that idp-workspace pins (1.48.2), signs two members in through Keycloak
+(the shell's own authorization code flow with PKCE) and uses the knowledge pages as they are. Locally it needs node and `npm ci` in idp-workspace, and a browser: the headless shell of `~/.cache/ms-playwright` is found by
+itself, `CHROMIUM=/path/to/browser` names another, and without `playwright-core` the path is BLOCKED (exit 2), not skipped. CI installs the browser the pinned package ships: after `npm ci --ignore-scripts` in idp-workspace it runs `npx --no-install playwright-core install --with-deps chromium` (1.48.2 installs the `chromium` target; the separate
+headless-shell target arrives with 1.49), with `~/.cache/ms-playwright` cached by `actions/cache` under `playwright-chromium-<version from idp-workspace's package-lock>-<os>`, so the browser is downloaded once per version.
+`--with-deps` runs `apt-get update` and install on every run (playwright-core 1.48.2 does not skip it), so a cache hit saves the download, not the apt step; the deps half cannot be cached, so it is not split off.
+`CHROMIUM` is unset in CI and the path finds the cached browser as it does locally. It uploads `u1-artifacts` (a screenshot and a Playwright trace of the failing member, written to `U1_ARTIFACTS`, by default a temporary directory)
+only when the run fails. To add a step: drive the page in `browser_kb.mjs` (selectors are the page's own `aria-label`s and button texts), keep the path read-mostly and under two minutes, and collect any Content-Security-Policy complaint:
+the path fails on one. The path's PASS line is printed by `path_u1.sh` (the manifest test reads the shell scripts).
+
+## CMI memory (KB5)
+
+The zip import holds its archive in memory, so the CMI runs with a 1.5 GiB limit and `GOMEMLIMIT=1300MiB`, and the two import budgets written out (`IDP_CMI_IMPORT_MEMORY_BYTES`, `IDP_CMI_IMPORT_UPLOAD_BYTES`):
+compose has `mem_limit: 1536m` in `platform.yaml`, the kind overlay takes idp-cmi's own manifest (`requests.memory: 512Mi`, `limits.memory: 1.5Gi`), and `tools/k8s_check.py --full` fails if the rendered overlay has a lower limit or
+no `GOMEMLIMIT`. The kind node numbers above (3.50 GiB `docker stats`, 6.29 GiB `memory.peak`) were measured before this: a limit is not a request, so the scheduler still places the pod by 512Mi and the node needs up to
+1 GiB more headroom only while an archive is imported (PATH P5 imports archives of a few hundred small entries, which do not come near it).
+
 ## Not done yet
 
 Paths on separate tenants, run in parallel, would cut T2 further: the paths that share state (bob's workspace, the web quota, the erasures of P0 and P2) would each get a tenant of their own. It

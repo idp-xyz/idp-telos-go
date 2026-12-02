@@ -220,6 +220,9 @@ if HOST in schemas:
         ('run_with_web_n', HOST, 'AgentRun', 0, S(sources=[{'n': 4, 'title': 'Customs times', 'url': 'https://example.org/customs', 'webN': 37, 'fetchedAt': '2026-11-03T13:41:07Z', 'sha256': 'ab' * 32, 'cited': True}])),
         ('run_with_knowledge_sources', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'where': 'page 2', 'source': 'handbook', 'cited': True}, {'n': 2, 'title': 'Ledger', 'documentId': 'doc-2', 'cited': False}])),
         ('run_with_unlisted_1000', HOST, 'AgentRun', 0, S(unlistedCitations=[1000, 999999])),
+        # 1.14.0 (idp-host D86 and later): the structured place of a knowledge source
+        ('run_with_knowledge_locator', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'where': 'Pickup > Surcharges, p. 4', 'locator': {'headings': ['Pickup', 'Surcharges'], 'page': 4}, 'cited': True}])),
+        ('run_with_knowledge_locator_sheet', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': 2, 'title': 'Rates', 'documentId': 'doc-2', 'locator': {'sheet': 'Rates 2026', 'range': 'A1:C40'}, 'cited': False}])),
         ('run_with_both_lists_and_unlisted', HOST, 'AgentRun', 0, S(sources=[{'n': 3, 'title': 't', 'url': 'https://example.org/x', 'webN': 12, 'cited': True}], knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'cited': True}], unlistedCitations=[2, 5], unverifiedCitations=[987])),
         # 1.12.0 (D65, D66): the knowledge tools and the question rewrite
         ('release_context_knowledge_tools', HOST, 'AgentRelease', 0, P('definition.context', {'cmi': True, 'tools': ['knowledge__search', 'knowledge__read', 'knowledge__find']})),
@@ -234,6 +237,9 @@ if HOST in schemas:
         ('host_run_knowledge_source_text_field', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': 1, 'title': 't', 'documentId': 'doc-1', 'cited': False, 'excerpt': 'the passage'}])),
         ('host_run_knowledge_source_101_items', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': i, 'title': 't', 'documentId': 'doc-1', 'cited': False} for i in range(1, 102)])),
         ('host_run_unlisted_101_items', HOST, 'AgentRun', 0, S(unlistedCitations=list(range(1, 102)))),
+        ('host_run_knowledge_locator_page_zero', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': 1, 'title': 't', 'documentId': 'd', 'locator': {'page': 0}, 'cited': False}])),
+        ('host_run_knowledge_locator_unknown_key', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': 1, 'title': 't', 'documentId': 'd', 'locator': {'chapter': 'x'}, 'cited': False}])),
+        ('host_run_knowledge_locator_not_an_object', HOST, 'AgentRun', 0, S(knowledgeSources=[{'n': 1, 'title': 't', 'documentId': 'd', 'locator': 'page 3', 'cited': False}])),
         ('host_run_unlisted_citation_1000000', HOST, 'AgentRun', 0, S(unlistedCitations=[1000000])),
         ('host_run_unlisted_citation_twice', HOST, 'AgentRun', 0, S(unlistedCitations=[2, 2])),
         ('release_context_unknown_knowledge_tool', HOST, 'AgentRelease', 0, P('definition.context', {'cmi': True, 'tools': ['knowledge__delete']})),
@@ -363,6 +369,10 @@ if CMI in schemas:
         # 1.7.0 (D71-D78): read and find, and a version that awaits its original
         ('cmi_document_awaits_original', CMI, 'KnowledgeDocument', 0, S(awaitsOriginal=True, status='pending')),
         ('cmi_item_find_hit', CMI, 'ContextPackage', 0, P('items.0.match', 'exact'), P('items.0.hits', [{'offset': 12, 'length': 5}, {'offset': 80, 'length': 5}]), P('items.0.hitCount', 3)),
+        # 1.8.0 (KB5, D81): aliases, the new statuses, imports, reports, outlines and the member's bases
+        ('cmi_document_with_aliases', CMI, 'KnowledgeDocument', 0, S(aliases=['kb://handbook/copy-of-pickup.pdf'])),
+        ('cmi_document_duplicate', CMI, 'KnowledgeDocument', 1, U()),
+        ('cmi_document_orphaned', CMI, 'KnowledgeDocument', 2, U()),
         # 1.6.0 (D61-D70): the conversion of originals
         ('cmi_document_pending', CMI, 'KnowledgeDocument', 0, S(status='pending')),
         ('cmi_document_ingest_queued', CMI, 'KnowledgeDocument', 0, S(status='pending', ingest={'state': 'queued', 'attempts': 0, 'updatedAt': '2026-11-25T10:00:00Z'})),
@@ -412,6 +422,17 @@ if CMI in schemas:
         ('cmi_item_hit_count_zero', CMI, 'ContextPackage', 0, P('items.0.hitCount', 0)),
         ('cmi_item_match_unknown_new_value', CMI, 'ContextPackage', 0, P('items.0.match', 'regex')),
         ('cmi_document_awaits_original_not_a_boolean', CMI, 'KnowledgeDocument', 0, S(awaitsOriginal='yes')),
+        ('cmi_original_duplicate_without_document', CMI, 'OriginalDuplicate', 0, P('duplicateOf', {'uri': 'kb://handbook/a.pdf'})),
+        ('cmi_original_duplicate_extra_field', CMI, 'OriginalDuplicate', 0, S(status='duplicate')),
+        ('cmi_import_without_counts', CMI, 'KnowledgeImport', 0, U('counts')),
+        ('cmi_import_unknown_status', CMI, 'KnowledgeImport', 0, S(status='paused')),
+        ('cmi_import_entry_with_a_body', CMI, 'KnowledgeImport', 0, P('entries.0.text', 'the file content')),
+        ('cmi_report_without_text', CMI, 'KnowledgeReport', 0, U('text')),
+        ('cmi_report_unknown_status', CMI, 'KnowledgeReport', 0, S(status='dismissed')),
+        ('cmi_outline_without_version', CMI, 'DocumentOutline', 0, U('version')),
+        ('cmi_outline_entry_with_text', CMI, 'DocumentOutline', 0, P('outline.0.text', 'the passage')),
+        ('cmi_member_base_without_can_manage', CMI, 'MemberKnowledgeBase', 0, U('canManage')),
+        ('cmi_member_base_can_manage_not_a_boolean', CMI, 'MemberKnowledgeBase', 0, S(canManage='yes')),
         ('cmi_document_ingest_unknown_state', CMI, 'KnowledgeDocument', 0, S(ingest={'state': 'done', 'attempts': 1, 'updatedAt': '2026-11-25T10:00:00Z'})),
         ('cmi_document_ingest_without_attempts', CMI, 'KnowledgeDocument', 0, S(ingest={'state': 'queued', 'updatedAt': '2026-11-25T10:00:00Z'})),
         ('cmi_document_ingest_error_is_not_a_code', CMI, 'KnowledgeDocument', 0, S(ingest={'state': 'failed', 'attempts': 1, 'error': 'OutOfMemoryException: the converter said so', 'updatedAt': '2026-11-25T10:00:00Z'})),
@@ -441,6 +462,9 @@ if WS in schemas:
         # 1.5.0 (D32): the knowledge sources and the numbers the thread gave that no list has, and idp-web's own number of a web source
         ('ws_run_item_with_knowledge_sources', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'where': 'page 2', 'source': 'handbook', 'cited': True}], unlistedCitations=[5, 1000])),
         ('ws_run_item_web_n', WS, 'InboxItem', 2, P('sources.0.webN', 37)),
+        # 1.6.0 (D35, D36): the member's bases, and the structured place of a knowledge source
+        ('ws_knowledge_base_list_empty', WS, 'KnowledgeBaseList', 0, S(knowledgeBases=[])),
+        ('ws_run_item_knowledge_locator', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'locator': {'page': 2}, 'cited': True}])),
         # 1.4.0 (D30): a connection that is not connected has no reason, and a result for a reviewer account says so
         ('ws_connection_list_empty', WS, 'ConnectionList', 0, S(connections=[])),
         ('ws_connection_authorization_http_for_a_test_origin', WS, 'ConnectionAuthorization', 0, S(url='http://thirdparty:8590/authorize?state=abcdefghijklmnop')),
@@ -484,6 +508,9 @@ if WS in schemas:
         ('ws_item_unlisted_twice', WS, 'InboxItem', 2, S(unlistedCitations=[3, 3])),
         ('ws_item_unlisted_zero', WS, 'InboxItem', 2, S(unlistedCitations=[0])),
         ('ws_item_web_n_zero', WS, 'InboxItem', 2, P('sources.0.webN', 0)),
+        ('ws_knowledge_base_without_name', WS, 'KnowledgeBaseList', 0, P('knowledgeBases.0', {'displayName': 'x', 'scope': 'team', 'status': 'active', 'canWrite': True, 'canManage': True})),
+        ('ws_knowledge_base_can_manage_not_a_boolean', WS, 'KnowledgeBaseList', 0, P('knowledgeBases.0.canManage', 'yes')),
+        ('ws_item_knowledge_locator_unknown_key', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 't', 'documentId': 'd', 'locator': {'chapter': 'x'}, 'cited': False}])),
         ('ws_item_101_sources', WS, 'InboxItem', 2, S(sources=[{'n': i, 'title': 't', 'url': 'https://example.org/x', 'cited': False} for i in range(1, 102)])),
         ('ws_item_unverified_1000000', WS, 'InboxItem', 2, S(unverifiedCitations=[1000000])),
         ('ws_item_unverified_repeated', WS, 'InboxItem', 2, S(unverifiedCitations=[7, 7])),
@@ -551,7 +578,7 @@ if HOST in schemas:
     invariant('host_definitions_are_closed', not host_open, host_open)
 
 if WS in schemas:
-    invariant('workspace_root_documents', roots[WS] == {'Workspace', 'AppManifest', 'AppRelease', 'Installation', 'InboxItem', 'WorkContext', 'Invocation', 'BridgeMessage', 'Problem', 'MemberFile', 'ConnectionList', 'ConnectionAuthorization', 'ConnectionResult'}, sorted(roots[WS]))
+    invariant('workspace_root_documents', roots[WS] == {'Workspace', 'AppManifest', 'AppRelease', 'Installation', 'InboxItem', 'WorkContext', 'Invocation', 'BridgeMessage', 'Problem', 'MemberFile', 'ConnectionList', 'ConnectionAuthorization', 'ConnectionResult', 'KnowledgeBaseList'}, sorted(roots[WS]))
     ws_open = [n for n, d in schemas[WS]['$defs'].items() if d.get('additionalProperties') is not False]
     invariant('workspace_definitions_are_closed', not ws_open, ws_open)
 

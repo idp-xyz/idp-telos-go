@@ -1,6 +1,6 @@
 {
   "scope": "FILE_LEVEL_ONLY",
-  "checked_on": "2026-12-01",
+  "checked_on": "2026-12-02",
   "validator": "jsonschema 4.26.0",
   "referencing": "0.37.0",
   "draft": "2020-12",
@@ -12,27 +12,27 @@
       "definitions": 12
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.13.0",
-      "version": "1.13.0",
-      "definitions": 32
+      "id": "urn:idp:telos:host:1.14.0",
+      "version": "1.14.0",
+      "definitions": 33
     },
     "idp.telos.cmi": {
-      "id": "urn:idp:telos:cmi:1.7.0",
-      "version": "1.7.0",
-      "definitions": 18
+      "id": "urn:idp:telos:cmi:1.8.0",
+      "version": "1.8.0",
+      "definitions": 23
     },
     "idp.telos.workspace": {
-      "id": "urn:idp:telos:workspace:1.5.0",
-      "version": "1.5.0",
-      "definitions": 27
+      "id": "urn:idp:telos:workspace:1.6.0",
+      "version": "1.6.0",
+      "definitions": 30
     }
   },
-  "positive_cases": 155,
-  "negative_cases": 227,
-  "passed": 382,
-  "total": 382,
-  "invariants_passed": 53,
-  "invariants_total": 53,
+  "positive_cases": 176,
+  "negative_cases": 244,
+  "passed": 420,
+  "total": 420,
+  "invariants_passed": 56,
+  "invariants_total": 56,
   "producer_sync": "PASSED",
   "caller_assertion_vectors_sync": {
     "idp-mcp": "IDENTICAL",
@@ -82,79 +82,88 @@
     "idp_telos_mcp_1_4_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_12_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_13_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_11_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_12_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_10_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_11_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_9_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_10_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_8_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_9_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_5_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_4_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_3_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_2_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_1_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_host_1_13_0_is_additive_over_1_0_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_1_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_7_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_14_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_7_0_is_additive_over_1_5_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_7_0_is_additive_over_1_4_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_7_0_is_additive_over_1_3_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_7_0_is_additive_over_1_2_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_7_0_is_additive_over_1_1_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_7_0_is_additive_over_1_0_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_5_0_is_additive_over_1_4_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_1_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_5_0_is_additive_over_1_3_0": {
+    "idp_telos_cmi_1_8_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_5_0_is_additive_over_1_2_0": {
+    "idp_telos_workspace_1_6_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_5_0_is_additive_over_1_1_0": {
+    "idp_telos_workspace_1_6_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_5_0_is_additive_over_1_0_0": {
+    "idp_telos_workspace_1_6_0_is_additive_over_1_3_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_6_0_is_additive_over_1_2_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_6_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_6_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "registry_names_unique_per_namespace": {
@@ -562,7 +571,23 @@
       "errors": []
     },
     {
-      "case": "example:KnowledgeBase#13",
+      "case": "example:KnowledgeDocument#13",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeDocument",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeDocument#14",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeDocument",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeBase#15",
       "namespace": "idp.telos.cmi",
       "definition": "KnowledgeBase",
       "expected_valid": true,
@@ -570,7 +595,87 @@
       "errors": []
     },
     {
-      "case": "example:Verification#14",
+      "case": "example:KnowledgeReport#16",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeReport",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeReport#17",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeReport",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeImport#18",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeImport",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeImport#19",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeImport",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeImport#20",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeImport",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:DocumentOutline#21",
+      "namespace": "idp.telos.cmi",
+      "definition": "DocumentOutline",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:MemberKnowledgeBase#22",
+      "namespace": "idp.telos.cmi",
+      "definition": "MemberKnowledgeBase",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:MemberKnowledgeBase#23",
+      "namespace": "idp.telos.cmi",
+      "definition": "MemberKnowledgeBase",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:MemberKnowledgeBase#24",
+      "namespace": "idp.telos.cmi",
+      "definition": "MemberKnowledgeBase",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:OriginalDuplicate#25",
+      "namespace": "idp.telos.cmi",
+      "definition": "OriginalDuplicate",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Verification#26",
       "namespace": "idp.telos.cmi",
       "definition": "Verification",
       "expected_valid": true,
@@ -781,6 +886,22 @@
       "case": "example:ConnectionResult#25",
       "namespace": "idp.telos.workspace",
       "definition": "ConnectionResult",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeBaseList#26",
+      "namespace": "idp.telos.workspace",
+      "definition": "KnowledgeBaseList",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:KnowledgeBaseList#27",
+      "namespace": "idp.telos.workspace",
+      "definition": "KnowledgeBaseList",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -1090,6 +1211,22 @@
       "errors": []
     },
     {
+      "case": "run_with_knowledge_locator",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRun",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "run_with_knowledge_locator_sheet",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRun",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
       "case": "run_with_both_lists_and_unlisted",
       "namespace": "idp.telos.host",
       "definition": "AgentRun",
@@ -1266,6 +1403,30 @@
       "errors": []
     },
     {
+      "case": "cmi_document_with_aliases",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeDocument",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "cmi_document_duplicate",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeDocument",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "cmi_document_orphaned",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeDocument",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
       "case": "cmi_document_pending",
       "namespace": "idp.telos.cmi",
       "definition": "KnowledgeDocument",
@@ -1419,6 +1580,22 @@
     },
     {
       "case": "ws_run_item_web_n",
+      "namespace": "idp.telos.workspace",
+      "definition": "InboxItem",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "ws_knowledge_base_list_empty",
+      "namespace": "idp.telos.workspace",
+      "definition": "KnowledgeBaseList",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "ws_run_item_knowledge_locator",
       "namespace": "idp.telos.workspace",
       "definition": "InboxItem",
       "expected_valid": true,
@@ -1879,6 +2056,36 @@
       "passed": true,
       "errors": [
         "unlistedCitations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, "
+      ]
+    },
+    {
+      "case": "host_run_knowledge_locator_page_zero",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRun",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "knowledgeSources/0/locator/page: 0 is less than the minimum of 1"
+      ]
+    },
+    {
+      "case": "host_run_knowledge_locator_unknown_key",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRun",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "knowledgeSources/0/locator: Additional properties are not allowed ('chapter' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_run_knowledge_locator_not_an_object",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRun",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "knowledgeSources/0/locator: 'page 3' is not of type 'object'"
       ]
     },
     {
@@ -3182,6 +3389,116 @@
       ]
     },
     {
+      "case": "cmi_original_duplicate_without_document",
+      "namespace": "idp.telos.cmi",
+      "definition": "OriginalDuplicate",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "duplicateOf: 'documentId' is a required property"
+      ]
+    },
+    {
+      "case": "cmi_original_duplicate_extra_field",
+      "namespace": "idp.telos.cmi",
+      "definition": "OriginalDuplicate",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('status' was unexpected)"
+      ]
+    },
+    {
+      "case": "cmi_import_without_counts",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeImport",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'counts' is a required property"
+      ]
+    },
+    {
+      "case": "cmi_import_unknown_status",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeImport",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "status: 'paused' is not one of ['running', 'done', 'failed']"
+      ]
+    },
+    {
+      "case": "cmi_import_entry_with_a_body",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeImport",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "entries/0: Additional properties are not allowed ('text' was unexpected)"
+      ]
+    },
+    {
+      "case": "cmi_report_without_text",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeReport",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'text' is a required property"
+      ]
+    },
+    {
+      "case": "cmi_report_unknown_status",
+      "namespace": "idp.telos.cmi",
+      "definition": "KnowledgeReport",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "status: 'dismissed' is not one of ['open', 'resolved']"
+      ]
+    },
+    {
+      "case": "cmi_outline_without_version",
+      "namespace": "idp.telos.cmi",
+      "definition": "DocumentOutline",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'version' is a required property"
+      ]
+    },
+    {
+      "case": "cmi_outline_entry_with_text",
+      "namespace": "idp.telos.cmi",
+      "definition": "DocumentOutline",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "outline/0: Additional properties are not allowed ('text' was unexpected)"
+      ]
+    },
+    {
+      "case": "cmi_member_base_without_can_manage",
+      "namespace": "idp.telos.cmi",
+      "definition": "MemberKnowledgeBase",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'canManage' is a required property"
+      ]
+    },
+    {
+      "case": "cmi_member_base_can_manage_not_a_boolean",
+      "namespace": "idp.telos.cmi",
+      "definition": "MemberKnowledgeBase",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "canManage: 'yes' is not of type 'boolean'"
+      ]
+    },
+    {
       "case": "cmi_document_ingest_unknown_state",
       "namespace": "idp.telos.cmi",
       "definition": "KnowledgeDocument",
@@ -3609,6 +3926,36 @@
       "passed": true,
       "errors": [
         "sources/0/webN: 0 is less than the minimum of 1"
+      ]
+    },
+    {
+      "case": "ws_knowledge_base_without_name",
+      "namespace": "idp.telos.workspace",
+      "definition": "KnowledgeBaseList",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "knowledgeBases/0: 'name' is a required property"
+      ]
+    },
+    {
+      "case": "ws_knowledge_base_can_manage_not_a_boolean",
+      "namespace": "idp.telos.workspace",
+      "definition": "KnowledgeBaseList",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "knowledgeBases/0/canManage: 'yes' is not of type 'boolean'"
+      ]
+    },
+    {
+      "case": "ws_item_knowledge_locator_unknown_key",
+      "namespace": "idp.telos.workspace",
+      "definition": "InboxItem",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "knowledgeSources/0/locator: Additional properties are not allowed ('chapter' was unexpected)"
       ]
     },
     {
