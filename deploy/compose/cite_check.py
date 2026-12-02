@@ -2,6 +2,7 @@
 
     python3 -I cite_check.py mixed     RUN.json EVENTS.json NEXT                   one run with a knowledge search and a web search
     python3 -I cite_check.py followup  RUN.json EVENTS.json NEXT_BEFORE NEXT_AFTER FIRST_RUN.json DOCUMENT_ID   a follow-up run in the same thread
+    python3 -I cite_check.py relay     RUN_ID HOST_RUN.json WS_RUN.json WS_THREAD_RUNS.json WS_ITEM.json [UNLISTED_NUMBER]   what the Workspace shows of a run, against HOST's
     python3 -I cite_check.py tree      ROOT.json ROOT_EVENTS.json NEXT CHILD.json [CHILD.json ...]            a run that delegated to sub-agents
 
 RUN.json is GET /v1/runs/{id}, EVENTS.json is GET /v1/runs/{id}/events (HOST's own, not the Workspace's relay), NEXT is what
@@ -220,6 +221,36 @@ def tree(root_path, events_path, nxt, *child_paths):
             f'{sorted(marks)} (children\'s {from_children}), unverified {root.get("unverifiedCitations") or []}, unlisted {root.get("unlistedCitations") or []}')
 
 
+def shown(x):
+    """What a consumer reads of a run, item or thread entry: both lists as (the fields of a source), the unverified and the unlisted numbers."""
+    web = [(s.get('n'), s.get('url'), s.get('webN'), s.get('cited')) for s in x.get('sources') or []]
+    know = [(s.get('n'), s.get('title'), s.get('documentId'), s.get('where', ''), s.get('cited')) for s in x.get('knowledgeSources') or []]
+    return {'web': web, 'know': know, 'unverified': x.get('unverifiedCitations') or [], 'unlisted': x.get('unlistedCitations') or []}
+
+
+def relay(run_id, host_path, ws_run_path, ws_thread_path, ws_item_path, unlisted=None):
+    """The Workspace's browser-facing API carries HOST's numbers and both lists unchanged: the run, the thread's runs and the run's inbox item."""
+    host = load(host_path)
+    want = shown(host)
+    lists_of(host, 'relay')
+    if unlisted is None:
+        if not want['know'] or not want['web']:
+            fail('relay', f'the run was to have both kinds of source: {want}')
+    else:
+        if want['unlisted'] != [int(unlisted)] or want['unverified']:
+            fail('relay', f'HOST says unlisted {want["unlisted"]}, unverified {want["unverified"]}; want unlisted [{unlisted}] and nothing invented')
+    thread = load(ws_thread_path)
+    entries = thread if isinstance(thread, list) else thread.get('runs') or thread.get('items') or []
+    mine = [e for e in entries if e.get('runId') == run_id or e.get('id') == run_id]
+    if len(mine) != 1:
+        fail('relay', f'the thread\'s runs (Workspace) hold {len(mine)} entries for {run_id}, want one: {json.dumps(thread)[:300]}')
+    for name, got in (('run page', shown(load(ws_run_path))), ('thread runs', shown(mine[0])), ('inbox item', shown(load(ws_item_path)))):
+        if got != want:
+            fail('relay', f'the Workspace\'s {name} differs from HOST\'s run:\n  workspace {got}\n  host      {want}')
+    return (f'the Workspace\'s run page, the thread\'s runs and the inbox item show what HOST says: web {[w[0] for w in want["web"]]} (webN {[w[2] for w in want["web"]]}), '
+            f'knowledge {[k[0] for k in want["know"]]} (cited {[k[0] for k in want["know"] if k[4]]}), unverified {want["unverified"]}, unlisted {want["unlisted"]}')
+
+
 if __name__ == '__main__':
     cmd, args = sys.argv[1], sys.argv[2:]
-    print({'mixed': mixed, 'followup': followup, 'tree': tree}[cmd](*args))
+    print({'mixed': mixed, 'followup': followup, 'tree': tree, 'relay': relay}[cmd](*args))

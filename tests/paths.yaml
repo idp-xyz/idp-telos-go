@@ -238,8 +238,8 @@ paths:
     budgetSeconds: 90
     script: deploy/compose/path_p3.sh
   - id: P4
-    pass: [P4a, P4b, P4c]
-    components: [idp-host, idp-web, idp-cmi, idp-mcp]
+    pass: [P4a, P4b, P4c, P4d]
+    components: [idp-host, idp-web, idp-cmi, idp-mcp, idp-workspace]
     needs: []
     uses: [dave]
     budgetSeconds: 60

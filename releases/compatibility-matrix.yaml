@@ -25,8 +25,8 @@ rows:
   note: behind (1.5.0 -> 1.13.0, additive)
 - consumer: idp-workspace
   namespace: idp.telos.host
-  pinned: 1.11.0
-  copy: tests/contracts/idp.telos.host/1.11.0/schema.json
+  pinned: 1.13.0
+  copy: tests/contracts/idp.telos.host/1.13.0/schema.json
   registered: 1.13.0
   status: COMPATIBLE
-  note: behind (1.11.0 -> 1.13.0, additive)
+  note: current

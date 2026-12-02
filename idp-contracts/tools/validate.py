@@ -438,6 +438,9 @@ if WS in schemas:
         ('ws_run_item_with_sources_only', WS, 'InboxItem', 2, U('unverifiedCitations')),
         ('ws_run_item_with_unverified_only', WS, 'InboxItem', 2, U('sources')),
         ('ws_run_item_without_either', WS, 'InboxItem', 2, U('sources', 'unverifiedCitations')),
+        # 1.5.0 (D32): the knowledge sources and the numbers the thread gave that no list has, and idp-web's own number of a web source
+        ('ws_run_item_with_knowledge_sources', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'where': 'page 2', 'source': 'handbook', 'cited': True}], unlistedCitations=[5, 1000])),
+        ('ws_run_item_web_n', WS, 'InboxItem', 2, P('sources.0.webN', 37)),
         # 1.4.0 (D30): a connection that is not connected has no reason, and a result for a reviewer account says so
         ('ws_connection_list_empty', WS, 'ConnectionList', 0, S(connections=[])),
         ('ws_connection_authorization_http_for_a_test_origin', WS, 'ConnectionAuthorization', 0, S(url='http://thirdparty:8590/authorize?state=abcdefghijklmnop')),
@@ -475,8 +478,14 @@ if WS in schemas:
         ('ws_item_source_short_sha256', WS, 'InboxItem', 2, P('sources.0.sha256', 'ab')),
         ('ws_item_source_without_cited', WS, 'InboxItem', 2, P('sources.0', {'n': 1, 'title': 't', 'url': 'https://example.org/x'})),
         ('ws_item_source_excerpt_field', WS, 'InboxItem', 2, P('sources.0.excerpt', 'page text')),
+        ('ws_item_knowledge_source_without_document', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 't', 'cited': False}])),
+        ('ws_item_knowledge_source_text_field', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 't', 'documentId': 'd', 'cited': False, 'excerpt': 'x'}])),
+        ('ws_item_101_knowledge_sources', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': i, 'title': 't', 'documentId': 'd', 'cited': False} for i in range(1, 102)])),
+        ('ws_item_unlisted_twice', WS, 'InboxItem', 2, S(unlistedCitations=[3, 3])),
+        ('ws_item_unlisted_zero', WS, 'InboxItem', 2, S(unlistedCitations=[0])),
+        ('ws_item_web_n_zero', WS, 'InboxItem', 2, P('sources.0.webN', 0)),
         ('ws_item_101_sources', WS, 'InboxItem', 2, S(sources=[{'n': i, 'title': 't', 'url': 'https://example.org/x', 'cited': False} for i in range(1, 102)])),
-        ('ws_item_unverified_year', WS, 'InboxItem', 2, S(unverifiedCitations=[2026])),
+        ('ws_item_unverified_1000000', WS, 'InboxItem', 2, S(unverifiedCitations=[1000000])),
         ('ws_item_unverified_repeated', WS, 'InboxItem', 2, S(unverifiedCitations=[7, 7])),
         ('ws_item_sources_not_a_list', WS, 'InboxItem', 2, S(sources={})),
         # 1.4.0 (D30): what the Workspace would never answer a member with

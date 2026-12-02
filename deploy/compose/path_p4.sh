@@ -5,6 +5,7 @@
 # The member is dave (ws-member, host-user, cmi-reader: nothing else erases him; P0 and P2 erase bob and carol). What the caller supplies: CMI, HOST, TENANT, `user_token NAME`, `call EXPECTED METHOD
 # URL TOKEN [BODY]`, `field`, `p4_hostsql SQL` (psql on the HOST's database), `${C[@]}` (compose), L. Names carry a random suffix; the words searched for are made of it.
 # The tenant may search three times a day: the count is zeroed before the path and after it (as the paths of the web search do), and the path makes three searches.
+# (a) goes through the Workspace (the browser-facing API, as dave in us-ops, an app whose action runs the agent in a thread of its own): the HOST's numbers reach the run page, the thread's runs and the inbox item (idp-workspace D32 to D34).
 set -u
 R4="$(openssl rand -hex 3)"; P4_SRC="p4-docs-$R4"; P4_KB="p4-kb-$R4"
 p4w() { echo "$1${R4//[0-9]/x}"; }
@@ -41,6 +42,26 @@ p4_agent "$A_MIX" '{"instructions":"Answer from the knowledge base and the web a
 p4_agent "$A_KID" '{"instructions":"Read the web and cite each source as [n].",'"$MODEL4"',"tools":{"gateway":"edge","allow":["web__web_search","web__web_fetch"]},"confirmation":{"default":"auto","tools":{"web__web_fetch":"confirm"}},"limits":{"confirmationTimeoutSeconds":900}}'
 p4_agent "$A_LEAD" '{"instructions":"Delegate and cite what the sub-agents found as [n].",'"$MODEL4"',"tools":{"gateway":"edge","allow":["web__web_search"]},"confirmation":{"default":"auto"},"subagents":[{"name":"'"$A_KID"'","description":"Reads the web."}],'"$CTX4"'}'
 
+# the Workspace side: dave is a member of us-ops (alice, its administrator, adds him) and an app whose action runs A_MIX; its run answers are read as dave reads them
+call 200 PUT "$WS/api/v1/workspaces/us-ops/members/dave" "$ALICE4" '{"roles":[]}' >/dev/null
+call 201 POST "$WS/api/v1/apps" "$ALICE4" '{"schemaVersion":"idp.workspace.app/v1","name":"p4cite","version":"1.0.0","title":"Cited answers","publisher":"IDP","capabilities":[],"actions":[{"name":"ask","title":"Ask with sources","target":{"kind":"host.run","agent":"'"$A_MIX"'"},"input":{"type":"object","required":["message"],"properties":{"message":{"type":"string"}},"additionalProperties":false}}]}' >/dev/null
+call 201 PUT "$WS/api/v1/workspaces/us-ops/installations/p4cite" "$ALICE4" '{"version":"1.0.0"}' >/dev/null
+p4_ask() { # p4_ask MESSAGE [THREAD]: a run through the Workspace; prints "RUN THREAD"
+  call 201 POST "$WS/v1/workspaces/us-ops/actions/invoke" "$DAVE4" "$(python3 -c "import json,sys; d={'app':'p4cite','action':'ask','input':{'message':sys.argv[1]}}; (d.update(threadId=sys.argv[2]) if sys.argv[2] else None); print(json.dumps(d))" "$1" "${2:-}")" | python3 -c "import json,sys; r=json.load(sys.stdin)['result']; print(r['id'], r['threadId'])"
+}
+p4_relay() { # p4_relay RUN THREAD NAME: what the Workspace shows dave of the run (the run, the thread's runs, the run's inbox item), as files in $L
+  local t0 n; call 200 GET "$WS/v1/workspaces/us-ops/runs/$1" "$DAVE4" > "$L/p4-$3-ws-run.json"
+  call 200 GET "$WS/v1/workspaces/us-ops/threads/$2/runs" "$DAVE4" > "$L/p4-$3-ws-thread.json"
+  t0=$(date +%s)
+  while :; do   # the item arrives when the Workspace's follower has seen the run finish
+    call 200 GET "$WS/v1/workspaces/us-ops/inbox?kind=run&status=all" "$DAVE4" | python3 -c "
+import json,sys
+hit=[i for i in json.load(sys.stdin)['items'] if i['externalRef']=='run:$1' and i['title'].endswith('— finished')]
+if hit: json.dump(hit[0], open('$L/p4-$3-ws-item.json','w'))
+sys.exit(0 if hit else 1)" && break
+    (( $(date +%s) - t0 > 60 )) && p4_bad "(a): no finished inbox item for run $1 in dave's inbox after 60 s"; sleep 1
+  done
+}
 p4_start() { # p4_start AGENT TOKEN THREAD RUN MESSAGE: a run in a thread (the thread is new, or the one that earlier runs wrote into)
   local body
   body="$(python3 -c "import json,sys; print(json.dumps({'threadId':sys.argv[1],'runId':sys.argv[2],'messages':[{'id':'m-'+sys.argv[2],'role':'user','content':sys.argv[3]}],'tools':[],'context':[]}))" "$3" "$4" "$5")"
@@ -64,16 +85,22 @@ p4_next() { p4_hostsql "SELECT next FROM citation_counters WHERE thread_id = '$1
 # (a) one run with a knowledge search and a web search: the numbers go on from one to the other and the lists are the two kinds' own; an answer citing one of each marks both; an invented number is unverified.
 # Then a follow-up run of the same thread goes on from where the first stopped.
 p4_fresh
-T_MIX="t4-$R4-mix"; RM1="r4-$R4-mix1"; RM2="r4-$R4-mix2"
-p4_start "$A_MIX" "$DAVE4" "$T_MIX" "$RM1" "mixed-cite: $WK1 $Q4"; p4_wait "$RM1"; p4_save "$RM1"   # the marker word is what the double's embedding finds the passage by (one unusual word shared); the web search ignores it
+read -r RM1 T_MIX <<< "$(p4_ask "mixed-cite: $WK1 $Q4")"; p4_wait "$RM1"; p4_save "$RM1"; p4_relay "$RM1" "$T_MIX" mix1   # the marker word is what the double's embedding finds the passage by (one unusual word shared); the web search ignores it
 NEXT1="$(p4_next "$T_MIX")"; [[ "$NEXT1" =~ ^[0-9]+$ ]] || p4_bad "(a): the thread $T_MIX has no citation counter ('$NEXT1')"
 A_SUM="$(python3 -I deploy/compose/cite_check.py mixed "$L/p4-$RM1.json" "$L/p4-$RM1-events.json" "$NEXT1")" || p4_bad "(a): the mixed run $RM1 (above)"
-echo "PASS: PATH P4a — a run of $A_MIX ($RM1, mixed-cite:) searched the knowledge base and the web: $A_SUM; sources holds the web results only (url, webN) and knowledgeSources the knowledge passages, in one counter without a hole"
+R_SUM="$(python3 -I deploy/compose/cite_check.py relay "$RM1" "$L/p4-$RM1.json" "$L/p4-mix1-ws-run.json" "$L/p4-mix1-ws-thread.json" "$L/p4-mix1-ws-item.json")" || p4_bad "(a): what the Workspace shows of the mixed run $RM1 (above)"
+echo "PASS: PATH P4a — a run of $A_MIX ($RM1, mixed-cite:) searched the knowledge base and the web: $A_SUM; sources holds the web results only (url, webN) and knowledgeSources the knowledge passages, in one counter without a hole; through the Workspace: $R_SUM"
 p4_fresh
-p4_start "$A_MIX" "$DAVE4" "$T_MIX" "$RM2" "know: $WK2"; p4_wait "$RM2"; p4_save "$RM2"
+read -r RM2 _ <<< "$(p4_ask "know: $WK2" "$T_MIX")"; p4_wait "$RM2"; p4_save "$RM2"
 NEXT2="$(p4_next "$T_MIX")"
 A_FU="$(python3 -I deploy/compose/cite_check.py followup "$L/p4-$RM2.json" "$L/p4-$RM2-events.json" "$NEXT1" "$NEXT2" "$L/p4-$RM1.json" "$DOC2")" || p4_bad "(a): the follow-up run $RM2 (above)"
 echo "PASS: PATH P4b — a follow-up run ($RM2) in the same thread: $A_FU; numbers of the first run are still one thing each"
+# a third run of the thread (its message names the second document, so that the first package lists a source and the run is checked at all) says a number the FIRST run gave and that none of its own lists has (the double echoes the member's words: "Echo: ..."): given in the thread, so not invented, but not listed either: unlistedCitations,
+# the same through the Workspace (the run, the thread's runs, the inbox item)
+OLD_N="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['sources'][0]['n'])" "$L/p4-$RM1.json")"
+read -r RM3 _ <<< "$(p4_ask "As said before [$OLD_N]. $WK2" "$T_MIX")"; p4_wait "$RM3"; p4_save "$RM3"; p4_relay "$RM3" "$T_MIX" mix3
+U_SUM="$(python3 -I deploy/compose/cite_check.py relay "$RM3" "$L/p4-$RM3.json" "$L/p4-mix3-ws-run.json" "$L/p4-mix3-ws-thread.json" "$L/p4-mix3-ws-item.json" "$OLD_N")" || p4_bad "(a): the third run $RM3, which cites the first run's number [$OLD_N] (above)"
+echo "PASS: PATH P4d — a third run ($RM3) of the thread cites [$OLD_N], a number the first run gave and its own lists lack: not unverified, unlisted: $U_SUM"
 
 # (b) a run that delegates to two sub-agents (one sub-agent release, called twice: each reads another page of the web and cites it). While the tree is alive (each sub-agent's page read waits for dave)
 # the database says the sub-agents hold no gateway credential of their own: credential_ref points at the root, which holds it. After the run nothing is held, the numbers are the thread's own and the counter is one past the highest.
