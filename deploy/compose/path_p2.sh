@@ -198,26 +198,30 @@ OBJ0=0; for d in "${P2_DOCS[@]}"; do OBJ0=$(( OBJ0 + $(p0_s3_keys | grep -c "/$d
 [[ "$JOBS0" -ge 7 && "$TICK0" -ge 14 && "$TEXT0" -ge 1 && "$OBJ0" -ge 7 ]] || p2_bad "(g): before the erasure there are $JOBS0 jobs, $TICK0 used tickets, $TEXT0 chunks with text and $OBJ0 objects (want at least 7, 14, 1, 7): the test would prove nothing"
 # the objects the erasure is about, recorded before it: the documents of this path (their chunks are what the projection embeds) and carol's memory records (scope subject). The erasure's own list (erasure_id) is added after it.
 MEMS="$(p1_sql "SELECT id FROM memory_records WHERE scope_kind = 'subject' AND scope_id = '$CAROL_ID'" | sed "s/.*/'&'/" | paste -sd, -)"; MEMS="${MEMS:-'00000000-0000-0000-0000-000000000000'}"
+# The projection events of the erased objects (idp-cmi D79): the erasure retires them in the transaction that sets its barrier (RequestErasure: processed_at = now(), processed_reason = 'erased'), and the purge
+# retires again what a writer queued after the barrier. So no wait on the projection is needed, in either embed mode: when the request has returned, none of those events is unprocessed, whatever is queued
+# for other documents. No vector exists for an erased object either (the erasure sets embedding NULL and embedding_model 'erased'; a vector written later would carry the model's name).
+EV_PRE="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ((kind = 'chunk' AND object_id IN ($IDS)) OR (kind = 'memory' AND object_id IN ($MEMS)))")"   # queued for the erased objects when the request is made
 ER="$(call 201 POST "$CMI/api/v1/erasures" "$(user_token alice)" '{"subject":"'"$CAROL_ID"'","reason":"P2: the member left"}')"; ER_ID="$(echo "$ER" | field "['erasureId']")"
+P2_DOCSET="SELECT id FROM knowledge_documents WHERE id IN ($IDS) OR erasure_id = '$ER_ID'"; P2_MEMSET="SELECT id FROM memory_records WHERE id IN ($MEMS) OR erasure_id = '$ER_ID'"
+P2_ERASED_EV="(kind = 'chunk' AND object_id IN ($P2_DOCSET)) OR (kind = 'memory' AND object_id IN ($P2_MEMSET))"
+P2_VEC="SELECT (SELECT count(*) FROM knowledge_chunks WHERE document_id IN ($P2_DOCSET) AND (embedding IS NOT NULL OR embedding_model IS DISTINCT FROM 'erased')) + (SELECT count(*) FROM memory_records WHERE id IN ($P2_MEMSET) AND embedding IS NOT NULL)"
+P2_ERASED_NOW="$(p1_sql "SELECT count(*) FROM projection_events WHERE $P2_ERASED_EV")"
+P2_OPEN="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ($P2_ERASED_EV)")"
+EV_ALL="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL")"
+P2_LATE="$(p1_sql "SELECT count(*) FROM projection_events WHERE ($P2_ERASED_EV) AND processed_at >= (SELECT created_at FROM erasures WHERE id = '$ER_ID') AND processed_reason IS DISTINCT FROM 'erased'")"   # processed after the request by anything but the retirement
+# P2_LATE is reported, not failed: a projection transaction that locked these events just before the erasure's retirement reached them commits them with its own reason (it saw the document still active); the purge then clears any vector it wrote, which the vector check after "verified" proves
+[[ "$P2_OPEN" == 0 ]] || p2_bad "(g): $P2_LATE not retired as erased, $P2_OPEN of the erased objects' projection events are unprocessed right after the erasure request returned ($P2_ERASED_NOW events, EMBED=$EMBED): the erasure must retire them in its own transaction (D79)"
 t0=$(p2_now_ms); ER_STATE=""
 for _ in $(seq 1 120); do ER_STATE="$(call 200 GET "$CMI/api/v1/erasures/$ER_ID" "$(user_token alice)" | field "['status']")"; [[ "$ER_STATE" == verified || "$ER_STATE" == failed ]] && break; sleep 1; done
 [[ "$ER_STATE" == verified ]] || p2_bad "(g): the erasure $ER_ID is '$ER_STATE', not verified"
 T_ER=$(python3 -c "print(round(($(p2_now_ms) - $t0) / 1000, 1))")
-# What the wait for the projection was there to show is about the ERASED objects only: the events that name them are processed without embedding anything (Project: a document with erasure_id is not active, so the event is
-# done with no vector), and no vector exists for them, none written after the erasure (the erasure sets embedding NULL and embedding_model 'erased'; a vector written later would carry the model's name). The queue is
-# FIFO by id (idp-cmi Project: ORDER BY id), so those events wait behind every earlier event, which on the real image is minutes of CPU for documents that are not carol's: the wait is for the erased objects' events, not
-# for the queue (the whole-queue drain measured the CPU, and failed a 4-core runner after 30 minutes with 147 events left). Bounded (15 minutes); the real image may not reach them in time and then the vector check below is what stands.
-P2_DOCSET="SELECT id FROM knowledge_documents WHERE id IN ($IDS) OR erasure_id = '$ER_ID'"; P2_MEMSET="SELECT id FROM memory_records WHERE id IN ($MEMS) OR erasure_id = '$ER_ID'"
-P2_ERASED_EV="(kind = 'chunk' AND object_id IN ($P2_DOCSET)) OR (kind = 'memory' AND object_id IN ($P2_MEMSET))"
-P2_VEC="SELECT (SELECT count(*) FROM knowledge_chunks WHERE document_id IN ($P2_DOCSET) AND (embedding IS NOT NULL OR embedding_model IS DISTINCT FROM 'erased')) + (SELECT count(*) FROM memory_records WHERE id IN ($P2_MEMSET) AND embedding IS NOT NULL)"
+# once verified (the purge has run): still none unprocessed, all of them retired as erased, and no vector for an erased object, none written after the erasure
 VEC_ER="$(p1_sql "$P2_VEC")"
-EV_ALL="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL")"; EV_ERASED="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ($P2_ERASED_EV)")"; EV_TOTAL="$(p1_sql "SELECT count(*) FROM projection_events WHERE $P2_ERASED_EV")"; t1=$(p2_now_ms)
-while [[ "$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ($P2_ERASED_EV)")" != 0 ]]; do (( $(p2_now_ms) - t1 > 900000 )) && break; sleep 5; done
-T_DRAIN=$(python3 -c "print(round(($(p2_now_ms) - $t1) / 1000, 1))")
-EV_LEFT="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ($P2_ERASED_EV)")"; VEC_NOW="$(p1_sql "$P2_VEC")"
-[[ "$VEC_ER$VEC_NOW" == 00 ]] || p2_bad "(g): vectors of erased objects: $VEC_ER right after the erasure, $VEC_NOW after the projection ran over their events (want none: no embedding, and none written after the erasure)"
-[[ "$EV_LEFT" == 0 || "$EMBED" == real ]] || p2_bad "(g): $EV_LEFT of the erased objects' projection events are still queued $T_DRAIN s after the erasure (EMBED=$EMBED)"
-P2_SKIPPED="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NOT NULL AND ($P2_ERASED_EV)")"
+EV_LEFT="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ($P2_ERASED_EV)")"; EV_TOTAL="$(p1_sql "SELECT count(*) FROM projection_events WHERE $P2_ERASED_EV")"
+P2_RETIRED="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_reason = 'erased' AND ($P2_ERASED_EV)")"
+[[ "$VEC_ER" == 0 ]] || p2_bad "(g): $VEC_ER vectors of erased objects exist after the erasure (want none: no embedding, none written after it)"
+[[ "$EV_LEFT" == 0 && "$P2_RETIRED" -ge "$EV_PRE" ]] || p2_bad "(g): after the erasure was verified $EV_LEFT of the erased objects' events are unprocessed and $P2_RETIRED of $EV_TOTAL are marked erased (of which $EV_PRE were queued when the request was made)"
 JOBS1="$(p1_sql "SELECT count(*) FROM knowledge_conversions WHERE document_id IN ($IDS)")"; TICK1="$(p1_sql "SELECT count(*) FROM knowledge_ticket_uses WHERE document_id IN ($IDS)")"
 TEXT1="$(p1_sql "SELECT count(*) FROM knowledge_chunks WHERE document_id IN ($IDS) AND (content <> '[erased]' OR index_text <> '[erased]')")"
 LOCS1="$(p1_sql "SELECT count(*) FROM knowledge_chunks WHERE document_id IN ($IDS) AND (sheet <> '' OR cell_range <> '' OR heading_path <> '' OR table_name <> '')")"
@@ -225,4 +229,4 @@ OBJ1=0; for d in "${P2_DOCS[@]}"; do OBJ1=$(( OBJ1 + $(p0_s3_keys | grep -c "/$d
 [[ "$JOBS1$TICK1$TEXT1$LOCS1$OBJ1" == 00000 ]] || p2_bad "(g): after the erasure $JOBS1 jobs, $TICK1 tickets, $TEXT1 chunks with text, $LOCS1 with a locator and $OBJ1 objects are left"
 for w in "$W_PDF2" "$W_DOCC" "$W_PPT2" "$W_XLS" "$W_KEEP" "$W_NEWC"; do [[ "$(p2_loc "$w")" == none ]] || p2_bad "(g): after the erasure '$w' is still found"; done
 CONV1="$(p1_metric idp_cmi_conversions_total outcome=succeeded)"; CONVT="$(p1_metric idp_cmi_conversions_total outcome=truncated)"; CONVF="$(p1_metric idp_cmi_conversions_total outcome=failed code=no_text)"
-echo "PASS: PATH P2g — the erasure of carol ($ER_ID) was verified after $T_ER s: of ${#P2_DOCS[@]} documents with $JOBS0 conversion jobs, $TICK0 used tickets, $TEXT0 chunks with text and $OBJ0 objects before, none is left ($JOBS1 jobs, $TICK1 tickets, $TEXT1 chunks with text or index text, $LOCS1 with a locator, $OBJ1 objects) and none of her words is found; no vector of an erased object exists (none right after the erasure, none after the projection went over its $EV_TOTAL events: $P2_SKIPPED processed, $EV_LEFT still queued behind $EV_ALL queued in all, waited $T_DRAIN s); idp_cmi_conversions_total grew by $(( CONV1 - CONV0 )) succeeded, $CONVT truncated, $CONVF failed with no_text"
+echo "PASS: PATH P2g — the erasure of carol ($ER_ID) was verified after $T_ER s: of ${#P2_DOCS[@]} documents with $JOBS0 conversion jobs, $TICK0 used tickets, $TEXT0 chunks with text and $OBJ0 objects before, none is left ($JOBS1 jobs, $TICK1 tickets, $TEXT1 chunks with text or index text, $LOCS1 with a locator, $OBJ1 objects) and none of her words is found; of the $EV_TOTAL projection events of the erased objects $P2_RETIRED were retired by the erasure (processed_reason erased; the rest the projection had processed before it; $EV_PRE were queued when the request was made and none was unprocessed when it returned, with $EV_ALL queued for other documents, and none after it was verified) without waiting for the projection, and no vector of an erased object exists; idp_cmi_conversions_total grew by $(( CONV1 - CONV0 )) succeeded, $CONVT truncated, $CONVF failed with no_text"
