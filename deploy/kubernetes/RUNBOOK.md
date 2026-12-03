@@ -603,7 +603,7 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 | 补算 | 同样不跨嵌入调用开事务；写回时还要求文档没被擦除、仍是现行或已被取代 | — | 旧版本里，补算等嵌入时被擦除的文档仍可能拿到向量；升级后不会，擦除的清除（purge）也会清掉 |
 | 平台验收 | P2g 打印擦除请求本身的耗时 | — | 无需操作 |
 
-## 升级须知（知识库 KB5 的 BOM：去重、压缩包导入、报错、"我的知识库"与管理页，草稿，2026-12-02）
+## 升级须知（知识库 KB5 的 BOM：去重、压缩包导入、报错、"我的知识库"与管理页，2026-12-02）
 
 从 CMI 投影修正的 BOM 升到这个 BOM：**同一个知识库里内容相同的原件只入一份；成员可以导入 zip、对出处报错、看文档大纲；Workspace 有"我的知识库"、"知识库管理"与文档页，回答里的引用可以"打开"到原件的那一处**（idp-cmi ADR-0001 D81 与它的补充，idp-workspace D35–D36，idp-host 契约 1.14.0，约定 `docs/adr/kb5-api.md`）。
 
@@ -621,7 +621,7 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 | idp-workspace 契约 `idp.telos.workspace` 1.6.0、HOST 契约 `idp.telos.host` 1.14.0、CMI 契约 `idp.telos.cmi` 1.8.0（都只做新增） | 见各自的 CHANGELOG | `idp-contracts` 已发布 | 无需操作 |
 | 验收 | 新路径 **P5**（经 Workspace 的路由，以成员的身份：上传、重复、zip 与它的限制、元数据、大纲与下载、部门外成员的 404、报错、别名失效、引用的位置、擦除；compose）与 **U1**（第一条浏览器路径：Chromium 经 Keycloak 登录，两个成员用知识库页面；compose，要 node 与 idp-workspace 的 `npm ci`；CI 用 playwright-core 固定版本自带的 Chromium（`npx playwright-core install --with-deps chromium`，`~/.cache/ms-playwright` 按版本缓存）） | `tests/paths.yaml` | 无需操作；P5 擦除 dave 与 erin，之后不能再用他们 |
 
-## 升级须知（H6 的 BOM：删除会话与主体擦除，草稿，2026-12-02）
+## 升级须知（H6 的 BOM：删除会话与主体擦除，2026-12-02）
 
 从知识库 KB5 的 BOM 升到这个 BOM：**成员可以删除自己的会话；管理员可以擦除一个人在 HOST、CMI、Workspace、idp-mcp 里的个人内容（四眼、统一的擦除接口、协调器 `tools/erase_subject.py`）**。设计与每家的做法：`docs/adr/h6-erasure-design.md`（含各组件实现后的追记）；idp-host D102–D121，idp-cmi D82，idp-workspace D37，idp-mcp D55。
 
@@ -706,3 +706,13 @@ printf '%s\n' "$SUBJECT" | tools/erase_subject.py --config erase-eli.json --stat
 ### 验收
 
 新路径 **X1**（compose：frank 的三个会话，删除其中一个，再用协调器与两位擦除员擦除他；扫描四个库的每张表、五家的日志，另一位成员与另一个租户的擦除员）；P0、P2、P3、P5 改成四眼的新接口；U1 多一步：成员在页面里删除会话。`tests/paths.yaml`、`tools/tests/test_erase_subject.py`。
+
+2026-12-02 的结果（idp-host db71ea9、idp-cmi e5239e7、idp-workspace 06f41c7、idp-mcp 69b4b26，之后 df40cc1）：
+- **T2**（compose，嵌入替身）：29 条路径，87 项通过，用时 620 秒。X1 用时 95 秒，预算 240 秒。
+- **X1 的扫描**：四个库的每张表（只除外 `erasures` 与 `schema_migrations`）、五家的日志里都找不到 frank 的 id、用户名和三句秘密短语。
+- **其他检查**：
+  - 擦除员的令牌在四家读内容都是 403；
+  - 另一个租户的擦除员在四家都得到 404，真 id 与随机 id 的回答一样；
+  - 成员关系移除后，`workspace_members` 不留行。
+- **全量 kind**（临时集群，gVisor）：22 条路径，65 项通过，用时 1066 秒。节点内存峰值 4.0 GiB（`docker stats`），cgroup `memory.peak` 为 6.6 GiB。注册服务改为验证 Keycloak 令牌；`e2e-mcp` 的令牌里，客户端角色与领域角色合在同一个 `roles` 里。
+- **idp-mcp df40cc1 的 T1**：17 条路径，53 项通过。
