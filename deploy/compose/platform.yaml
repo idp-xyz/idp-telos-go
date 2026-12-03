@@ -552,7 +552,8 @@ services:
     <<: *hardened
     image: ${IDP_FAKEMODEL_IMAGE:-idp-host-fakemodel:dev}
     networks: [upstream]
-    environment: {IDP_FAKEMODEL_LISTEN: '0.0.0.0:18080'}
+    # TEST STACK ONLY: the double logs each request body (`request-body <json>`), which PATH S1 reads to see what the HOST sent (response_format, effort fragments)
+    environment: {IDP_FAKEMODEL_LISTEN: '0.0.0.0:18080', FAKEMODEL_LOG_BODIES: '1'}
   host-admin:
     <<: *hardened
     image: ${IDP_HOST_IMAGE:-idp-host:dev}

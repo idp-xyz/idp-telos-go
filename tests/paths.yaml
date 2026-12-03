@@ -246,6 +246,15 @@ paths:
     script: deploy/compose/path_p4.sh
     files: [deploy/compose/cite_check.py]
     notes: unified citation numbering (idp-host D70 to D85). Compose only (no manifest, policy or sandbox runtime). Makes three web searches of the tenant's three a day and zeroes the count before and after
+  - id: S1
+    pass: [S1a, S1b, S1c, S1d, S1e, S1f]
+    components: [idp-host, idp-workspace]
+    needs: []
+    uses: [dave]
+    budgetSeconds: 90
+    script: deploy/compose/path_s1.sh
+    files: [deploy/compose/s1_check.py, deploy/compose/browser_activity.mjs]
+    notes: HOST structured output, thinking effort and ACTIVITY_SNAPSHOT (idp-host D127 to D135, contract 1.16.0) with the model double as the provider local-so (needs the double's json flow and request-body log), and the Workspace shell's handling of a finished activity run (f, Chromium). Compose only
   - id: U1
     pass: [U1]
     components: [idp-workspace, idp-cmi, idp-host]

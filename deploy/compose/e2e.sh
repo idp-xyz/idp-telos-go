@@ -271,6 +271,22 @@ fi
 if [[ "$MODEL" != live ]]; then
   sed -i 's/^    external: false$/    external: false\n    reasoningEffort: true/' "$L/host.yaml"
   printf '  - name: local-ext\n    kind: openai\n    baseUrl: %s\n    insecure: true\n' "$MODEL_BASE" >> "$L/host.yaml"
+  # PATH S1 (idp-host D127 to D135): a third provider that is the same double, configured as a constrained one: the answer's schema goes in `response_format` (json_schema, strict; a provider view that drops
+  # `maxLength` and inlines `$ref`s) and each thinking effort is a request fragment of the model server (llama.cpp / vLLM `chat_template_kwargs`). Only a release that names `local-so` is affected: the agents of the other paths use `local`.
+  cat >> "$L/host.yaml" <<'YAML'
+  - name: local-so
+    kind: openai
+    baseUrl: MODEL_BASE_HERE
+    insecure: true
+    external: false
+    structuredOutput: {mode: json_schema, strict: true, drop: [maxLength], inlineRefs: true}
+    models:
+      - match: "fake-*"
+        effort:
+          off: {chat_template_kwargs: {enable_thinking: false}}
+          low: {chat_template_kwargs: {enable_thinking: true}}
+YAML
+  sed -i "s#MODEL_BASE_HERE#$MODEL_BASE#" "$L/host.yaml"
 fi
 # the CMI: the HOST reads AS THE MEMBER (RFC 8693 exchange for the CMI audience, so a member's own memories are the ones
 # retrieved) and writes conversation memory with its own identity (the client idp-host-svc: cmi-writer), for which it
@@ -1646,6 +1662,16 @@ else
   source deploy/compose/path_p4.sh
 fi
 path_end P4; else path_skip P4; fi
+
+if want S1; then path_start S1
+# ---- PATH S1: structured output, the thinking effort and ACTIVITY_SNAPSHOT (idp-host ADR-0001 D127 to D135, contract idp.telos.host 1.16.0; idp-workspace D38); the steps are in deploy/compose/path_s1.sh, s1_check.py (a to e)
+# and browser_activity.mjs (f). It uses the provider local-so (the model double as a constrained provider) and the double's `json:` flow and request-body log; with MODEL=live it is NOT_RUN ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH S1 uses the model double's json: flow (MODEL=fake)"
+else
+  source deploy/compose/path_s1.sh
+fi
+path_end S1; else path_skip S1; fi
 
 if want U1; then path_start U1
 # ---- PATH U1: the first browser path (KB5; idp-workspace D35, D36): Chromium signs dave and erin in through Keycloak and uses the knowledge pages of the shell (deploy/compose/path_u1.sh, browser_kb.mjs); uses the model double's know: flow ----

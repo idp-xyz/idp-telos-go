@@ -231,6 +231,11 @@ if HOST in schemas:
         ('release_context_one_knowledge_tool', HOST, 'AgentRelease', 0, P('definition.context', {'cmi': True, 'tools': ['knowledge__find']})),
         ('release_context_rewrite_model', HOST, 'AgentRelease', 0, P('definition.context', {'cmi': True, 'rewrite': 'model'})),
         ('release_context_rewrite_off', HOST, 'AgentRelease', 0, P('definition.context', {'cmi': True, 'rewrite': 'off'})),
+        # 1.16.0 (H1-H3, D127-D135): the thinking effort and the structured output
+        ('release_model_effort_medium', HOST, 'AgentRelease', 0, P('definition.model.effort', 'medium')),
+        ('release_output_message', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        ('release_output_activity_limits', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'delivery': 'activity', 'activityType': 'example/plan', 'maxBytes': 262144, 'maxDepth': 64, 'maxAttempts': 1,
+                                                                                         'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
     ]
     NEGATIVE += [
         ('host_run_source_web_n_zero', HOST, 'AgentRun', 0, S(sources=[{'n': 1, 'title': 't', 'url': 'https://example.org/x', 'webN': 0, 'cited': False}])),
@@ -255,6 +260,15 @@ if HOST in schemas:
         ('release_context_four_knowledge_tools', HOST, 'AgentRelease', 0, P('definition.context', {'cmi': True, 'tools': ['knowledge__search', 'knowledge__read', 'knowledge__find', 'knowledge__search']})),
         ('release_context_rewrite_auto', HOST, 'AgentRelease', 0, P('definition.context', {'cmi': True, 'rewrite': 'auto'})),
         ('release_allow_a_knowledge_tool', HOST, 'AgentRelease', 0, P('definition.tools', {'gateway': 'edge', 'allow': ['knowledge__search']})),
+        # 1.16.0 (H1-H3, D127-D135)
+        ('release_model_effort_max', HOST, 'AgentRelease', 0, P('definition.model.effort', 'max')),
+        ('release_output_format_yaml', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'yaml', 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        ('release_output_without_schema', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json'})),
+        ('release_output_delivery_stream', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'delivery': 'stream', 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        ('release_output_activity_type_upper', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'delivery': 'activity', 'activityType': 'Example/Plan', 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        ('release_output_three_attempts', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'maxAttempts': 3, 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        ('release_output_max_bytes_too_big', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'maxBytes': 262145, 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        ('release_output_unknown_field', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'strict': True, 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
         ('host_wrong_schema_version', HOST, 'AgentRelease', 0, S(schemaVersion='idp.host.agent/v2')),
         ('host_version_zero', HOST, 'AgentRelease', 0, S(version=0)),
         ('host_bad_agent_name', HOST, 'AgentRelease', 0, S(agentName='Parcel Assistant')),

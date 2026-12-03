@@ -1,6 +1,6 @@
 {
   "scope": "FILE_LEVEL_ONLY",
-  "checked_on": "2026-12-02",
+  "checked_on": "2026-12-03",
   "validator": "jsonschema 4.26.0",
   "referencing": "0.37.0",
   "draft": "2020-12",
@@ -12,9 +12,9 @@
       "definitions": 12
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.15.0",
-      "version": "1.15.0",
-      "definitions": 35
+      "id": "urn:idp:telos:host:1.16.0",
+      "version": "1.16.0",
+      "definitions": 36
     },
     "idp.telos.cmi": {
       "id": "urn:idp:telos:cmi:1.9.0",
@@ -27,12 +27,12 @@
       "definitions": 33
     }
   },
-  "positive_cases": 192,
-  "negative_cases": 257,
-  "passed": 449,
-  "total": 449,
-  "invariants_passed": 60,
-  "invariants_total": 60,
+  "positive_cases": 196,
+  "negative_cases": 265,
+  "passed": 461,
+  "total": 461,
+  "invariants_passed": 61,
+  "invariants_total": 61,
   "producer_sync": "PASSED",
   "caller_assertion_vectors_sync": {
     "idp-mcp": "IDENTICAL",
@@ -85,49 +85,52 @@
     "idp_telos_mcp_1_5_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_14_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_15_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_13_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_14_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_12_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_13_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_11_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_12_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_10_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_11_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_9_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_10_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_8_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_9_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_5_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_4_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_3_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_2_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_1_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_host_1_15_0_is_additive_over_1_0_0": {
+    "idp_telos_host_1_16_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_host_1_16_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "idp_telos_cmi_1_9_0_is_additive_over_1_8_0": {
@@ -367,17 +370,17 @@
       "errors": []
     },
     {
-      "case": "example:SkillRelease#2",
+      "case": "example:AgentRelease#2",
       "namespace": "idp.telos.host",
-      "definition": "SkillRelease",
+      "definition": "AgentRelease",
       "expected_valid": true,
       "passed": true,
       "errors": []
     },
     {
-      "case": "example:Envelope#3",
+      "case": "example:SkillRelease#3",
       "namespace": "idp.telos.host",
-      "definition": "Envelope",
+      "definition": "SkillRelease",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -391,9 +394,9 @@
       "errors": []
     },
     {
-      "case": "example:AgentRun#5",
+      "case": "example:Envelope#5",
       "namespace": "idp.telos.host",
-      "definition": "AgentRun",
+      "definition": "Envelope",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -447,9 +450,9 @@
       "errors": []
     },
     {
-      "case": "example:RunOptions#12",
+      "case": "example:AgentRun#12",
       "namespace": "idp.telos.host",
-      "definition": "RunOptions",
+      "definition": "AgentRun",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -479,7 +482,15 @@
       "errors": []
     },
     {
-      "case": "example:Erasure#16",
+      "case": "example:RunOptions#16",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Erasure#17",
       "namespace": "idp.telos.host",
       "definition": "Erasure",
       "expected_valid": true,
@@ -1368,6 +1379,30 @@
     },
     {
       "case": "release_context_rewrite_off",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "release_model_effort_medium",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "release_output_message",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "release_output_activity_limits",
       "namespace": "idp.telos.host",
       "definition": "AgentRelease",
       "expected_valid": true,
@@ -2346,6 +2381,86 @@
       "passed": true,
       "errors": [
         "definition/tools/allow/0: 'knowledge__search' should not be valid under {'pattern': '^(agent__|resource__|knowledge__)'}"
+      ]
+    },
+    {
+      "case": "release_model_effort_max",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/model/effort: 'max' is not one of ['off', 'low', 'medium', 'high']"
+      ]
+    },
+    {
+      "case": "release_output_format_yaml",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/output/format: 'json' was expected"
+      ]
+    },
+    {
+      "case": "release_output_without_schema",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/output: 'schema' is a required property"
+      ]
+    },
+    {
+      "case": "release_output_delivery_stream",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/output/delivery: 'stream' is not one of ['message', 'activity']"
+      ]
+    },
+    {
+      "case": "release_output_activity_type_upper",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/output/activityType: 'Example/Plan' does not match '^[a-z][a-z0-9-]*(\\\\.[a-z0-9-]+)*(/[a-z0-9-]+)*$'"
+      ]
+    },
+    {
+      "case": "release_output_three_attempts",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/output/maxAttempts: 3 is greater than the maximum of 2"
+      ]
+    },
+    {
+      "case": "release_output_max_bytes_too_big",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/output/maxBytes: 262145 is greater than the maximum of 262144"
+      ]
+    },
+    {
+      "case": "release_output_unknown_field",
+      "namespace": "idp.telos.host",
+      "definition": "AgentRelease",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "definition/output: Additional properties are not allowed ('strict' was unexpected)"
       ]
     },
     {
