@@ -5,14 +5,15 @@ Users: alice (ws-admin, cmi-admin, host-user), dave and erin (ws-member, host-us
 intents), hostadmin, hostapprover, bridgeop (ws-member and bridge-reviewer: the operator who authorizes the reviewer account of a
 bridge connection, idp-mcp-bridge RUNBOOK 5.6). User ids are fixed here and written to CLIENTS_FILE, because idp-eer
 maps principals by (issuer, sub).
-Clients:
+eli and eva (H6): the two erasers of the four-eyes erasure (host-eraser, cmi-eraser, ws-eraser, mcp-eraser): their tokens (password grant of e2e-cli, which carries every platform audience)
+request and approve erasures; they can read nothing. Clients:
 - workspace-shell   the Workspace shell (public, authorization code + PKCE), aud idp-workspace
 - idp-workspace     the Workspace as token-exchange requester: a member's token -> aud idp-host / eer-runtime / idp-cmi (a member's own memory) /
                     idp-mcp-bridge (the bridge's internal API: connected services, idp-workspace D30); the exchanged token keeps `roles` and
                     `tenant_id` (the bridge reads the member, the tenant and the reviewer role from them)
 - svc-eer           idp-eer's projector as an inbox producer (client credentials): aud idp-workspace, ws-producer
 - eer-intelligence  idp-eer's Intelligence worker at the CMI (client credentials): aud idp-cmi, cmi-reader + cmi-writer
-- idp-host-svc      the HOST's own identity at the CMI (client credentials): aud idp-cmi, cmi-reader + cmi-writer (it writes conversation memory)
+- idp-host-svc      the HOST's own identity at the CMI (client credentials): aud idp-cmi, cmi-reader + cmi-writer (it writes conversation memory) + cmi-host (H6: its redaction route)
 - idp-host          the HOST as RFC 8693 token-exchange requester: a member's token (aud idp-host) -> a token for the idp-mcp
                     gateway (aud GATEWAY, azp = idp-host) or for the CMI (aud idp-cmi: the CMI then sees the member, so a
                     member's own memories are the ones retrieved)
@@ -76,20 +77,37 @@ user_mappers = [tenant_attr, roles_map, username]
 
 users = {"alice": ["ws-admin", "cmi-admin", "host-user"], "bob": ["ws-member", "host-user", "cmi-reader"], "carol": ["ws-member", "host-user", "cmi-reader"], "operator": [], "hostadmin": ["host-admin"], "hostapprover": ["host-approver"],
          "bridgeop": ["ws-member", "bridge-reviewer"],
-         "dave": ["ws-member", "host-user", "cmi-reader"], "erin": ["ws-member", "host-user", "cmi-reader"]}
+         "dave": ["ws-member", "host-user", "cmi-reader"], "erin": ["ws-member", "host-user", "cmi-reader"],
+         # H6 (platform design docs/adr/h6-erasure-design.md section 3): two erasers, the four-eyes pair. Each holds the eraser role of every component that has an erasure API (the idp-mcp registry's own
+         # admin tokens are its dev-token, not Keycloak's, in this platform: its role mcp-eraser is carried by the dev token the acceptance mints). They hold no other role: an eraser cannot read content
+         "eli": ["host-eraser", "cmi-eraser", "ws-eraser", "mcp-eraser"], "eva": ["host-eraser", "cmi-eraser", "ws-eraser", "mcp-eraser"],
+         # PATH X1 (H6): frank is the person who is erased and gina a member who must be unaffected (P0, P2, P3, P5 and U1 erase or use bob, carol, dave and erin); mia is an eraser of ANOTHER tenant (a tenant none of the
+         # components has a row for): her token verifies, and every erasure of this platform's tenant is a 404 to her
+         "frank": ["ws-member", "host-user", "cmi-reader"], "gina": ["ws-member", "host-user", "cmi-reader"],
+         "mia": ["host-eraser", "cmi-eraser", "ws-eraser", "mcp-eraser"],
+         # the idp-mcp registry's people for the SYSTEM tenant (the platform's own workload tenant, one gateway of its own: PATH P2's system gateway): the registry takes the tenant from the token, and a user has one
+         "scarol": [], "salice": [], "sbob": []}
+# the registry roles of the people (client roles of idp-mcp-registry)
+MCP_CLIENT_ROLES = {"carol": ["admin"], "alice": ["operator"], "bob": ["reviewer"], "scarol": ["admin"], "salice": ["operator"], "sbob": ["reviewer"]}
+OTHER_TENANT = "00000000-0000-4000-8000-00000000a0a0"
 passwords = {u: secrets.token_urlsafe(16) for u in users}
 ids = {u: str(uuid.uuid4()) for u in users}
 # the ingest workload's service-account user has a fixed id: the gateway takes the caller's subject from `sub` (idp-mcp adapters/identity/jwt.go), the ingest sandbox compares it with the `sub` of
 # the CMI's tickets, and the CMI's `workloadSubject` is therefore this id (written to CLIENTS_FILE under ids.idp-cmi-ingest), not the preferred_username
 ids["idp-cmi-ingest"] = str(uuid.uuid4())
-secret = {c: secrets.token_urlsafe(32) for c in ("idp-workspace", "idp-host-svc", "idp-host", "idp-probe", "svc-eer", "eer-intelligence", "e2e-cli", "idp-bridge-directory", "idp-lifecycle-svc", "idp-cmi-ingest")}
+secret = {c: secrets.token_urlsafe(32) for c in ("idp-workspace", "idp-host-svc", "idp-host", "idp-probe", "svc-eer", "eer-intelligence", "e2e-cli", "idp-bridge-directory", "idp-lifecycle-svc", "idp-cmi-ingest", "e2e-mcp")}
 realm = {
     "realm": "idp", "enabled": True, "sslRequired": "none", "accessTokenLifespan": 600,
-    "roles": {"realm": [{"name": r} for r in ("ws-admin", "ws-member", "ws-producer", "host-user", "host-admin", "host-approver", "cmi-admin", "cmi-writer", "cmi-reader", "bridge-reviewer")]},
+    "roles": {"realm": [{"name": r} for r in ("ws-admin", "ws-member", "ws-producer", "host-user", "host-admin", "host-approver", "cmi-admin", "cmi-writer", "cmi-reader", "bridge-reviewer",
+                                                                   "host-eraser", "cmi-eraser", "ws-eraser", "mcp-eraser", "cmi-host")],
+              # the idp-mcp registry's own roles (RoleAdmin, RoleOperator, RoleReviewer) are CLIENT roles of the bearer-only client idp-mcp-registry, not realm roles: a bare `admin` in the `roles` claim of any token of the realm
+              # could be taken for their own admin by a component that reads `roles`. Only the client e2e-mcp maps them into `roles` (a user-client-role mapper); e2e-cli, the shell and the exchanges never do
+              "client": {"idp-mcp-registry": [{"name": r} for r in ("admin", "operator", "reviewer")]}},
     "users": [{"id": ids["idp-cmi-ingest"], "username": "service-account-idp-cmi-ingest", "enabled": True, "serviceAccountClientId": "idp-cmi-ingest"},
               {"username": "service-account-idp-bridge-directory", "enabled": True, "serviceAccountClientId": "idp-bridge-directory",
                "clientRoles": {"realm-management": ["view-users"]}}] + [{"id": ids[u], "username": u, "enabled": True, "emailVerified": True, "email": u + "@example.com", "firstName": u, "lastName": "User",
-               "attributes": {"tenant_id": [tenant]}, "realmRoles": roles,
+               "attributes": {"tenant_id": [OTHER_TENANT if u == "mia" else SYSTEM_TENANT if u in ("scarol", "salice", "sbob") else tenant]}, "realmRoles": roles,
+               **({"clientRoles": {"idp-mcp-registry": MCP_CLIENT_ROLES[u]}} if u in MCP_CLIENT_ROLES else {}),
                "credentials": [{"type": "password", "value": passwords[u], "temporary": False}]} for u, roles in users.items()],
     "clients": [
         {"clientId": "workspace-shell", "enabled": True, "protocol": "openid-connect", "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
@@ -106,7 +124,7 @@ realm = {
          "protocolMappers": [audience("idp-workspace"), hardcoded("tenant_id", tenant), hardcoded("roles", json.dumps(["ws-producer"]), "JSON"), username]},
         {"clientId": "idp-host-svc", "enabled": True, "protocol": "openid-connect", "publicClient": False, "secret": secret["idp-host-svc"], "standardFlowEnabled": False,
          "serviceAccountsEnabled": True, "fullScopeAllowed": False, "attributes": {"access.token.lifespan": "3600"},
-         "protocolMappers": [audience("idp-cmi"), hardcoded("tenant_id", tenant), hardcoded("roles", json.dumps(["cmi-reader", "cmi-writer"]), "JSON"), username]},
+         "protocolMappers": [audience("idp-cmi"), hardcoded("tenant_id", tenant), hardcoded("roles", json.dumps(["cmi-reader", "cmi-writer", "cmi-host"]), "JSON"), username]},   # cmi-host: the HOST's route that redacts what a deleted conversation left in the CMI (idp-cmi D82)
         {"clientId": "eer-intelligence", "enabled": True, "protocol": "openid-connect", "publicClient": False, "secret": secret["eer-intelligence"], "standardFlowEnabled": False,
          "serviceAccountsEnabled": True, "fullScopeAllowed": False,
          "protocolMappers": [audience("idp-cmi"), hardcoded("tenant_id", tenant), hardcoded("roles", json.dumps(["cmi-reader", "cmi-writer"]), "JSON"), username]},
@@ -140,6 +158,14 @@ realm = {
         # accounts, which is off here and must stay off: the bridge refuses a token with `sid`)
         {"clientId": "idp-lifecycle-svc", "enabled": True, "protocol": "openid-connect", "publicClient": False, "secret": secret["idp-lifecycle-svc"], "standardFlowEnabled": False,
          "serviceAccountsEnabled": True, "fullScopeAllowed": False, "protocolMappers": [audience("idp-mcp-bridge")]},
+        # the idp-mcp registry verifies its administrators' tokens against Keycloak's keys (IDP_ADMIN_JWKS_URL; the kind overlay: the production shape; compose keeps the registry's development tokens): audience idp-mcp-registry, the
+        # `roles` and `tenant_id` claims. e2e-mcp is the acceptance's password-grant client for those people, with an hour of lifetime (the kind script keeps its administrator tokens for the whole run)
+        {"clientId": "idp-mcp-registry", "enabled": True, "protocol": "openid-connect", "bearerOnly": True, "publicClient": False, "standardFlowEnabled": False},
+        {"clientId": "e2e-mcp", "enabled": True, "protocol": "openid-connect", "publicClient": False, "secret": secret["e2e-mcp"], "standardFlowEnabled": False, "directAccessGrantsEnabled": True,
+         "fullScopeAllowed": True, "attributes": {"access.token.lifespan": "3600"},
+         "protocolMappers": [audience("idp-mcp-registry"), {"name": "registry-roles", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-client-role-mapper", "consentRequired": False,
+                                                           "config": {"usermodel.clientRoleMapping.clientId": "idp-mcp-registry", "claim.name": "roles", "jsonType.label": "String", "multivalued": "true",
+                                                                      "access.token.claim": "true", "id.token.claim": "false"}}] + user_mappers},
         {"clientId": "e2e-cli", "enabled": True, "protocol": "openid-connect", "publicClient": False, "secret": secret["e2e-cli"], "standardFlowEnabled": False,
          "directAccessGrantsEnabled": True, "fullScopeAllowed": True,
          "protocolMappers": [audience("idp-workspace"), audience("idp-host"), audience("idp-probe"), audience("idp-cmi"), audience("eer-runtime")] + user_mappers},

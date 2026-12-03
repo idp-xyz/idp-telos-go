@@ -263,7 +263,7 @@ token_json() { python3 -c 'import json,sys; print(json.load(sys.stdin)["access_t
 KC=(curl -sf --noproxy '*' --cacert "$L/tls/ca.crt")
 user_token() { "${KC[@]}" "$ISSUER/protocol/openid-connect/token" -d grant_type=password -d client_id=e2e-cli -d "client_secret=$(secret_of e2e-cli)" -d "username=$1" -d "password=$(secret_of "$1")" | token_json; }
 rnd() { openssl rand -hex 16; }
-PG=$(rnd) CMI_DB=$(rnd) HOST_DB=$(rnd) WS_DB=$(rnd) MCP_DB=$(rnd) WEB_DB=$(rnd) BRIDGE_DB=$(rnd) EER_OWNER=$(rnd) EER_APP=$(rnd) EER_RO=$(rnd) EER_IOWN=$(rnd) EER_IAPP=$(rnd) MCP_ADMIN="$(openssl rand -hex 32)"
+PG=$(rnd) CMI_DB=$(rnd) HOST_DB=$(rnd) WS_DB=$(rnd) MCP_DB=$(rnd) WEB_DB=$(rnd) BRIDGE_DB=$(rnd) EER_OWNER=$(rnd) EER_APP=$(rnd) EER_RO=$(rnd) EER_IOWN=$(rnd) EER_IAPP=$(rnd) HOST_ER=$(rnd) WS_ER=$(rnd) MCP_ER=$(rnd) MCP_RET=$(rnd) MCP_ADMIN="$(openssl rand -hex 32)"
 PGH=postgresql.databases.svc.cluster.local:5432
 # the backup target is a container on this host (tests/kind/s3-target.sh, which recreates it): a second cluster on the same host names its own
 BACKUP_NAME="${KIND_BACKUP_TARGET:-idp-kind-backup-target}" BACKUP_PORT="${KIND_BACKUP_PORT:-19000}"
@@ -588,7 +588,7 @@ kubectl -n idp-workspace create configmap assistant-app --from-file=deploy/apps/
   --from-file=deploy/apps/assistant/app.js --from-file=deploy/apps/assistant/style.css >/dev/null
 dbsecret() { # dbsecret NAMESPACE SECRET DATABASE OWNER-LOGIN SERVICE-LOGIN APP-PASSWORD
   mksecret "$1" "$2" --from-literal=owner-url="postgres://postgres:$PG@$PGH/$3?sslmode=verify-full" \
-    --from-literal=service-url="postgres://$5:$6@$PGH/$3?sslmode=verify-full" --from-literal=app-password="$6"; }
+    --from-literal=service-url="postgres://$5:$6@$PGH/$3?sslmode=verify-full" --from-literal=app-password="$6" "${@:7}"; }
 dbsecret idp-cmi idp-cmi-db idp_cmi x idp_cmi_svc "$CMI_DB"
 KB_AK="kb$(openssl rand -hex 8)"; KB_SK="$(openssl rand -hex 16)"
 S3_BUCKET=knowledge-originals S3_ACCESS_KEY="$KB_AK" S3_SECRET_KEY="$KB_SK" bash tests/kind/s3-target.sh "$KB_NAME" "$BACKUP_GW" "$KB_PORT"
@@ -599,7 +599,14 @@ mksecret idp-embedding idp-embedding-key --from-literal=api-key="$EMB_KEY"
 mksecret idp-cmi idp-embedding-key --from-literal=api-key="$EMB_KEY"
 dbsecret idp-host idp-host-db idp_host x idp_host_svc "$HOST_DB"
 dbsecret idp-workspace idp-workspace-db idp_workspace x idp_ws_svc "$WS_DB"
-dbsecret idp-mcp idp-mcp-registry-db idp_mcp x idp_mcp_svc "$MCP_DB"
+# H6: the registry's own manifest reads the erasure and retention logins' URLs from this Secret (keys eraser-url, retention-url)
+dbsecret idp-mcp idp-mcp-registry-db idp_mcp x idp_mcp_svc "$MCP_DB" --from-literal=eraser-url="postgres://idp_mcp_eraser_svc:$MCP_ER@$PGH/idp_mcp?sslmode=verify-full" \
+  --from-literal=retention-url="postgres://idp_mcp_retention_svc:$MCP_RET@$PGH/idp_mcp?sslmode=verify-full"
+# H6 (docs/adr/h6-erasure-design.md): the erasure logins of the HOST, the Workspace and the registry (and the registry's retention sweeper), each a role that can only erase (a Secret with the URL and the
+# password the Job kind-eraser-login sets), and the master keys the erasure records' HMACs and sealed subjects are derived from, per tenant (new every run; the CMI's tenant keys are its own)
+mksecret idp-host idp-host-eraser --from-literal=url="postgres://idp_host_eraser_svc:$HOST_ER@$PGH/idp_host?sslmode=verify-full" --from-literal=password="$HOST_ER" --from-literal=key="$(openssl rand -hex 32)"
+mksecret idp-workspace idp-workspace-eraser --from-literal=url="postgres://idp_ws_eraser_svc:$WS_ER@$PGH/idp_workspace?sslmode=verify-full" --from-literal=password="$WS_ER" --from-literal=key="$(openssl rand -hex 32)"
+mksecret idp-mcp idp-mcp-registry-eraser --from-literal=eraser-password="$MCP_ER" --from-literal=retention-password="$MCP_RET"   # the passwords the Jobs kind-eraser-login and kind-retention-login set; the URLs are in idp-mcp-registry-db
 # idp-web's database (idp-web ADR-0001 D29): the service's URL is the Deployment's Secret (a file in the pod), the owner's URL and the
 # service role's password are the Secret of the migration and login Jobs, which the service never mounts
 mksecret idp-web idp-web-database --from-literal=service-url="postgres://idp_web_svc:$WEB_DB@$PGH/idp_web?sslmode=verify-full"
@@ -614,7 +621,6 @@ TP_PRE_ID=tp-preregistered-client TP_PRE_SECRET="$(openssl rand -hex 16)"
 mksecret idp-mcp-bridge idp-mcp-bridge-client-secrets --from-literal=thirdparty-pre="$TP_PRE_SECRET" --from-literal=directory="$(secret_of idp-bridge-directory)"   # directory: the dev/test adapter's client (PATH O10)
 mksecret thirdparty thirdparty-preregistered --from-literal=id="$TP_PRE_ID" --from-literal=secret="$TP_PRE_SECRET"
 kubectl -n thirdparty create configmap thirdparty-script --from-file=thirdparty_double.py=deploy/compose/thirdparty_double.py >/dev/null
-mksecret idp-mcp idp-mcp-admin --from-literal=secret="$MCP_ADMIN"
 # the key the gateway signs the caller it forwards with (idp-mcp D44, IDP_GATEWAY_CALLER_KEY_FILE) and its public half, which the
 # sandbox verifies against (idp-sandbox D18, IDP_SANDBOX_CALLER_KEYS_FILE; a ConfigMap: it is not a secret). Both new every run.
 openssl ecparam -name prime256v1 -genkey -noout -out "$L/caller.key" 2>/dev/null
@@ -728,7 +734,10 @@ field() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 # ---------------------------------------------------------------- idp-mcp: a gateway that verifies Keycloak tokens, the sandbox as its upstream
 log "idp-mcp"
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null "$REG/api/v1/health" && break; sleep 1; done
-mcp_token() { kubectl -n idp-mcp exec deploy/idp-mcp-registry -- /usr/local/bin/registry-service dev-token "$TENANT" "$1" "$2" | tail -1; }
+# the registry verifies its administrators against Keycloak (IDP_ADMIN_JWKS_URL): the tokens are Keycloak's (the password grant of e2e-mcp, an hour of lifetime), of people who hold the registry's roles in the realm
+# (carol admin, alice operator, bob reviewer, eli and eva mcp-eraser); the SYSTEM tenant's are those of the users with that tenant (scarol, salice, sbob). The role argument is kept for the readers of the lines below
+mcp_cli_token() { "${KC[@]}" "$ISSUER/protocol/openid-connect/token" -d grant_type=password -d client_id=e2e-mcp -d "client_secret=$(secret_of e2e-mcp)" -d "username=$1" -d "password=$(secret_of "$1")" | token_json; }
+mcp_token() { mcp_cli_token "$1"; }
 MADMIN="$(mcp_token carol admin)"; MOPERATOR="$(mcp_token alice operator)"; MREVIEWER="$(mcp_token bob reviewer)"
 GW="$(call 201 POST "$REG/api/v1/gateways" "$MADMIN" '{"name":"edge-1","authMode":"jwt","jwt":{"issuer":"'"$ISSUER"'","resource":"'"$GATEWAY_URL"'","jwksUrl":"http://'"$KCS"':7080/realms/idp/protocol/openid-connect/certs","tenantClaim":"tenant_id","rolesClaim":"roles"}}')"
 GW_ID="$(echo "$GW" | field "['gateway']['gatewayId']")"; GW_TOKEN="$(echo "$GW" | field "['token']")"
@@ -740,7 +749,7 @@ kubectl -n idp-mcp rollout status deploy/idp-mcp-gateway-edge-1 --timeout=300s >
 pf idp-mcp idp-mcp-gateway-edge-1 17320:3220
 # KB3: the SYSTEM gateway (its tenant is the system tenant, seeded at the registry by the Job kind-tenant-system) and its one target, the ingest sandbox; the people who register, review and
 # deploy are the same three accounts as above, in that tenant (four eyes: operator, reviewer and administrator are different subjects)
-mcp_token_system() { kubectl -n idp-mcp exec deploy/idp-mcp-registry -- /usr/local/bin/registry-service dev-token "$SYSTEM_TENANT" "$1" "$2" | tail -1; }
+mcp_token_system() { mcp_cli_token "s$1"; }   # scarol, salice, sbob: the system tenant's people
 SMADMIN="$(mcp_token_system carol admin)"; SMOPERATOR="$(mcp_token_system alice operator)"; SMREVIEWER="$(mcp_token_system bob reviewer)"
 SGW="$(call 201 POST "$REG/api/v1/gateways" "$SMADMIN" '{"name":"system-1","authMode":"jwt","jwt":{"issuer":"'"$ISSUER"'","resource":"'"$SYSGW_URL"'","jwksUrl":"http://'"$KCS"':7080/realms/idp/protocol/openid-connect/certs","tenantClaim":"tenant_id","rolesClaim":"roles"}}')"
 SGW_ID="$(echo "$SGW" | field "['gateway']['gatewayId']")"; SGW_TOKEN="$(echo "$SGW" | field "['token']")"

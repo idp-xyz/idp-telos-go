@@ -329,3 +329,115 @@ spec:
               valueFrom: {secretKeyRef: {name: idp-mcp-bridge-database-owner, key: app-password}}
           resources: {limits: {cpu: 200m, memory: 128Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+# H6: the erasure login of the component (['idp-host', 'ensure-eraser-login']): a role that can only erase (the password is the Secret's)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kind-eraser-login
+  namespace: idp-host
+  labels: {app.kubernetes.io/component: kind-setup, idp-telos/phase: setup}
+spec:
+  backoffLimit: 12
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: migrate}   # the migrate NetworkPolicy lets it reach PostgreSQL
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: login
+          image: idp-host
+          command: ["/usr/local/bin/idp-host", "ensure-eraser-login", "idp_host_eraser_svc"]
+          env:
+            - name: IDP_MIGRATION_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: idp-host-db, key: owner-url}}
+            - name: IDP_ERASER_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: idp-host-eraser, key: password}}
+          resources: {limits: {cpu: 200m, memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+# H6: the erasure login of the component (['idp-workspace', 'ensure-eraser-login']): a role that can only erase (the password is the Secret's)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kind-eraser-login
+  namespace: idp-workspace
+  labels: {app.kubernetes.io/component: kind-setup, idp-telos/phase: setup}
+spec:
+  backoffLimit: 12
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: migrate}   # the migrate NetworkPolicy lets it reach PostgreSQL
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: login
+          image: idp-workspace
+          command: ["/usr/local/bin/idp-workspace", "ensure-eraser-login", "idp_ws_eraser_svc"]
+          env:
+            - name: IDP_MIGRATION_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: idp-workspace-db, key: owner-url}}
+            - name: IDP_ERASER_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: idp-workspace-eraser, key: password}}
+          resources: {limits: {cpu: 200m, memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+# H6: the erasure login of the component (['registry-service', 'ensure-eraser-login']): a role that can only erase (the password is the Secret's)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kind-eraser-login
+  namespace: idp-mcp
+  labels: {app.kubernetes.io/component: kind-setup, idp-telos/phase: setup}
+spec:
+  backoffLimit: 12
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: migrate}   # the migrate NetworkPolicy lets it reach PostgreSQL
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: login
+          image: idp-mcp
+          command: ["/usr/local/bin/registry-service", "ensure-eraser-login", "idp_mcp_eraser_svc"]
+          env:
+            - name: IDP_MIGRATION_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: idp-mcp-registry-db, key: owner-url}}
+            - name: IDP_ERASER_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: idp-mcp-registry-eraser, key: eraser-password}}
+          resources: {limits: {cpu: 200m, memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+# H6: the erasure login of the component (['registry-service', 'ensure-retention-login']): a role that can only erase (the password is the Secret's)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kind-retention-login
+  namespace: idp-mcp
+  labels: {app.kubernetes.io/component: kind-setup, idp-telos/phase: setup}
+spec:
+  backoffLimit: 12
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: migrate}   # the migrate NetworkPolicy lets it reach PostgreSQL
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: login
+          image: idp-mcp
+          command: ["/usr/local/bin/registry-service", "ensure-retention-login", "idp_mcp_retention_svc"]
+          env:
+            - name: IDP_MIGRATION_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: idp-mcp-registry-db, key: owner-url}}
+            - name: IDP_RETENTION_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: idp-mcp-registry-eraser, key: retention-password}}
+          resources: {limits: {cpu: 200m, memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

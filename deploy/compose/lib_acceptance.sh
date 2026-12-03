@@ -52,3 +52,35 @@ acceptance_report() {   # the table; a path that was open (the script failed ins
   echo "== acceptance timings ($ACC_MODE, EMBED=$EMBED, PATHS=${PATHS:-all}; $TIMINGS)"
   _acc report --timings "$TIMINGS" --mode "$ACC_MODE" --embed "$EMBED" || true
 }
+
+# ---- H6: the CMI's erasure is a four-eyes operation (idp-cmi D82; docs/adr/h6-erasure-design.md section 3) ----
+# An eraser (eli, role cmi-eraser) requests with an Idempotency-Key, another eraser (eva) approves, and the erasure takes effect at the approval; the administrator can only read its status.
+# Needs from the caller: CMI, `user_token NAME`, `field`. cmi_erasure_request BODY prints the erasure's id (201, awaiting_approval); cmi_erasure_approve ID (200, pending); cmi_erasure_wait ID [SECONDS]
+# prints the final status (verified or failed, or the last one after the time); cmi_erasure_get ID prints the erasure.
+cmi_erasure_request() {
+  local out code
+  out="$(mktemp)"; code="$(curl -s --noproxy '*' -o "$out" -w '%{http_code}' -X POST "$CMI/api/v1/erasures" -H "Authorization: Bearer $(user_token eli)" -H 'Content-Type: application/json' -H "Idempotency-Key: er-$(openssl rand -hex 8)" --data "$1")"
+  if [[ "$code" != 201 ]]; then echo "FAIL: POST $CMI/api/v1/erasures as the eraser -> $code (want 201): $(cat "$out")" >&2; rm -f "$out"; exit 1; fi
+  python3 -c "
+import json,sys
+d=json.load(open(sys.argv[1]))
+if d.get('status')!='awaiting_approval': sys.exit('FAIL: a new erasure is %r, want awaiting_approval (nothing may take effect before the second eraser approves): %s' % (d.get('status'), json.dumps(d)[:300]))
+print(d['erasureId'])" "$out" || { rm -f "$out"; exit 1; }
+  rm -f "$out"
+}
+cmi_erasure_approve() {
+  local out code
+  out="$(mktemp)"; code="$(curl -s --noproxy '*' -o "$out" -w '%{http_code}' -X POST "$CMI/api/v1/erasures/$1/approve" -H "Authorization: Bearer $(user_token eva)")"
+  if [[ "$code" != 200 ]]; then echo "FAIL: POST $CMI/api/v1/erasures/$1/approve as the second eraser -> $code (want 200): $(cat "$out")" >&2; rm -f "$out"; exit 1; fi
+  rm -f "$out"
+}
+cmi_erasure_get() { curl -s --noproxy '*' "$CMI/api/v1/erasures/$1" -H "Authorization: Bearer $(user_token eli)"; }
+cmi_erasure_wait() {
+  local st="" t0; t0=$(date +%s)
+  while :; do
+    st="$(cmi_erasure_get "$1" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status',''))" 2>/dev/null || true)"
+    [[ "$st" == verified || "$st" == failed ]] && break
+    (( $(date +%s) - t0 > ${2:-120} )) && break; sleep 1
+  done
+  echo "$st"
+}

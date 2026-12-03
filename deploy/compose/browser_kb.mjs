@@ -69,6 +69,7 @@ async function member(browser, who, user, password, body) {
   await ctx.tracing.start({ screenshots: true, snapshots: true });
   const page = await ctx.newPage();
   watch(page, who);
+  page.on('dialog', (d) => { void d.accept(); });   // the shell asks with window.confirm before it deletes a conversation (idp-workspace D37-10)
   try {
     await login(page, user, password);
     await body(page);
@@ -107,6 +108,22 @@ async function openCitation(page, who) {
   return fail(`${who}: no conversation has an answer with a knowledge source to open (${count} conversations)`);
 }
 
+// H6 (idp-workspace D37): the member deletes the conversation of this path through the page: it leaves the list, the progress ends in the "deleted" notice, and no `idp.conversation-title/` key
+// (the first question the older shell kept in localStorage as a title) is left in the browser
+async function deleteConversation(page, who) {
+  await nav(page, '对话').click();
+  const item = page.locator('.chat-item', { hasText: E.WORD }).first();
+  await item.waitFor({ timeout: 20000 });
+  const before = await page.locator('.chat-item', { hasText: E.WORD }).count();
+  await item.click();
+  await page.getByRole('button', { name: '删除会话' }).click();
+  await page.locator('.toast', { hasText: '会话已删除' }).waitFor({ timeout: 60000 });
+  await page.waitForFunction((w) => ![...document.querySelectorAll('.chat-item')].some((e) => e.textContent.includes(w)), E.WORD, { timeout: 20000 });
+  const keys = await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((k) => k.startsWith('idp.conversation-title/')));
+  if (keys.length) fail(`${who}: ${keys.length} idp.conversation-title/ key(s) are left in the browser after the deletion`);
+  return before;
+}
+
 const browser = await chromium.launch({ ...(executable() ? { executablePath: executable() } : {}), args: ['--no-sandbox'] });
 const t0 = Date.now();
 let said = [];
@@ -120,7 +137,8 @@ try {
     await page.locator('form.kb-report textarea').fill(E.REPORT_TEXT);
     await page.getByRole('button', { name: '提交报错' }).click();
     await page.locator('.toast', { hasText: '已报错' }).waitFor({ timeout: 20000 });
-    said.push(`erin: no 知识库管理, 我的知识库 offered; her citation 打开 landed on the outline entry "${entry}" and read it; the report was accepted`);
+    await deleteConversation(page, 'erin');
+    said.push(`erin: no 知识库管理, 我的知识库 offered; her citation 打开 landed on the outline entry "${entry}" and read it; the report was accepted; she deleted her conversation through the page (it left the list, 会话已删除, no idp.conversation-title/ key left in the browser)`);
   });
 
   // ---- dave: 知识库管理; upload, read a place with a literal <, download; a citation; the report in his inbox ----

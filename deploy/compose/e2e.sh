@@ -157,6 +157,9 @@ if [[ ! -f "$ENVF" ]] || ! grep -q EER_RUNTIME_APP_PASSWORD "$ENVF"; then
 fi
 for v in IDP_BRIDGE_DB_PASSWORD IDP_THIRDPARTY_PREREG_SECRET IDP_MCP_DB_PASSWORD IDP_WEB_DB_PASSWORD IDP_MCP_ADMIN_SECRET IDP_FILES_S3_ACCESS_KEY IDP_FILES_S3_SECRET_KEY IDP_KB_S3_ACCESS_KEY IDP_KB_S3_SECRET_KEY; do grep -q "^$v=" "$ENVF" || echo "$v=$(openssl rand -hex 16)" >> "$ENVF"; done
 grep -q "^IDP_THIRDPARTY_PREREG_ID=" "$ENVF" || echo "IDP_THIRDPARTY_PREREG_ID=tp-preregistered-client" >> "$ENVF"
+# H6 (docs/adr/h6-erasure-design.md): the erasure logins' passwords (each component's own role, which can only erase) and the master keys the erasure records' HMACs and sealed subjects are derived from, per tenant
+for v in IDP_HOST_ERASER_DB_PASSWORD IDP_WORKSPACE_ERASER_DB_PASSWORD IDP_MCP_ERASER_DB_PASSWORD IDP_MCP_RETENTION_DB_PASSWORD; do grep -q "^$v=" "$ENVF" || echo "$v=$(openssl rand -hex 16)" >> "$ENVF"; done
+for v in IDP_HOST_ERASURE_KEY IDP_WORKSPACE_ERASURE_KEY; do grep -q "^$v=" "$ENVF" || echo "$v=$(openssl rand -hex 32)" >> "$ENVF"; done
 grep -q "^IDP_FILES_S3_MASTER_KEY=" "$ENVF" || echo "IDP_FILES_S3_MASTER_KEY=$(openssl rand -base64 32)" >> "$ENVF"
 grep -q "^IDP_KB_S3_MASTER_KEY=" "$ENVF" || echo "IDP_KB_S3_MASTER_KEY=$(openssl rand -base64 32)" >> "$ENVF"
 set -a; source "$ENVF"; set +a
@@ -552,6 +555,9 @@ done
 "${C[@]}" run --rm -T cmi-admin vector-index 1024 >/dev/null   # HNSW indexes for the embedding's 1024 dimensions (ADR-0001 D38; pgvector is in this PostgreSQL)
 "${C[@]}" run --rm -T host-admin ensure-login idp_host_svc
 "${C[@]}" run --rm -T workspace-admin ensure-login idp_ws_svc
+# H6: the erasure logins (members of idp_host_eraser, idp_ws_eraser; the password of each is the one generated above)
+"${C[@]}" run --rm -T host-admin ensure-eraser-login idp_host_eraser_svc
+"${C[@]}" run --rm -T workspace-admin ensure-eraser-login idp_ws_eraser_svc
 # idp-eer: its roles (deploy/postgres/bootstrap-runtime-roles.sql), schema and pilot Actors and Plans
 "${C[@]}" exec -T postgres psql -U postgres --no-psqlrc -q --set ON_ERROR_STOP=1 \
   --set "runtime_owner_password=$EER_RUNTIME_OWNER_PASSWORD" --set "runtime_app_password=$EER_RUNTIME_APP_PASSWORD" \
@@ -574,6 +580,8 @@ field() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 # idp-mcp: registry, a gateway that verifies Keycloak tokens, and the sandbox as its upstream
 "${C[@]}" run --rm -T mcp-admin migrate >/dev/null
 "${C[@]}" run --rm -T mcp-admin ensure-login idp_mcp_svc >/dev/null
+"${C[@]}" run --rm -T mcp-admin ensure-eraser-login idp_mcp_eraser_svc >/dev/null      # H6 (idp-mcp D55): the erasure login, and the sweeper's (retention of the call records)
+"${C[@]}" run --rm -T mcp-admin ensure-retention-login idp_mcp_retention_svc >/dev/null
 # idp-web's database: the daily quota and the numbers of the sources (idp-web ADR-0001 D28, D29); it does not start on an unmigrated schema
 "${C[@]}" run --rm -T web-admin migrate >/dev/null
 "${C[@]}" run --rm -T web-admin ensure-login idp_web_svc >/dev/null
@@ -1657,6 +1665,17 @@ else
   source deploy/compose/path_p5.sh
 fi
 path_end P5; else path_skip P5; fi
+
+if want X1; then path_start X1
+# ---- PATH X1: deleting a conversation and erasing a person (H6; docs/adr/h6-erasure-design.md section 9; idp-host D102 to D121, idp-cmi D82, idp-workspace D37, idp-mcp D55); the steps are in deploy/compose/path_x1.sh and x1_check.py.
+# frank (his conversations: knowledge and web tools, a sub-agent, a tool call that waits, an uploaded and a delivered file, memories) deletes one of them; then tools/erase_subject.py erases him in the four components with two erasers;
+# every table of the four databases, the logs and the other member are checked. It uses the model double's know:, fan: and edit office: flows and needs PATH J0's office agent; with MODEL=live it is NOT_RUN ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH X1 uses the model double's know:, fan: and office flows (MODEL=fake)"
+else
+  source deploy/compose/path_x1.sh
+fi
+path_end X1; else path_skip X1; fi
 
 if want C; then path_start C
 # ---- PATH C: EER Intelligence draws Decision context from the platform's CMI and leaves memory ----

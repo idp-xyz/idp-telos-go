@@ -213,8 +213,9 @@ RG0="$(p3_run "$A_KNOW" "$DAVE" "$(p3_call knowledge__find '{"documentId":"'"$DO
 PKG_EMPTY="$(p3_x "$EG0" "[c['value']['packageId'] for c in d['customs'] if c['name']=='idp.host/context.package'][-1]")"
 PE0="$(p3_cmi_package "$PKG_EMPTY" "$DAVE")"
 [[ "$(echo "$PE0" | field "['package']['items']")" == "[]" && "$(echo "$PE0" | python3 -c "import json,sys; print('$W_MISS' in json.load(sys.stdin)['package']['query'])")" == True ]] || p3_bad "(g): the empty find is not an empty package with the sought text in its query: $(echo "$PE0" | head -c 400)"
-ER="$(call 201 POST "$CMI/api/v1/erasures" "$ALICE3" '{"documentIds":["'"$DOC_A"'"],"reason":"P3: the document is withdrawn"}')"; ER_ID="$(echo "$ER" | field "['erasureId']")"
-for _ in $(seq 1 120); do ER_STATE="$(call 200 GET "$CMI/api/v1/erasures/$ER_ID" "$ALICE3" | field "['status']")"; [[ "$ER_STATE" == verified || "$ER_STATE" == failed ]] && break; sleep 1; done
+# H6 (idp-cmi D82): requested by an eraser, approved by another, read by anyone who may read the status
+ER_ID="$(cmi_erasure_request '{"documentIds":["'"$DOC_A"'"],"reason":"P3: the document is withdrawn"}')"; cmi_erasure_approve "$ER_ID"
+ER_STATE="$(cmi_erasure_wait "$ER_ID" 120)"
 [[ "$ER_STATE" == verified ]] || p3_bad "(g): the erasure $ER_ID is '$ER_STATE', not verified"
 p3_fresh
 for pk in "$PKG_FIND" "$PKG_READ" "$PKG_EMPTY"; do

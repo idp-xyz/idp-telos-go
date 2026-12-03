@@ -233,6 +233,12 @@ patches:
                 confirmTools: ["web__web_open_url"]
   - target: {kind: Deployment, name: idp-host}
     patch: *http-probes
+  # H6 (idp-host D104, D105): deletion and erasure under their own database role, and the master key of the erasure records (Secret idp-host-eraser, tests/kind/full.sh; the login is the Job kind-eraser-login). The HOST's
+  # service credential for the CMI's redaction route (role cmi-host) is cmi.remember.auth above (client_credentials, idp-host-svc), which the HOST falls back to
+  - target: {kind: Deployment, name: idp-host}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_ERASER_DATABASE_URL, valueFrom: {secretKeyRef: {name: idp-host-eraser, key: url}}}}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_HOST_ERASURE_KEY, valueFrom: {secretKeyRef: {name: idp-host-eraser, key: key}}}}
   # ================= idp-workspace: Keycloak tokens, token exchange to the HOST and idp-eer =================
   - target: {kind: ConfigMap, name: idp-workspace-env}
     patch: |-
@@ -283,6 +289,11 @@ patches:
               secretFile: /etc/idp/webhook/secret
   - target: {kind: Deployment, name: idp-workspace}
     patch: *http-probes
+  # H6 (idp-workspace D37): the erasure login (Job kind-eraser-login) and the master key of the erasure records (Secret idp-workspace-eraser)
+  - target: {kind: Deployment, name: idp-workspace}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_ERASER_DATABASE_URL, valueFrom: {secretKeyRef: {name: idp-workspace-eraser, key: url}}}}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_WORKSPACE_ERASURE_KEY, valueFrom: {secretKeyRef: {name: idp-workspace-eraser, key: key}}}}
   # ================= idp-eer: Keycloak (https key URL, the run's CA), Temporal, the Workspace inbox =================
   - target: {kind: ConfigMap, name: eer-env}
     patch: |-
@@ -320,7 +331,12 @@ patches:
         path: /data
         value:
           IDP_REGISTRY_LISTEN: "0.0.0.0:8250"
-          IDP_DEV_MODE: "true"          # HS256 admin tokens (registry-service dev-token); the data plane verifies Keycloak tokens
+          # the registry verifies its administrators' tokens against Keycloak's keys, the production shape (the realm's roles admin, operator, reviewer and mcp-eraser, the audience idp-mcp-registry, the claims
+          # roles and tenant_id; tests/kind/full.sh gets the tokens from Keycloak, not from registry-service dev-token). IDP_DEV_MODE stays true for what it also means: plaintext http to the platform's own upstreams
+          IDP_DEV_MODE: "true"
+          IDP_ADMIN_ISSUER: "https://127.0.0.1:17443/realms/idp"
+          IDP_ADMIN_AUDIENCE: "idp-mcp-registry"
+          IDP_ADMIN_JWKS_URL: "http://keycloak.keycloak.svc.cluster.local:7080/realms/idp/protocol/openid-connect/certs"
           IDP_ALLOWED_UPSTREAM_HOSTS: "idp-sandbox.idp-sandbox.svc.cluster.local,idp-web.idp-web.svc.cluster.local,idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local,idp-sandbox-ingest.idp-sandbox-ingest.svc.cluster.local"
           IDP_PRIVATE_UPSTREAM_HOSTS: "idp-sandbox.idp-sandbox.svc.cluster.local,idp-web.idp-web.svc.cluster.local,idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local,idp-sandbox-ingest.idp-sandbox-ingest.svc.cluster.local"
           # a server registered at the bridge's address must be of class external (idp-mcp ADR-0001 D50); the gateway holds the same list
@@ -332,7 +348,6 @@ patches:
       - {op: replace, path: /spec/replicas, value: 1}
       - {op: replace, path: /spec/template/spec/containers/0/readinessProbe/httpGet/scheme, value: HTTP}
       - {op: replace, path: /spec/template/spec/containers/0/livenessProbe/httpGet/scheme, value: HTTP}
-      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_DEV_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: idp-mcp-admin, key: secret}}}}
       - {op: replace, path: /spec/template/spec/containers/0/volumeMounts, value: []}
       - {op: replace, path: /spec/template/spec/volumes, value: []}
   - target: {kind: ConfigMap, name: idp-mcp-gateway-edge-1}

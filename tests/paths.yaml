@@ -265,6 +265,16 @@ paths:
     script: deploy/compose/path_p5.sh
     files: [deploy/compose/kb5_check.py]
     notes: KB5 through the Workspace's routes as members. Compose only. Erases dave and erin as subjects at its end, after P3 and P4 and U1 that use them
+  - id: X1
+    pass: [X1a, X1b, X1c, X1d, X1e, X1f]
+    components: [idp-host, idp-cmi, idp-workspace, idp-mcp, idp-sandbox, idp-web]
+    needs: [J0]
+    uses: [frank, gina, eli, eva, mia]
+    erases: [frank]
+    budgetSeconds: 240
+    script: deploy/compose/path_x1.sh
+    files: [deploy/compose/x1_check.py, tools/erase_subject.py]
+    notes: deleting a conversation and erasing a person with two erasers (H6). Compose only. frank and gina are members of its own (P0, P2, P3, P5 and U1 erase or use bob, carol, dave and erin); needs J0 for the office agent and app; makes three web searches of the tenant's three a day and zeroes the count before and after
   - id: C
     pass: [C]
     components: [idp-eer, idp-cmi]

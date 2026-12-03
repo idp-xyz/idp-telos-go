@@ -7,32 +7,32 @@
   "format_checker_enabled": true,
   "namespaces": {
     "idp.telos.mcp": {
-      "id": "urn:idp:telos:mcp:1.4.0",
-      "version": "1.4.0",
+      "id": "urn:idp:telos:mcp:1.5.0",
+      "version": "1.5.0",
       "definitions": 12
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.14.0",
-      "version": "1.14.0",
-      "definitions": 33
+      "id": "urn:idp:telos:host:1.15.0",
+      "version": "1.15.0",
+      "definitions": 35
     },
     "idp.telos.cmi": {
-      "id": "urn:idp:telos:cmi:1.8.0",
-      "version": "1.8.0",
-      "definitions": 23
+      "id": "urn:idp:telos:cmi:1.9.0",
+      "version": "1.9.0",
+      "definitions": 25
     },
     "idp.telos.workspace": {
-      "id": "urn:idp:telos:workspace:1.6.0",
-      "version": "1.6.0",
-      "definitions": 30
+      "id": "urn:idp:telos:workspace:1.7.0",
+      "version": "1.7.0",
+      "definitions": 33
     }
   },
-  "positive_cases": 176,
-  "negative_cases": 244,
-  "passed": 420,
-  "total": 420,
-  "invariants_passed": 56,
-  "invariants_total": 56,
+  "positive_cases": 192,
+  "negative_cases": 257,
+  "passed": 449,
+  "total": 449,
+  "invariants_passed": 60,
+  "invariants_total": 60,
   "producer_sync": "PASSED",
   "caller_assertion_vectors_sync": {
     "idp-mcp": "IDENTICAL",
@@ -70,100 +70,112 @@
     "workspace_definitions_are_closed": {
       "passed": true
     },
-    "idp_telos_mcp_1_4_0_is_additive_over_1_3_0": {
+    "idp_telos_mcp_1_5_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_mcp_1_4_0_is_additive_over_1_2_0": {
+    "idp_telos_mcp_1_5_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_mcp_1_4_0_is_additive_over_1_1_0": {
+    "idp_telos_mcp_1_5_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_mcp_1_4_0_is_additive_over_1_0_0": {
+    "idp_telos_mcp_1_5_0_is_additive_over_1_1_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_13_0": {
+    "idp_telos_mcp_1_5_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_12_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_14_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_11_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_13_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_10_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_12_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_9_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_11_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_8_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_10_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_9_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_5_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_4_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_3_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_2_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_1_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_host_1_14_0_is_additive_over_1_0_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_1_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_15_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_5_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_4_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_3_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_2_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_1_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_cmi_1_8_0_is_additive_over_1_0_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_6_0_is_additive_over_1_5_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_6_0_is_additive_over_1_4_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_1_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_6_0_is_additive_over_1_3_0": {
+    "idp_telos_cmi_1_9_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_6_0_is_additive_over_1_2_0": {
+    "idp_telos_workspace_1_7_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_6_0_is_additive_over_1_1_0": {
+    "idp_telos_workspace_1_7_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_6_0_is_additive_over_1_0_0": {
+    "idp_telos_workspace_1_7_0_is_additive_over_1_4_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_7_0_is_additive_over_1_3_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_7_0_is_additive_over_1_2_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_7_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_7_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "registry_names_unique_per_namespace": {
@@ -467,6 +479,14 @@
       "errors": []
     },
     {
+      "case": "example:Erasure#16",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
       "case": "example:ContextPackage#0",
       "namespace": "idp.telos.cmi",
       "definition": "ContextPackage",
@@ -667,7 +687,39 @@
       "errors": []
     },
     {
-      "case": "example:OriginalDuplicate#25",
+      "case": "example:Erasure#25",
+      "namespace": "idp.telos.cmi",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Erasure#26",
+      "namespace": "idp.telos.cmi",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Erasure#27",
+      "namespace": "idp.telos.cmi",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:HostRedaction#28",
+      "namespace": "idp.telos.cmi",
+      "definition": "HostRedaction",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:OriginalDuplicate#29",
       "namespace": "idp.telos.cmi",
       "definition": "OriginalDuplicate",
       "expected_valid": true,
@@ -675,7 +727,7 @@
       "errors": []
     },
     {
-      "case": "example:Verification#26",
+      "case": "example:Verification#30",
       "namespace": "idp.telos.cmi",
       "definition": "Verification",
       "expected_valid": true,
@@ -902,6 +954,46 @@
       "case": "example:KnowledgeBaseList#27",
       "namespace": "idp.telos.workspace",
       "definition": "KnowledgeBaseList",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:ConversationDeletion#28",
+      "namespace": "idp.telos.workspace",
+      "definition": "ConversationDeletion",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:ConversationDeletion#29",
+      "namespace": "idp.telos.workspace",
+      "definition": "ConversationDeletion",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:ConversationDeletion#30",
+      "namespace": "idp.telos.workspace",
+      "definition": "ConversationDeletion",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Erasure#31",
+      "namespace": "idp.telos.workspace",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Erasure#32",
+      "namespace": "idp.telos.workspace",
+      "definition": "Erasure",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -1227,6 +1319,22 @@
       "errors": []
     },
     {
+      "case": "host_erasure_awaiting_approval",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "host_erasure_failed_domain",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
       "case": "run_with_both_lists_and_unlisted",
       "namespace": "idp.telos.host",
       "definition": "AgentRun",
@@ -1398,6 +1506,22 @@
       "case": "cmi_item_find_hit",
       "namespace": "idp.telos.cmi",
       "definition": "ContextPackage",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "cmi_erasure_awaiting_approval",
+      "namespace": "idp.telos.cmi",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "cmi_host_redaction_empty",
+      "namespace": "idp.telos.cmi",
+      "definition": "HostRedaction",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -1590,6 +1714,22 @@
       "case": "ws_knowledge_base_list_empty",
       "namespace": "idp.telos.workspace",
       "definition": "KnowledgeBaseList",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "ws_erasure_awaiting_approval",
+      "namespace": "idp.telos.workspace",
+      "definition": "Erasure",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "ws_conversation_deletion_done",
+      "namespace": "idp.telos.workspace",
+      "definition": "ConversationDeletion",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -2086,6 +2226,56 @@
       "passed": true,
       "errors": [
         "knowledgeSources/0/locator: 'page 3' is not of type 'object'"
+      ]
+    },
+    {
+      "case": "host_erasure_with_a_subject_field",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('subject' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_erasure_with_the_reason",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('reason' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_erasure_unknown_status",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "status: 'running' is not one of ['awaiting_approval', 'pending', 'verified', 'failed']"
+      ]
+    },
+    {
+      "case": "host_erasure_domain_without_rows",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "domains/conversations: 'rows' is a required property"
+      ]
+    },
+    {
+      "case": "host_erasure_negative_attempts",
+      "namespace": "idp.telos.host",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "attempts: -1 is less than the minimum of 0"
       ]
     },
     {
@@ -3399,6 +3589,46 @@
       ]
     },
     {
+      "case": "cmi_erasure_with_a_reason_text",
+      "namespace": "idp.telos.cmi",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('reason' was unexpected)"
+      ]
+    },
+    {
+      "case": "cmi_erasure_unknown_status",
+      "namespace": "idp.telos.cmi",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "status: 'done' is not one of ['awaiting_approval', 'pending', 'running', 'verified', 'failed']"
+      ]
+    },
+    {
+      "case": "cmi_host_redaction_without_tenant",
+      "namespace": "idp.telos.cmi",
+      "definition": "HostRedaction",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'tenant' is a required property"
+      ]
+    },
+    {
+      "case": "cmi_host_redaction_package_status_unknown",
+      "namespace": "idp.telos.cmi",
+      "definition": "HostRedaction",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "packages/0/status: 'gone' is not one of ['redacted', 'not_found']"
+      ]
+    },
+    {
       "case": "cmi_original_duplicate_extra_field",
       "namespace": "idp.telos.cmi",
       "definition": "OriginalDuplicate",
@@ -3936,6 +4166,46 @@
       "passed": true,
       "errors": [
         "knowledgeBases/0: 'name' is a required property"
+      ]
+    },
+    {
+      "case": "ws_erasure_with_a_subject_field",
+      "namespace": "idp.telos.workspace",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('subject' was unexpected)"
+      ]
+    },
+    {
+      "case": "ws_erasure_unknown_status",
+      "namespace": "idp.telos.workspace",
+      "definition": "Erasure",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "status: 'done' is not one of ['awaiting_approval', 'pending', 'running', 'verified', 'failed']"
+      ]
+    },
+    {
+      "case": "ws_conversation_deletion_unknown_status",
+      "namespace": "idp.telos.workspace",
+      "definition": "ConversationDeletion",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "status: 'gone' is not one of ['deleting', 'awaiting_session', 'done']"
+      ]
+    },
+    {
+      "case": "ws_conversation_deletion_without_thread",
+      "namespace": "idp.telos.workspace",
+      "definition": "ConversationDeletion",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'threadId' is a required property"
       ]
     },
     {

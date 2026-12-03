@@ -212,6 +212,20 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: keycloak-mcp-registry
+  namespace: idp-mcp
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: registry}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keycloak}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: keycloak}}
+      ports: [{protocol: TCP, port: 7080}]   # the keys of its administrators' tokens (IDP_ADMIN_JWKS_URL)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: keycloak-mcp-gateway
   namespace: idp-mcp
 spec:

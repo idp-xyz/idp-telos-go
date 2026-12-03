@@ -211,6 +211,8 @@ services:
       IDP_APP_DB_PASSWORD: ${IDP_MCP_DB_PASSWORD:?run deploy/compose/e2e.sh}
       IDP_DEV_MODE: 'true'
       IDP_DEV_ADMIN_SECRET: ${IDP_MCP_ADMIN_SECRET:?run deploy/compose/e2e.sh}
+      IDP_ERASER_DB_PASSWORD: ${IDP_MCP_ERASER_DB_PASSWORD:?run deploy/compose/e2e.sh}        # H6: ensure-eraser-login ...
+      IDP_RETENTION_DB_PASSWORD: ${IDP_MCP_RETENTION_DB_PASSWORD:?run deploy/compose/e2e.sh}  # ... and ensure-retention-login
   mcp-registry:
     <<: *hardened
     image: ${IDP_MCP_IMAGE:-idp-mcp:dev}
@@ -221,6 +223,9 @@ services:
     environment:
       IDP_DATABASE_URL: postgres://idp_mcp_svc:${IDP_MCP_DB_PASSWORD}@postgres:5432/idp_mcp?sslmode=disable
       IDP_REGISTRY_LISTEN: 0.0.0.0:8250
+      # H6 (idp-mcp D55): the erasure login (POST /api/v1/erasures, role mcp-eraser) and the sweeper's (call records older than IDP_INVOCATION_RETENTION, 90d by default, are deleted)
+      IDP_ERASER_DATABASE_URL: postgres://idp_mcp_eraser_svc:${IDP_MCP_ERASER_DB_PASSWORD}@postgres:5432/idp_mcp?sslmode=disable
+      IDP_RETENTION_DATABASE_URL: postgres://idp_mcp_retention_svc:${IDP_MCP_RETENTION_DB_PASSWORD}@postgres:5432/idp_mcp?sslmode=disable
       IDP_DEV_MODE: 'true'   # HS256 admin tokens (dev-token); the data plane below verifies Keycloak tokens
       IDP_DEV_ADMIN_SECRET: ${IDP_MCP_ADMIN_SECRET}
       IDP_ALLOWED_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest
@@ -556,6 +561,7 @@ services:
     environment:
       IDP_MIGRATION_DATABASE_URL: postgres://postgres:${IDP_PG_OWNER_PASSWORD}@postgres:5432/idp_host?sslmode=disable
       IDP_APP_DB_PASSWORD: ${IDP_HOST_DB_PASSWORD:?run deploy/compose/e2e.sh}
+      IDP_ERASER_DB_PASSWORD: ${IDP_HOST_ERASER_DB_PASSWORD:?run deploy/compose/e2e.sh}   # H6: ensure-eraser-login
   host:
     <<: *hardened
     image: ${IDP_HOST_IMAGE:-idp-host:dev}
@@ -569,6 +575,10 @@ services:
       IDP_HOST_ISSUER: https://127.0.0.1:7443/realms/idp
       IDP_HOST_JWKS_URL: http://keycloak:7080/realms/idp/protocol/openid-connect/certs
       IDP_HOST_CREDENTIAL_KEY: ${IDP_HOST_CREDENTIAL_KEY:?run deploy/compose/e2e.sh}
+      # H6 (idp-host D104, D105): deletion and erasure run under their own database role (idp_host_eraser: it can erase, not read) and the master key of the erasure records; the HOST's service credential for the CMI
+      # (its redaction route, role cmi-host) is cmi.remember.auth of host.yaml (client_credentials, idp-host-svc), which the HOST falls back to
+      IDP_ERASER_DATABASE_URL: postgres://idp_host_eraser_svc:${IDP_HOST_ERASER_DB_PASSWORD}@postgres:5432/idp_host?sslmode=disable
+      IDP_HOST_ERASURE_KEY: ${IDP_HOST_ERASURE_KEY:?run deploy/compose/e2e.sh}
       IDP_HOST_MEMBER_ROLES: ws-member,ws-admin   # KB8 (idp-host D68, D69-1): only people who hold one of these roles have their CMI token kept and the knowledge tools offered; unset, nobody does (fail closed)
       IDP_HOST_CONFIG: /etc/idp/host.yaml
       IDP_HOST_WORKERS: '0'
@@ -596,6 +606,7 @@ services:
     environment:
       IDP_MIGRATION_DATABASE_URL: postgres://postgres:${IDP_PG_OWNER_PASSWORD}@postgres:5432/idp_workspace?sslmode=disable
       IDP_APP_DB_PASSWORD: ${IDP_WORKSPACE_DB_PASSWORD:?run deploy/compose/e2e.sh}
+      IDP_ERASER_DB_PASSWORD: ${IDP_WORKSPACE_ERASER_DB_PASSWORD:?run deploy/compose/e2e.sh}   # H6: ensure-eraser-login
   workspace:
     <<: *hardened
     image: ${IDP_WORKSPACE_IMAGE:-idp-workspace:dev}
@@ -605,6 +616,9 @@ services:
     environment:
       IDP_DEV_MODE: 'true'   # only for the ephemeral app-token key; tokens come from Keycloak (JWKS)
       IDP_DATABASE_URL: postgres://idp_ws_svc:${IDP_WORKSPACE_DB_PASSWORD}@postgres:5432/idp_workspace?sslmode=disable
+      # H6 (idp-workspace D37): deleting a conversation and erasing a subject run under idp_ws_eraser (never the app role); the master key of the erasure records and of the sealed credential of a deleting member
+      IDP_ERASER_DATABASE_URL: postgres://idp_ws_eraser_svc:${IDP_WORKSPACE_ERASER_DB_PASSWORD}@postgres:5432/idp_workspace?sslmode=disable
+      IDP_WORKSPACE_ERASURE_KEY: ${IDP_WORKSPACE_ERASURE_KEY:?run deploy/compose/e2e.sh}
       IDP_WORKSPACE_LISTEN: 0.0.0.0:8560
       IDP_WORKSPACE_ISSUER: https://127.0.0.1:7443/realms/idp
       IDP_WORKSPACE_JWKS_URL: http://keycloak:7080/realms/idp/protocol/openid-connect/certs

@@ -10,7 +10,7 @@ R5="$(openssl rand -hex 3)"
 p5w() { echo "$1${R5//[0-9]/x}"; }
 p5_bad() { echo "FAIL: PATH P5 $*" >&2; exit 1; }
 P5_SRC_DOC="p5-docs-$R5"; P5_SRC_USER="p5-notes-$R5"; P5_TEAM="p5-team-$R5"; P5_KB_DEPT="p5-dept-$R5"; P5_KB_ENT="p5-ent-$R5"
-ALICE5="$(user_token alice)"; DAVE5="$(user_token dave)"; ERIN5="$(user_token erin)"; HADMIN5="$(user_token hostadmin)"; HAPPROVER5="$(user_token hostapprover)"
+ALICE5="$(user_token alice)"; ELI5="$(user_token eli)"; EVA5="$(user_token eva)"; DAVE5="$(user_token dave)"; ERIN5="$(user_token erin)"; HADMIN5="$(user_token hostadmin)"; HAPPROVER5="$(user_token hostapprover)"
 p5_sub() { python3 -c "import base64,json,sys; t=sys.argv[1].split('.')[1]; print(json.loads(base64.urlsafe_b64decode(t+'='*(-len(t)%4)))['sub'])" "$1"; }
 DAVE5_ID="$(p5_sub "$DAVE5")"; ERIN5_ID="$(p5_sub "$ERIN5")"
 # setup (administrator): a document-store source and a user source (a personal base takes the first one of that kind), a team that dave belongs to, a department base he manages and an enterprise base
@@ -25,7 +25,7 @@ P5_CFG="$L/p5-config.json"
 import json,sys
 json.dump({
   'ws': '$WS', 'cmi': '$CMI', 'host': '$HOST', 'r': '$R5',
-  'tokens': {'alice': '$ALICE5', 'dave': '$DAVE5', 'erin': '$ERIN5', 'hostadmin': '$HADMIN5', 'hostapprover': '$HAPPROVER5'},
+  'tokens': {'alice': '$ALICE5', 'eli': '$ELI5', 'eva': '$EVA5', 'dave': '$DAVE5', 'erin': '$ERIN5', 'hostadmin': '$HADMIN5', 'hostapprover': '$HAPPROVER5'},
   'ids': {'dave': '$DAVE5_ID', 'erin': '$ERIN5_ID'},
   'src_doc': '$P5_SRC_DOC', 'kb_dept': '$P5_KB_DEPT', 'kb_ent': '$P5_KB_ENT',
   'w_pdf': ['$(p5w pdfone)', '$(p5w pdftwo)', '$(p5w pdfthree)'], 'w_md': '$(p5w mdnote)', 'w_dir': '$(p5w dirfile)', 'w_zip': '$(p5w zipfile)',

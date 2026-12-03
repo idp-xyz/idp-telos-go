@@ -110,15 +110,15 @@ KEYS_BEFORE="$(p0_s3_keys | grep -c "/$B_DOC/" || true)"
 rm -f "$ORIG" "$DL_H" "$DL_B"
 echo "PASS: PATH P0f — bob's original ($SHA, text/plain) uploaded to his personal document and downloaded again: 200, Content-Disposition attachment, X-Content-Type-Options nosniff, Content-Security-Policy sandbox, the bytes hash to the same digest; carol gets 404; the bucket holds $KEYS_BEFORE object(s) under the document"
 
-# (8) the erasure of bob as a subject: personal documents, originals, uris and the query text of his packages are gone, and the erasure is verified
-ER="$(call 201 POST "$CMI/api/v1/erasures" "$ALICE" '{"subject":"'"$BOB_ID"'","reason":"P0: the member left"}')"
-ER_ID="$(echo "$ER" | field "['erasureId']")"
-ER_STATE=""
-for _ in $(seq 1 60); do
-  ER_STATE="$(call 200 GET "$CMI/api/v1/erasures/$ER_ID" "$ALICE" | field "['status']")"
-  [[ "$ER_STATE" == verified || "$ER_STATE" == failed ]] && break; sleep 1
-done
-[[ "$ER_STATE" == verified ]] || bad "(8): the erasure $ER_ID is $ER_STATE, not verified: $(call 200 GET "$CMI/api/v1/erasures/$ER_ID" "$ALICE" | head -c 600)"
+# (8) the erasure of bob as a subject (four eyes, H6): personal documents, originals, uris and the query text of his packages are gone, and the erasure is verified
+# H6 (idp-cmi D82): the erasure is requested by an eraser (eli) and takes effect when another one (eva) approves; the administrator alice may neither request nor approve it, only read it
+call 403 POST "$CMI/api/v1/erasures" "$ALICE" '{"subject":"'"$BOB_ID"'","reason":"P0: the administrator is not an eraser"}' >/dev/null
+ER_ID="$(cmi_erasure_request '{"subject":"'"$BOB_ID"'","reason":"P0: the member left"}')"
+call 200 GET "$CMI/api/v1/erasures/$ER_ID" "$ALICE" >/dev/null
+sleep 2; call 200 GET "$CMI/v1/knowledge/documents/$B_DOC" "$BOB" >/dev/null || bad "(8): bob's document is gone before the second eraser approved: nothing may take effect before"
+cmi_erasure_approve "$ER_ID"
+ER_STATE="$(cmi_erasure_wait "$ER_ID" 90)"
+[[ "$ER_STATE" == verified ]] || bad "(8): the erasure $ER_ID is $ER_STATE, not verified: $(cmi_erasure_get "$ER_ID" | head -c 600)"
 call 404 GET "$CMI/v1/knowledge/documents/$B_DOC" "$BOB" >/dev/null || bad "(8): bob still reads his erased personal document"
 AFTER="$(p0_resolve "$BOB" "$(p0_text "$W_BOB trip plan")")"
 [[ "$(echo "$AFTER" | hits "$W_BOB")" -eq 0 ]] || bad "(8): bob's resolve still returns his erased personal document"

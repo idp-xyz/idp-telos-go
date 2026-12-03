@@ -620,3 +620,89 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 | 原件下载的响应头 | `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`（CMI）；Workspace 的下载路由另设自己的（`default-src 'none'; sandbox`） | 浏览器保存文件而不是在页面里打开 | 前面的代理不要去掉这些头 |
 | idp-workspace 契约 `idp.telos.workspace` 1.6.0、HOST 契约 `idp.telos.host` 1.14.0、CMI 契约 `idp.telos.cmi` 1.8.0（都只做新增） | 见各自的 CHANGELOG | `idp-contracts` 已发布 | 无需操作 |
 | 验收 | 新路径 **P5**（经 Workspace 的路由，以成员的身份：上传、重复、zip 与它的限制、元数据、大纲与下载、部门外成员的 404、报错、别名失效、引用的位置、擦除；compose）与 **U1**（第一条浏览器路径：Chromium 经 Keycloak 登录，两个成员用知识库页面；compose，要 node 与 idp-workspace 的 `npm ci`；CI 用 playwright-core 固定版本自带的 Chromium（`npx playwright-core install --with-deps chromium`，`~/.cache/ms-playwright` 按版本缓存）） | `tests/paths.yaml` | 无需操作；P5 擦除 dave 与 erin，之后不能再用他们 |
+
+## 升级须知（H6 的 BOM：删除会话与主体擦除，草稿，2026-12-02）
+
+从知识库 KB5 的 BOM 升到这个 BOM：**成员可以删除自己的会话；管理员可以擦除一个人在 HOST、CMI、Workspace、idp-mcp 里的个人内容（四眼、统一的擦除接口、协调器 `tools/erase_subject.py`）**。设计与每家的做法：`docs/adr/h6-erasure-design.md`（含各组件实现后的追记）；idp-host D102–D121，idp-cmi D82，idp-workspace D37，idp-mcp D55。
+
+### 升级顺序与迁移
+
+**HOST → CMI → Workspace → idp-mcp。**
+
+| 组件 | 迁移 | 怎么处理 |
+|---|---|---|
+| idp-host | **0018**（新列、墓碑视图、擦除角色 `idp_host_eraser`、`run_steps` 的新列、外发队列 `cmi_redaction_outbox`；`runs`、`threads` 上多一条 RESTRICTIVE 行级策略） | 先停 API 与 worker 再迁移（要改约 `runs` 全表的约束），升级后启动；**先于 CMI 升**（HOST 调 CMI 的新路由，旧 CMI 没有它：HOST 的清理队列会退避重试，不丢） |
+| idp-cmi | **0023**（统一的擦除记录、租户密钥表、审计与旧擦除行的改写） | 随服务启动自动迁移；旧擦除行在迁移里算出 HMAC |
+| idp-workspace | **0009**（删除任务、运行墓碑、擦除记录、擦除角色 `idp_ws_eraser`） | 执行 Workspace 的迁移；先于它升级 HOST（Workspace 调 HOST 的 `DELETE /v1/threads/{id}`） |
+| idp-mcp | **0011**（`invocations` 的置空与建索引会锁写大表） | **选低峰**，注册服务停一下再迁移；旧的无盐 `argsDigest` 由迁移置空 |
+
+### 新的登录、密钥与角色
+
+| 组件 | 要配置 |
+|---|---|
+| idp-host | `idp-host ensure-eraser-login <登录名>`（口令 `IDP_ERASER_DB_PASSWORD[_FILE]`）；进程 `IDP_ERASER_DATABASE_URL`（该登录，**不是**服务的登录）；`IDP_HOST_ERASURE_KEY[_FILE]`（64 个十六进制字符，按租户派生擦除记录的 HMAC 密钥与封存密钥）；HOST 调 CMI 的**服务凭据**：`cmi.service.auth`，没有就用 `cmi.remember.auth`，再没有用 `cmi.auth`（都要是 `client_credentials` 或 `static`，没有任何一个时擦除接口起不来，HOST 启动时报错）。平台的 compose 与 kind 用的是 `cmi.remember.auth`（`idp-host-svc`） |
+| idp-cmi | 没有新的登录或密钥（租户密钥自动生成）。角色：擦除员 **`cmi-eraser`**；**HOST 的服务账号（Keycloak 的 `idp-host-svc`）要加 `cmi-host`**，否则 HOST 的清理路由是 403，HOST 一直退避重试（5 分钟封顶），日志里报配置错误 |
+| idp-workspace | `idp-workspace ensure-eraser-login <登录名>`（`IDP_ERASER_DB_PASSWORD[_FILE]`）；`IDP_ERASER_DATABASE_URL`；`IDP_WORKSPACE_ERASURE_KEY[_FILE]`（至少 32 字节）；擦除员角色 **`ws-eraser`**。擦除用的"人员类型"保持缺省 |
+| idp-mcp | `registry-service ensure-eraser-login <登录名>`（`IDP_ERASER_DB_PASSWORD[_FILE]`）与 `IDP_ERASER_DATABASE_URL`；`registry-service ensure-retention-login <登录名>`（`IDP_RETENTION_DB_PASSWORD[_FILE]`）与 `IDP_RETENTION_DATABASE_URL`；`IDP_INVOCATION_RETENTION`（缺省 `90d`）；擦除员角色 **`mcp-eraser`**。没配 `IDP_ERASER_DATABASE_URL` 时擦除路由回 503 |
+| 身份系统 | 四个擦除员角色 `host-eraser`、`cmi-eraser`、`ws-eraser`、`mcp-eraser`，**至少两个人**各持有（四眼：请求的与批准的不能是同一个人，也不能是被擦除的人本人；管理员角色**不算**擦除员）。擦除员令牌要**短期、按受众签发**：受众 `idp-host`、`idp-cmi`、`idp-workspace`、`idp-mcp-registry`，租户来自 `tenant_id`。擦除员只能擦除，读不到内容。**RFC 7009 的注销**：HOST 在主体擦除时向授权服务器注销它保存的刷新令牌（端点缺省是令牌端点的 `/token` 换成 `/revoke`，可在 HOST 的交换配置里写 `RevocationEndpoint`）；授权服务器要支持它（Keycloak 默认支持，机密客户端用自己的凭据调） |
+| 平台的开发环境 | Keycloak 的 `deploy/keycloak/realm.py` 有两个擦除员 `eli`、`eva`（四个角色，没有别的）、`idp-host-svc` 的 `cmi-host`；compose 与 kind 的密钥和登录由 `e2e.sh`、`tests/kind/full.sh` 生成，不在仓库里。**compose** 里 idp-mcp 的注册服务用它自己的开发令牌（`registry-service dev-token`，为了快）；**kind 的完整 overlay 里注册服务按生产的样子验证 Keycloak 的令牌**（`IDP_ADMIN_JWKS_URL`，受众 `idp-mcp-registry`，声明 `roles` 与 `tenant_id`；realm 里 carol、alice、bob 持有客户端 `idp-mcp-registry` 的**客户端角色** admin、operator、reviewer（不是 realm 角色：`admin` 这样的泛名字在共用的 realm 里会被别的组件当成自己的管理员；只有客户端 `e2e-mcp` 用 client-role 映射把它们放进 `roles` 声明，`e2e-cli`、外壳与令牌交换的令牌里没有），eli、eva 是 `mcp-eraser`，系统租户的 scarol、salice、sbob 带系统租户的 `tenant_id`；令牌来自客户端 `e2e-mcp` 的密码授权）。**生产里注册服务关掉开发模式（`IDP_DEV_MODE=false`），上游一律 TLS**（kind 里留着开发模式只是为了集群内的明文 http 上游，且开发密钥已经去掉，验证走 JWKS）。以前的说法：idp-mcp 的注册服务在这个平台里用它自己的开发令牌（`registry-service dev-token <租户> <人> mcp-eraser`），正式环境用身份系统的令牌 |
+
+### 擦除一个人的步骤
+
+**第 0 步（人工，必须先做）**
+
+1. **在身份系统里停用这个账号，并撤销他的会话与刷新令牌。** 开发环境用 Keycloak 的管理 API：`PUT /admin/realms/<realm>/users/<id> {"enabled": false}`，再 `POST /admin/realms/<realm>/users/<id>/logout`；正式环境照身份系统的同样标准做法（SCIM 停用、共享信号）。不先停用，他的新会话和新记忆会在擦除之后继续写进来（CMI 在擦除进行中按主体拒绝写入，但擦除结束之后不拦）。
+2. **调外联桥的下线接口**，撤销他接入的第三方连接（`idp-mcp-bridge` 的下线计划）。第一期没有自动化。
+3. 记下此人的主体 id（令牌的 `sub`）。多租户的同一个 `sub` 要对每个租户各做一次（协调器按租户逐个处理）。
+4. **移除工作空间成员资格**：对每个工作空间调 Workspace 的管理接口 `DELETE /api/v1/workspaces/{ws}/members/{subject}`（`subject` 是 Workspace 对这个人的称呼，见下），再做擦除；成员资格不属于擦除的域，留着它，验证扫描就会在成员表里找到此人（平台验收 X1 在擦除前移除它，并且不再把成员表排除在扫描之外）。
+5. **数据面 API 密钥**（idp-mcp）：先**吊销**此人的每个密钥（`POST /api/v1/api-keys/{id}/revoke`，管理员，有审计），再通过普通的四眼发布流程**发布并部署一个不含这些密钥的 Release**，**然后**才请求擦除：只要任何网关当前或期望的 Release 里还有他未吊销的密钥，idp-mcp 对请求与批准都回 409 `SUBJECT_HAS_ACTIVE_KEY`。 此后 `SUBJECT_HAS_ACTIVE_KEY` 只在**批准**时检查（请求时不拦）；已经被擦除的密钥还留在某个 Release 里时，Release 的批准、部署、回滚、重试一律回 409 `RELEASE_HOLDS_ERASED_KEY`，要先发一个不含它的新 Release。**已经不存在的网关**（实例已停、不会再部署）要用 `POST /api/v1/gateways/{id}/retire`（管理员，审计）退役，**先确认它的实例确实停了，并且它们的心跳已经过期**（`IDP_INSTANCE_STALE_AFTER`，缺省 30 秒）：只要有实例的心跳还在期限之内，退役回 409 `GATEWAY_LIVE`。退役的网关不再算"当前或期望的 Release 里还有密钥"。
+6. **调用记录的丢弃计数**：擦除批准之后到的记录按标记入库，早于保留期的记录被丢弃；丢弃数记在表 `invocation_drops`，并有 `invocations.dropped` 审计行，运维据此知道被丢了多少，而不是静默。成功的擦除 `attempts` 为 0。
+
+**第 1 步**：第一位擦除员执行协调器。**主体不放在命令行**（免得留在 shell 历史与 `ps` 里）：
+
+```
+printf '%s\n' "$SUBJECT" | tools/erase_subject.py --config erase-eli.json --state erase-state.json
+```
+
+配置文件（模式 0600）里是各组件的地址与这位擦除员**按受众**签发的、按租户的短期令牌；状态文件（模式 0600）只有各组件的擦除 id 与 `Idempotency-Key`，**没有主体**。执行到一半中断（令牌过期、某家暂时不可用）：换新令牌，**原样再执行同一条命令**，它从状态文件接着做（同一个键返回同一个擦除）。此时什么也还没有生效：每家的擦除都在 `awaiting_approval`。
+
+**第 2 步**：**另一位**擦除员批准：`tools/erase_subject.py --config erase-eva.json --approve erase-state.json`。批准的那一刻起屏障生效（HOST 与 CMI 里此人的内容立即不可读，写入被拒），随后各域清理；协调器轮询到四家都是 `verified` 为止，打印汇总。请求人自己批准是 409。
+
+**第 3 步**：核对汇总。随时可以 `tools/erase_subject.py --config erase-eli.json --status erase-state.json [--wait]`。
+
+**某一家 `failed`**：四家的 `failed` 都是**彻底失败**（用完次数，不会再自己重试）；还在重试的擦除一直是 `pending`。协调器列出那一家与失败的**域**和错误，退出码 1。**失败的擦除是终态**：先看错误说的底层原因（多半是对象存储不可用、权限、表里出现了验证扫描到的主体 id）并修掉；然后用一个**新的状态文件**再执行同一条协调器命令（第 1 步），它会新建**新的擦除**去接手（旧的那条留着作记录），另一位擦除员批准新的。同一个状态文件再执行时，失败的那一家会被指出来、不再请求。`verify` 域失败说明某张表里还找得到此人的 id：列出的表名就是要查的地方，新建的表要把 `SELECT` 授给擦除角色，或明确列为排除。
+
+**idp-mcp 的 `SUBJECT_HAS_ACTIVE_KEY`**：只要任何网关当前或期望的 Release 里还留着此人**未吊销**的数据面 API 密钥，idp-mcp 对请求与批准都回 409 `SUBJECT_HAS_ACTIVE_KEY`，协调器照原样报告。按第 0 步的第 4 条处理，再执行协调器。
+
+**不接受的主体值**（四个组件与协调器的本地检查是同一条规则）：去掉 Unicode 空白后为空；恰好是 `(none)` 或 `[erased]`；以 `erased-` 或 `deleted-` 开头（不分大小写，擦除与删除留下的标记）；含任何 Unicode 控制字符（Cc：C0、DEL、C1）或不是合法的 UTF-8；超过 512 个字符（码点）。组件回 422，协调器先在本地拒绝（不回显这个值）。
+
+**各组件对同一个人的称呼可能不同**。**在这个平台里，Workspace 的成员用 `preferred_username` 称呼（idp-workspace D14，`IDP_WORKSPACE_SUBJECT_CLAIM`），HOST、CMI、idp-mcp 用令牌的 `sub`。**协调器的标准输入可以是 `default=<值>` 与 `host=`、`cmi=`、`workspace=`、`mcp=` 几行，没有单独写的组件用 default。用错的名字不会报错：那一家会因为"没有内容可擦"而 `verified`。所以协调器在全部 `verified` 之后，对**各域合计 0 行**（`verify` 域不算）的那一家打印 `WARNING ... touched 0 rows: ... check the subject name for this component`，**退出码是 2**（成功 0，失败 1，超时 3）：按警告核对那一家对这个人的称呼，改用 `workspace=` 这样的行再执行（用新的状态文件）。状态文件只记这一家是用"默认行"还是"它自己的行"问的，不记名字（所以 `--approve` 打印的警告点名的是行的种类，不是名字本身）。四家的擦除应答都带每个域的 `rows`。
+
+### 行为变化
+
+- **"我的记忆"里的"删除"现在是真正的擦除**：记录的文本、向量与检索词立即清掉（以前只是标成撤回，原文与向量都还在）；再删同一条是 404。
+- **删除会话**：成员在对话页点"删除会话"，Workspace 同步写墓碑、调 HOST 删（含子会话、孙会话）、清自己的数据，CMI 里这个会话的检索包与它写的记忆由 HOST 的持久队列去清（失败会重试）。之后这个会话 id **永远烧掉**：对成员本人读、续读、重放创建、再发一轮都是 **410**，对别人仍是 404。`run_steps`（只有提供方、模型、token 数与耗时）整表保留，所以删会话退不回配额。
+- **脱敏的检索包**（会话删除、主体擦除、文档擦除）：提问与用途换成 `[erased]`，**摘录也清掉**，包的摘要换成脱敏后的摘要（**与擦除前不同**，任何拿摘要比对的核对要改），包不再属于任何人（请求人换成随机标记，原请求人读它是 404）。
+- 擦除之后，他作用域里的记忆记录的 `scope_id` 是标记 `erased-<8 位>`，审计里的主体是标记。
+- **CMI 的擦除接口变了**：只有 `cmi-eraser` 能请求与批准（管理员 403，只能读状态），必须带 `Idempotency-Key`，新建是 201 `awaiting_approval`，批准后才生效；没有东西可擦也是 201 并走到 `verified`，不再是 404；应答里没有 `reason`（有 `reasonSha256`）。依赖旧行为的脚本（本仓库的 P0、P2、P3、P5 已改）要改。
+- 日志与追踪：HOST 的追踪跨度以路由模板命名，提供方与网关的错误原话不再写进日志；主体 id 仍可能在日志里（如令牌交换失败的 `subject`），按日志的保留期清。
+
+### 不在承诺范围内的副本
+
+备份、WAL 归档、副本与时间点恢复（PITR），以及 VACUUM 之前的死元组；日志与追踪在它们的保留期内；模型提供方与本地模型（llama.cpp 的提示缓存）的缓存；A2A 对端保存的内容（对端经 A2A 发起的运行属于对端的服务主体，不能按"此人"选中）；已经发出的 webhook 到应用后端的副本；**被网络分区隔开的网关**（它还在运行，只是心跳到不了注册服务，所以会变成"心跳过期"，退役检查拦不住它：确认它真的停了是运维的责任）；**已密封的 Release 文档里数据面密钥的主体名**（要靠新的 Release 让旧密钥失效）；HOST 管理问责记录里的作者（发布件、技能、策略的创建与批准人，评测，管理审计：按决策作为问责记录保留，只清其中的自由文字）；外联桥里的成员连接（第 0 步手工下线）；EER 决策记录里的行动人、idp-web 的用量（第二期）。
+
+### 保留期
+
+- **idp-mcp 的调用审计**缺省保留 90 天（`IDP_INVOCATION_RETENTION`，至少一天；清理线程的登录是 `idp_mcp_retention`，只能删过期的记录）。
+- **问责记录**（HOST 的发布件、技能、策略、评测、管理审计，idp-mcp 的服务器、授权、Release、网关的创建与批准人）保留，**保留期由运维的规则管**；擦除验证明确不扫它们。
+- **擦除记录本身**是保留的处理记录：主体只以租户密钥下的 HMAC 保存，同时保存请求人、批准人与理由的摘要。
+
+### 密钥轮换的注意
+
+- `IDP_HOST_ERASURE_KEY` 与 `IDP_WORKSPACE_ERASURE_KEY` 是主密钥：HMAC 密钥与封存密钥由它**按租户派生**。轮换之后，旧的擦除记录的 HMAC 与新请求的 HMAC 对不上（同一个人的新请求不再被唯一索引认作已有的擦除），还没完成的擦除里封存的主体、Workspace 删除任务里封存的令牌**打不开**。所以要在没有未完成的擦除与删除任务时轮换，或接受它们回到 `awaiting_session` 或要重新请求。
+- CMI 的租户密钥自动生成，没有运维轮换的路径；idp-mcp 的参数摘要（`argsDigest`）用租户密钥的 HMAC，轮换会使旧摘要与新摘要无法比对（只影响"同样的参数"的比对）。
+- 擦除员令牌是短期的，每次执行协调器前新取；协调器的配置文件与状态文件用完即删。
+
+### 验收
+
+新路径 **X1**（compose：frank 的三个会话，删除其中一个，再用协调器与两位擦除员擦除他；扫描四个库的每张表、五家的日志，另一位成员与另一个租户的擦除员）；P0、P2、P3、P5 改成四眼的新接口；U1 多一步：成员在页面里删除会话。`tests/paths.yaml`、`tools/tests/test_erase_subject.py`。

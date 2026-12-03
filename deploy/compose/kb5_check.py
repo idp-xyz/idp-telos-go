@@ -470,7 +470,11 @@ need(int(sql(f"SELECT count(*) FROM knowledge_import_entries WHERE import_id IN 
 need(int(sql(f"SELECT count(*) FROM knowledge_reports WHERE id IN ({rid_in}) AND text <> '[erased]'")) == len(reports), 'the reports are not all intact before the erasure')
 EV = {}
 for name in ('dave', 'erin'):
-    er = expect(201, http_call(CMI, 'POST', '/api/v1/erasures', T['alice'], {'subject': who_id[name], 'reason': 'P5: the member left'}), f'erasure of {name}')
+    # H6 (idp-cmi D82): an eraser (eli) requests with an Idempotency-Key, another (eva) approves; the administrator may only read the status
+    need(http_call(CMI, 'POST', '/api/v1/erasures', T['alice'], {'subject': who_id[name], 'reason': 'x'}, headers={'Idempotency-Key': f'p5-{R}-admin-{name}'})[0] == 403, 'the administrator requested an erasure')
+    er = expect(201, http_call(CMI, 'POST', '/api/v1/erasures', T['eli'], {'subject': who_id[name], 'reason': 'P5: the member left'}, headers={'Idempotency-Key': f'p5-{R}-{name}'}), f'erasure of {name}')
+    need(er.get('status') == 'awaiting_approval', f'a new erasure is {er.get("status")}, want awaiting_approval')
+    expect(200, http_call(CMI, 'POST', f'/api/v1/erasures/{er["erasureId"]}/approve', T['eva'], None), f'approval of the erasure of {name}')
     for _ in range(300):
         s = expect(200, http_call(CMI, 'GET', f'/api/v1/erasures/{er["erasureId"]}', T['alice']), 'erasure status')['status']
         if s in ('verified', 'failed'):
@@ -484,7 +488,7 @@ keys = subprocess.run(['curl', '-sS', '--noproxy', '*', '--config', '-', '--aws-
 need(keys.returncode == 0, f'listing the object store failed: {keys.stderr[:200]}')
 left = [k for k in __import__('re').findall(r'<Key>([^<]*)</Key>', keys.stdout) if k.startswith('kb-import/')]
 need(not left, f'archive objects are left under kb-import/: {left[:3]}')
-bad = int(sql(f"SELECT count(*) FROM knowledge_reports WHERE id IN ({rid_in}) AND (text <> '[erased]' OR reported_by <> '[erased]' OR where_text <> '')"))
+bad = int(sql(f"SELECT count(*) FROM knowledge_reports WHERE id IN ({rid_in}) AND (text <> '[erased]' OR reported_by IN ('{DAVE_ID}', '{ERIN_ID}') OR where_text <> '')"))
 need(bad == 0, f'{bad} reports still hold their text, place or reporter')
 need(int(sql(f"SELECT count(*) FROM knowledge_reports WHERE id IN ({rid_in}) AND resolved_by = '{DAVE_ID}'")) == 0, 'a report still names dave as the one who resolved it')
 ok('P5k', f'after the subject erasure of dave (importer, owner, resolver) and erin (reporter, burst importer): none of the {int(sql(f"SELECT count(*) FROM knowledge_import_entries WHERE import_id IN ({ids_in})"))} import entries of '
