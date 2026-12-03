@@ -716,3 +716,76 @@ printf '%s\n' "$SUBJECT" | tools/erase_subject.py --config erase-eli.json --stat
   - 成员关系移除后，`workspace_members` 不留行。
 - **全量 kind**（临时集群，gVisor）：22 条路径，65 项通过，用时 1066 秒。节点内存峰值 4.0 GiB（`docker stats`），cgroup `memory.peak` 为 6.6 GiB。注册服务改为验证 Keycloak 令牌；`e2e-mcp` 的令牌里，客户端角色与领域角色合在同一个 `roles` 里。
 - **idp-mcp df40cc1 的 T1**：17 条路径，53 项通过。
+
+## 升级须知（HOST 思考强度、结构化输出与活动事件的 BOM，2026-12-03）
+
+从 H6 的 BOM 升到这个 BOM 之后：
+- 发布件可以设思考强度（`model.effort`：off、low、medium、high）；
+- 发布件可以要求结构化输出（`output`：给 JSON Schema，按消息或 `ACTIVITY_SNAPSHOT` 交付）；
+- HOST 用自己的、有工作量上限的校验器校验发布件与网关工具的 Schema。
+
+依据：idp-host D127–D147，契约 `idp.telos.host` 1.16.0；idp-workspace D38；设计 `docs/adr/host-structured-output-design.md`。
+
+### 升级顺序与迁移
+
+**HOST → Workspace。** Workspace 只是忽略新事件、在历史里跳过活动消息，旧的 Workspace 遇到 1.16.0 的 HOST 也不出错，只会把活动消息的 JSON 显示成一条回答。
+
+| 组件 | 迁移 | 怎么处理 |
+|---|---|---|
+| idp-host | **0019**：`agents.definition` 从 jsonb 改为 json，为了原样保留 Schema 的字段顺序 | 先停 API 与 worker 再迁移，升级后启动。**不能回滚**：退回旧版要恢复数据库（旧版的迁移版本是 18，会拒绝启动；带 `output` 或 `effort` 的发布件旧版也打不开）。已经封存的发布件摘要不变，升级后照常打开（审查已验证）。 |
+
+### 配置（HOST 的 `providers[]`）
+
+**`structuredOutput`**
+- 字段：`{mode: none | json_object | json_schema, strict, drop, inlineRefs, limits}`。
+- 缺省是 `none`，即只在提示词里附 Schema 说明，由 HOST 校验。
+- 只有 OpenAI 兼容的供应商能设 `json_object` 或 `json_schema`。Anthropic、Gemini、harness-worker 设了就会启动失败。
+- DeepSeek 只能用 `json_object`。
+
+**`models[]`**
+- 字段：`{match, effort: {off|low|medium|high: <请求片段>}, effortFallback, dropParams}`，按模型名匹配。
+- 片段不能改写保留键，否则启动失败。保留键包括 `model`、`messages`、`tools`、`response_format`、`max_tokens`、`stream_options`、`grammar`、`guided_*`、Gemini 的 `generationConfig.*` 与它们的 snake_case 写法，比较时不分大小写、忽略 `_` 与 `-`。
+
+**`reasoningEffort: true`**（旧开关）
+- 仍然有效，等于给所有模型配置 `reasoning_effort` 四档，`off` 发 `none`。
+- **不认 `none` 的旧推理模型要单独配置片段**，否则问题改写（D66 请求 `off`）会失败，退回原问题。
+
+**`structured.validationBudget`**
+- 缺省 5 000 000 个工作单位，可设范围 1 000 到 50 000 000。
+- 缺省值下，最坏情况约 140 毫秒。
+
+**未经官方文档核实的映射**
+- OpenAI、Anthropic、Gemini、llama.cpp 的参数映射没有经官方文档核实（这些页面实施时打不开）。
+- 所以结构化约束缺省关闭，思考片段由运维自己写。打开之前，先用实际的模型试一次。
+
+### 行为变化
+
+**网关工具的 `outputSchema` 变严**（D71 的结构化渲染）
+- 只认这些关键字：`type`、`properties`、`required`、`additionalProperties`、`items`、`enum`、`const`、`anyOf`、本地 `$ref`/`$defs`、长度与数值边界、`pattern`。其余关键字中，注释性的忽略，其他的都使这个 Schema 视同没有。
+- 超过工作量上限、或者被取消时，同样视同没有。
+- 视同没有时，退回文字内容，事件 `citations.numbered` 里带 `structure: schema_unreadable | schema_budget | validation_canceled`。
+- idp-web 的 Schema 不受影响（P4 已验证）。第三方 MCP 服务的复杂 Schema 可能因此退回文字。
+
+**发布件**
+- 定义里出现 U+0000 返回 422。
+- 带 `output`、或者 `effort` 不是 `off` 的发布件，不能有任何工具，也不能作为子 Agent。
+- 调用方的消息 id 不能以 `act_` 开头，否则返回 422（已经在线程上的历史除外）。
+
+**新事件**
+- `ACTIVITY_SNAPSHOT`，以及 `idp.host/output.invalid`，后者只带阶段与位置，不带模型的文字。
+- 运行以 `RUN_ERROR` 结束时，`code` 为 `OUTPUT_INVALID`。
+- `model.usage` 增加 `reasoningTokens`、`effortRequested`、`effortApplied`。
+
+**`ACTIVITY_SNAPSHOT` 的 `content`**
+- 从 jsonb 读出后发送，键序与数字写法可能与模型输出不同，值相同。
+- 原样的字节只在线程消息与 `TEXT_MESSAGE_CONTENT` 里。
+
+### 已知限制
+
+- 思考与工具不能同时用。要等"思考状态的原样回传"做完；**接 DeepSeek 之前必须做**。
+- 结构化运行的 worker 中途退出时，运行以 `STEP_LIMIT` 结束，不续跑。
+- `FAKEMODEL_LOG_BODIES=1` 只用于测试栈（模型替身把请求体写进日志）。
+
+### 验收
+
+新路径 S1（compose）。2026-12-03，在 idp-host 790c7c9、idp-workspace e3ff826 上跑 T2：30 条路径、93 项通过，用时 643 秒。
