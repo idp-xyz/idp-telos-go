@@ -41,6 +41,9 @@
 #         call and the citation numbers continue, the CMI sees dave and not HOST's service; nobody reads another member's personal base through the tools (alice, ws-admin, included); a run with an external model has the confidential passage
 #         withheld (context.withheld); a follow-up question is rewritten before the first retrieval (the CMI is asked the rewritten one; with the rewrite off no model call is made for it); no run keeps the member's CMI token after it ends;
 #         context.sources limits read and find; erasing a document redacts the packages that read and find made of it, an empty find too. Uses the model double's know:, know-dig:, know-read:, call: flows and its rewrite
+# PATH J2 (deploy/compose/path_j2.sh, j2_check.py): delegated delivery and document export (idp-host D148 to D155, idp-sandbox D26 to D30, idp-workspace D39). A web agent searches and then makes a PDF with document_export (the pictures of its Markdown are
+#         placeholders) that dave receives; a sub-agent leaves a file in its workspace and is offered no delivery tool, the parent hands the file over with sandbox_export_file; deleting the conversations removes the delivered files; the loop
+#         guard advises at the 3rd failure of one key and withdraws the tool at the 5th, the run completes; text that matches a blocked pattern is refused before the call, a run without delivery is offered no delivery tool. Needs the double's loop: flow.
 # PATH P4 (deploy/compose/path_p4.sh, cite_check.py): HOST is the only citation numbering authority (idp-host D70 to D85, contract 1.13.0). One run with a knowledge search and a web search: contiguous HOST numbers, sources (web, webN) and
 #         knowledgeSources, both cited, an invented number unverified, a bracketed number in the knowledge text neutralised; a follow-up run of the thread goes on from the counter; a run that delegates twice: no duplicate numbers, the
 #         parent citing a child's number is not flagged, the sub-agents' credential_ref is the root's while they wait and nothing is held after, citation_counters.next is one past the highest. Uses the model double's mixed:, mixed-cite:, fan:, web: flows
@@ -196,6 +199,10 @@ if ! docker image inspect "$FILES_S3_IMG" >/dev/null 2>&1; then
 fi
 # the sandbox's office run image (idp-sandbox ADR-0001 D14) is built offline on that python image; OfficeCLI is pinned in its script
 [[ "${SKIP_BUILD:-0}" == 1 ]] || BASE=ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim bash idp-sandbox/deploy/office/build.sh idp-sandbox-office:dev
+# idp-sandbox D26: document_export runs `md2pdf --export` in this image; an image built before that (SKIP_BUILD=1 with an old one) would fail every export at run time, so it is looked for here
+MD2PDF_HELP="$(docker run --rm --network none --read-only --cap-drop ALL --user 65534:65534 --tmpfs /tmp:rw,noexec,size=16m -e HOME=/tmp idp-sandbox-office:dev sh -c 'md2pdf --help 2>&1' || true)"
+[[ "$MD2PDF_HELP" == *--export* ]] \
+  || { echo "BLOCKED: idp-sandbox-office:dev has no md2pdf --export: rebuild it from the idp-sandbox checkout (bash idp-sandbox/deploy/office/build.sh idp-sandbox-office:dev, or run without SKIP_BUILD)" >&2; exit 2; }
 OWN=(idp-cmi:dev idp-host:dev idp-host-fakemodel:dev idp-workspace:dev eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-sandbox-office:dev idp-web:dev idp-mcp-bridge:dev idp-browser:dev idp-browser-proxy:dev "$EMBED_IMAGE")
 for img in "${OWN[@]}" "$FILES_S3_IMG"; do
   docker image inspect "$img" >/dev/null 2>&1 || { echo "BLOCKED: image $img missing" >&2; exit 2; }
@@ -619,7 +626,8 @@ set -a; source "$ENVF"; set +a
 "${C[@]}" up -d mcp-gateway
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:3320/healthz && break; sleep 0.5; done
 for _ in $(seq 1 60); do "${C[@]}" logs --no-log-prefix web 2>&1 | grep -q '"msg":"idp-web listening' && break; sleep 0.5; done
-python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp >/dev/null \
+# idp-sandbox D26: the compose sandbox runs with IDP_SANDBOX_DOCUMENT_EXPORT=1, so discovery must find document_export and the grant names it (an exact name); a sandbox that does not offer it stops the setup here
+EXPECT_DOCUMENT_EXPORT=1 python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp >/dev/null \
   || { "${C[@]}" logs --tail 30 mcp-registry mcp-gateway sandbox web; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
 
 # KB3: the system gateway (one gateway per tenant: its tenant is the system tenant) and its one target, the ingest sandbox. The registry tokens are the system tenant's: the people who
@@ -933,7 +941,8 @@ instructions = (
     "files you are told their references (attachment:1, attachment:2, ...): copy one into the workspace with sandbox_import_file "
     "before you work on it. An attachment can be imported once: a second import of the same one is refused, so leave the "
     "imported file as it is and work on a copy (cp in/a.docx out/a.docx). Give the user every file you make or change with sandbox_export_file (target output, and a file name "
-    "for them), and say in a line or two what is in it. The officecli reference is in this skill's resources (officecli.md, and "
+    "for them), and say in a line or two what is in it. When this run cannot deliver files (no delivery tool is offered to you: another agent called you), do not look for one: "
+    "state the workspace id and the file path in your answer and leave the delivery to the party that called you. The officecli reference is in this skill's resources (officecli.md, and "
     "docx.md, xlsx.md, pptx.md for each format): read the one for your format once with resource__read; run officecli help "
     "<format> <element> only for something it does not explain, and keep such output short (| head -40).")
 res = [{"name": n, "mediaType": "text/markdown", "onDemand": True, "content": open(os.path.join(d, sub, "SKILL.md"), encoding="utf-8").read()}
@@ -1672,6 +1681,16 @@ else
   source deploy/compose/path_s1.sh
 fi
 path_end S1; else path_skip S1; fi
+
+if want J2; then path_start J2
+# ---- PATH J2: delegated delivery and document export (idp-host D148 to D155, idp-sandbox D26 to D30, idp-workspace D39); the steps are in deploy/compose/path_j2.sh and j2_check.py. It uses the model double's web:, fan:, call: and loop: flows
+# and its request-body log, the sandbox's document_export (IDP_SANDBOX_DOCUMENT_EXPORT=1) and the web tools; the web search count is zeroed before and after; with MODEL=live it is NOT_RUN ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH J2 uses the model double's web, fan, call and loop flows (MODEL=fake)"
+else
+  source deploy/compose/path_j2.sh
+fi
+path_end J2; else path_skip J2; fi
 
 if want U1; then path_start U1
 # ---- PATH U1: the first browser path (KB5; idp-workspace D35, D36): Chromium signs dave and erin in through Keycloak and uses the knowledge pages of the shell (deploy/compose/path_u1.sh, browser_kb.mjs); uses the model double's know: flow ----

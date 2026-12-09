@@ -275,6 +275,9 @@ services:
       IDP_SANDBOX_OFFICE_IMAGE: ${IDP_SANDBOX_OFFICE_IMAGE:-idp-sandbox-office:dev}
       # a member's files move between the Workspace and a workspace on the Workspace's internal listener (idp-sandbox D15)
       IDP_SANDBOX_FILES_URL: http://workspace:8561/internal/v1/files
+      # idp-sandbox D26: the tool document_export (Markdown to a PDF, delivered to the member in one call). Off by default; on needs IDP_SANDBOX_FILES_URL and IDP_SANDBOX_OFFICE_IMAGE (both set here). The gateway's catalog then has one more
+      # tool, so discovery, review and the grant happen in one window (deploy/compose/mcp_setup.py), as for an upgrade of a running platform (RUNBOOK)
+      IDP_SANDBOX_DOCUMENT_EXPORT: '1'
       # network=egress for runs (D13): the proxy's container, which the sandbox attaches to a run's own internal network;
       # each run's proxy address carries a credential that says the caller's tenant (D21), signed with the key the two share
       IDP_SANDBOX_EGRESS_PROXY: ${COMPOSE_PROJECT_NAME}-sandbox-egress-1

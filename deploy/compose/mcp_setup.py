@@ -12,6 +12,7 @@ call the gateway themselves: the confirmation of web_open_url, the sensitivity c
 says as untrusted all live in the HOST (idp-mcp interop gaps, section 7; platform ADR-0003 D7, D8).
 """
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -51,6 +52,13 @@ must(reviewer, 'POST', f'/api/v1/servers/{sid}/approve')
 tools = ['sandbox_create', 'sandbox_run', 'sandbox_write_file', 'sandbox_read_file', 'sandbox_list_files', 'sandbox_delete']
 # a member's files (idp-sandbox D15): offered only where the sandbox has the Workspace's file endpoint (compose), not on kind
 tools += [t for t in ('sandbox_import_file', 'sandbox_export_file') if t in found]
+# document_export (idp-sandbox D26): offered only with IDP_SANDBOX_DOCUMENT_EXPORT=1 (compose sets it; kind does not). Granted by its exact name, in this same window as the other tools: the gateway blocks a target whose catalog
+# differs from the approved one (driftAction block), so a sandbox that gains a tool is discovered, reviewed and granted again before its release, never granted by a wildcard. EXPECT_DOCUMENT_EXPORT=1 (the compose script) says the
+# sandbox was started with the flag: a sandbox that does not offer the tool then stops the setup instead of leaving the paths that need it to fail later.
+if os.environ.get('EXPECT_DOCUMENT_EXPORT') == '1' and 'document_export' not in found:
+    print('the sandbox did not offer document_export although IDP_SANDBOX_DOCUMENT_EXPORT=1 was expected', file=sys.stderr)
+    sys.exit(2)
+tools += [t for t in ('document_export',) if t in found]
 g = must(operator, 'POST', '/api/v1/grants', {'serverId': sid, 'roles': [role], 'tools': tools})
 must(reviewer, 'POST', f"/api/v1/grants/{g['grantId']}/approve")
 if web:

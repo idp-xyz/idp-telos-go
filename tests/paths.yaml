@@ -255,6 +255,15 @@ paths:
     script: deploy/compose/path_s1.sh
     files: [deploy/compose/s1_check.py, deploy/compose/browser_activity.mjs]
     notes: HOST structured output, thinking effort and ACTIVITY_SNAPSHOT (idp-host D127 to D135, contract 1.16.0) with the model double as the provider local-so (needs the double's json flow and request-body log), and the Workspace shell's handling of a finished activity run (f, Chromium). Compose only
+  - id: J2
+    pass: [J2a, J2b, J2c, J2d, J2e]
+    components: [idp-host, idp-sandbox, idp-workspace, idp-mcp, idp-web]
+    needs: []
+    uses: [dave]
+    budgetSeconds: 90
+    script: deploy/compose/path_j2.sh
+    files: [deploy/compose/j2_check.py]
+    notes: delegated delivery and document export (idp-host D148 to D155, idp-sandbox D26 to D30, idp-workspace D39) with the model double; needs the double's loop flow and request-body log, the sandbox's IDP_SANDBOX_DOCUMENT_EXPORT=1 and an office image with md2pdf --export. Compose only (no manifest change; kind is not run for it). Makes one web search of the tenant's three a day and zeroes the count before and after
   - id: U1
     pass: [U1]
     components: [idp-workspace, idp-cmi, idp-host]

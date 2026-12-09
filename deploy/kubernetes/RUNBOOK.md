@@ -789,3 +789,69 @@ printf '%s\n' "$SUBJECT" | tools/erase_subject.py --config erase-eli.json --stat
 ### 验收
 
 新路径 S1（compose）。2026-12-03，在 idp-host 790c7c9、idp-workspace e3ff826 上跑 T2：30 条路径、93 项通过，用时 643 秒。
+
+## 升级须知（委托交付与文档导出的 BOM，2026-12-08）
+
+从 HOST 思考强度的 BOM 升到这个 BOM 之后：
+- 不能交付文件的运行（子 Agent 的运行、没有交付的根运行）不再被提供带交付属性的工具；
+- 交给成员的文字（`format: idp-member-text` 的参数）调用前先过输出护栏；
+- 同一个工具连续用同一种方式失败，运行会收到提示，再失败就撤下这个工具，运行照常结束；
+- 沙箱有了新工具 `document_export`（Markdown 变 PDF，一次调用交付给成员），**默认关闭**；
+- Workspace 的文件交付与会话删除不再有竞态，文件名去掉双向文字字符。
+
+依据：idp-host D148–D155（契约 `idp.telos.host` 仍是 1.16.0，没有变化）、idp-sandbox D26–D30、idp-workspace D39；设计 `docs/adr/delegated-delivery-and-export-design.md`。没有迁移。没有部署清单的改动，所以不需要重跑 kind。
+
+### 升级顺序
+
+Workspace → HOST → 沙箱镜像与办公镜像 → **最后**打开沙箱的开关（见下面的"一个时段"）。前三步互不依赖，旧版本之间也能共存；开关打开之前，一切行为都和以前一样（目录没有变）。
+
+### 沙箱的开关与启动条件
+
+- `IDP_SANDBOX_DOCUMENT_EXPORT=1` 提供 `document_export`。不设或设成别的值：目录和以前完全一样。
+- 开关打开时，**必须同时设** `IDP_SANDBOX_FILES_URL`（Workspace 的内部文件地址）和 `IDP_SANDBOX_OFFICE_IMAGE`，否则沙箱启动失败并说明缺哪一个。
+- 其他设置：`IDP_SANDBOX_MAX_EXPORTS`（同时进行的导出，缺省 4，单独的名额，不占成员的 8 个工作区）、`IDP_SANDBOX_EXPORTS_PER_MINUTE`（每个成员每分钟，缺省 6）。
+- 工具的错误码（结构化内容 `errorCode`）：`invalid_input`、`too_large`、`no_delivery`、`rate_limited`、`capacity`、`render_failed`、`timeout`、`file_refused`、`delivery_failed`。HOST 的循环止损按这个码识别"同一种失败"。
+- compose 的 `platform.yaml` 已经打开；kind 与 `deploy/kubernetes` 的清单没有打开（要打开时再改清单，那时按规则跑 kind）。
+
+### 办公镜像要重建
+
+- 导出命令是办公镜像里的 `md2pdf --export`。用旧镜像打开开关，每次导出都会 `render_failed`。
+- 重建：`bash idp-sandbox/deploy/office/build.sh <标签>`，并把 `IDP_SANDBOX_OFFICE_IMAGE` 指向它。compose 的 `e2e.sh` 在没有 `SKIP_BUILD` 时从 idp-sandbox 的检出重建，并在开始前检查镜像里有 `--export`。
+
+### 网关的"一个时段"
+
+网关的发布件对沙箱这个目标用 `driftAction: block`：**沙箱的目录与已批准的快照不同，对这个目标的所有调用都被拒绝**（"the upstream catalog changed since approval"），不只是新工具。所以打开开关与授权必须在一个时段里做完：
+1. 用新配置启动沙箱（从这一刻起，经网关的沙箱工具全部被拒绝）；
+2. 运维对沙箱服务器重新发现（`POST /api/v1/servers/{id}/discover`），审阅人批准；
+3. 运维新建授权：角色同 HOST 的授权（`host-user`），工具写**精确的名字**（原来的 `sandbox_*` 加上 `document_export`），不用通配；审阅人批准；
+4. 编译发布件，审阅人批准，管理员部署，等网关证明它 GOOD。
+- 关掉开关（回滚）也是同样的时段：目录又变了。
+- `deploy/compose/mcp_setup.py` 对全新的平台一次做完这些，并有条件地授权（目录里没有就不授权；`EXPECT_DOCUMENT_EXPORT=1` 时目录里没有就停下）。**它不是对已有平台的升级脚本**：它新建服务器登记。已有的平台按上面的四步用注册表的接口做。
+- 发布件的允许列表也写精确的工具名：`sandbox__document_export`。没有写它的 Agent 看不到这个工具。
+
+### 行为变化
+
+- **不能交付的运行**：HOST 不提供带 `idp-delivery` 属性的工具（`sandbox_export_file`、`document_export`）。模型硬要调用时得到可以照着做的拒绝："在回答里写明工作区号和文件路径，交给调用你的一方"。子 Agent 把文件留在成员自己的工作区里，父运行用 `sandbox_export_file` 交付；子运行仍然不拿票据。
+- **收尾（D41）**：只在沙箱工作区里有还没交付的文件时，最后两步才只提供交付工具。
+- **成员的文字**：命中租户或发布件的禁用模式的 `document_export` 调用不会发出（`blocked pattern`，不含原文），也不改写。
+- **循环止损**：同一个（工具，类别，代码）的第 3 次失败在结果后附提示，第 5 次撤下这个工具；同一个工具累计第 8 次失败也撤下；成功清零。事件 `idp.host/tool.loop {tool, class, code, count, action: advise|withdraw}`，不带错误文字。运行不失败。**监控**：`withdraw` 的事件出现，说明模型反复失败，值得看一眼那个工具。
+- **Workspace**：`PutFile` 在写入前取运行锁并重查墓碑与已结束的运行，删除会话时不会留下孤儿文件；文件名去掉 U+202A–202E、U+2066–2069、U+200B–200F、U+FEFF，扩展名强制设置。
+
+### 已知限制
+
+- **字体只有 Noto Sans SC**：PDF 不支持阿拉伯文、希伯来文和 emoji，也不处理双向文字。
+- 导出的限制：Markdown 至多 256 KiB，至多 50 页，表格至多 200 行、12 列；图片一律换成占位文字（`[图片：说明]`），链接只认 http、https、mailto，去掉原始 HTML。
+- 没有"没有交付票据"的路径可以从 HOST 走到沙箱（HOST 根本不提供工具）：`no_delivery` 只在直接调用沙箱时出现。
+
+### 验收
+
+新路径 J2（compose，模型替身；需要替身的 `loop:` 流程与请求体日志）。2026-12-08 的结果（idp-host bce5f2b、idp-sandbox 21abc37、idp-workspace 2dd36a7）：
+- **T2**：31 条路径、98 项通过，用时 683 秒（HOST 镜像为 0951a30）。
+- **bce5f2b 的 T1**：23 条路径、77 项通过，用时 413 秒。
+- **J2 a–e 全过**，用时 12 秒：
+  - 搜索后导出 PDF，图片是占位文字，没有链接注解；
+  - 子智能体拿不到交付工具，由父运行交付它交回的文件；
+  - 删除会话之后，文件都不在；
+  - 循环止损：第 3、4 次附提示，第 5 次撤下工具，运行照常完成；
+  - 护栏拒绝；没有交付的运行看不到交付工具。
+- 没有改部署清单，不跑 kind。
