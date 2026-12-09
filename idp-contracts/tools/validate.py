@@ -234,6 +234,8 @@ if HOST in schemas:
         # 1.16.0 (H1-H3, D127-D135): the thinking effort and the structured output
         ('release_model_effort_medium', HOST, 'AgentRelease', 0, P('definition.model.effort', 'medium')),
         ('release_output_message', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        # 1.17.0 (image input, D202-D214): the view ticket of an image attachment
+        ('options_image_attachment_with_view_ticket', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewTicket': 'ddd.eee.fff'}]})),
         ('release_output_activity_limits', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'delivery': 'activity', 'activityType': 'example/plan', 'maxBytes': 262144, 'maxDepth': 64, 'maxAttempts': 1,
                                                                                          'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
     ]
@@ -269,6 +271,11 @@ if HOST in schemas:
         ('release_output_three_attempts', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'maxAttempts': 3, 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
         ('release_output_max_bytes_too_big', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'maxBytes': 262145, 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
         ('release_output_unknown_field', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'strict': True, 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
+        # 1.17.0 (D202)
+        ('host_options_view_ticket_malformed', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewTicket': 'not a ticket'}]})),
+        ('host_options_view_ticket_empty', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewTicket': ''}]})),
+        ('host_options_view_ticket_too_long', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewTicket': 'a.' + 'b' * 8190 + '.c'}]})),
+        ('host_options_attachment_unknown_field', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewUrl': 'http://x'}]})),
         ('host_wrong_schema_version', HOST, 'AgentRelease', 0, S(schemaVersion='idp.host.agent/v2')),
         ('host_version_zero', HOST, 'AgentRelease', 0, S(version=0)),
         ('host_bad_agent_name', HOST, 'AgentRelease', 0, S(agentName='Parcel Assistant')),

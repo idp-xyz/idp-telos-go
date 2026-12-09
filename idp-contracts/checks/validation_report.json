@@ -12,8 +12,8 @@
       "definitions": 12
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.16.0",
-      "version": "1.16.0",
+      "id": "urn:idp:telos:host:1.17.0",
+      "version": "1.17.0",
       "definitions": 36
     },
     "idp.telos.cmi": {
@@ -27,12 +27,12 @@
       "definitions": 33
     }
   },
-  "positive_cases": 196,
-  "negative_cases": 265,
-  "passed": 461,
-  "total": 461,
-  "invariants_passed": 61,
-  "invariants_total": 61,
+  "positive_cases": 198,
+  "negative_cases": 269,
+  "passed": 467,
+  "total": 467,
+  "invariants_passed": 62,
+  "invariants_total": 62,
   "producer_sync": "PASSED",
   "caller_assertion_vectors_sync": {
     "idp-mcp": "IDENTICAL",
@@ -85,52 +85,55 @@
     "idp_telos_mcp_1_5_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_15_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_16_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_14_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_15_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_13_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_14_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_12_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_13_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_11_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_12_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_10_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_11_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_9_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_10_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_8_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_9_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_5_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_4_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_3_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_2_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_1_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_host_1_16_0_is_additive_over_1_0_0": {
+    "idp_telos_host_1_17_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_host_1_17_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "idp_telos_cmi_1_9_0_is_additive_over_1_8_0": {
@@ -490,7 +493,15 @@
       "errors": []
     },
     {
-      "case": "example:Erasure#17",
+      "case": "example:RunOptions#17",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Erasure#18",
       "namespace": "idp.telos.host",
       "definition": "Erasure",
       "expected_valid": true,
@@ -1397,6 +1408,14 @@
       "case": "release_output_message",
       "namespace": "idp.telos.host",
       "definition": "AgentRelease",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "options_image_attachment_with_view_ticket",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -2461,6 +2480,46 @@
       "passed": true,
       "errors": [
         "definition/output: Additional properties are not allowed ('strict' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_options_view_ticket_malformed",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "idp.host/attachments/0/viewTicket: 'not a ticket' does not match '^[A-Za-z0-9_-]+\\\\.[A-Za-z0-9_-]+\\\\.[A-Za-z0-9_-]+$'"
+      ]
+    },
+    {
+      "case": "host_options_view_ticket_empty",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "idp.host/attachments/0/viewTicket: '' does not match '^[A-Za-z0-9_-]+\\\\.[A-Za-z0-9_-]+\\\\.[A-Za-z0-9_-]+$'"
+      ]
+    },
+    {
+      "case": "host_options_view_ticket_too_long",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "idp.host/attachments/0/viewTicket: 'a.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ]
+    },
+    {
+      "case": "host_options_attachment_unknown_field",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "idp.host/attachments/0: Additional properties are not allowed ('viewUrl' was unexpected)"
       ]
     },
     {

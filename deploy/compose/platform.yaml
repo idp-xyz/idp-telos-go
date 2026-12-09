@@ -270,6 +270,8 @@ services:
       IDP_SANDBOX_CALLER_AUDIENCE: http://sandbox:8570/mcp
       IDP_SANDBOX_METRICS: 0.0.0.0:9570
       IDP_SANDBOX_OWNER: platform
+      # a member may hold 16 workspaces (the default is 8): the paths that make a workspace for dave (J2, S2, V1, and the earlier ones) do not delete them, and a run of V1 whose sandbox_create is refused for the 9th would never reach its tool
+      IDP_SANDBOX_MAX_PER_CALLER: '16'
       IDP_SANDBOX_PYTHON_IMAGE: ${IDP_SANDBOX_PYTHON_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim}
       IDP_SANDBOX_SHELL_IMAGE: ${IDP_SANDBOX_SHELL_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__alpine__3.22}
       IDP_SANDBOX_OFFICE_IMAGE: ${IDP_SANDBOX_OFFICE_IMAGE:-idp-sandbox-office:dev}
@@ -556,7 +558,10 @@ services:
     image: ${IDP_FAKEMODEL_IMAGE:-idp-host-fakemodel:dev}
     networks: [upstream]
     # TEST STACK ONLY: the double logs each request body (`request-body <json>`), which PATH S1 reads to see what the HOST sent (response_format, effort fragments)
-    environment: {IDP_FAKEMODEL_LISTEN: '0.0.0.0:18080', FAKEMODEL_LOG_BODIES: '1'}
+    # PATH V1 (idp-host D202 to D214): the double's vision mode (the model vision-double) writes each image it is sent to FAKEMODEL_IMAGE_DIR, a directory of the stack's own that the checker reads (e2e.sh makes it, mode 0777, and
+    # empties it): the platform's scan for leaks of image bytes needs what the model was really given. The request-body log holds no image (the double replaces each data URL with its size and a digest).
+    environment: {IDP_FAKEMODEL_LISTEN: '0.0.0.0:18080', FAKEMODEL_LOG_BODIES: '1', FAKEMODEL_IMAGE_DIR: /vision-images}
+    volumes: ['../../.local/platform/vision-images:/vision-images']
   # PATH S2 (idp-host D174 to D189): a second double that behaves like DeepSeek's API (strict reasoning_content rules, /chat/completions without /v1, the models deepseek-flash and deepseek-v4-pro).
   # TEST STACK ONLY: it logs each request body (`request-body <json>`), which holds the reasoning the HOST gives back; the leak scan of PATH S2 does not read this log. The double above is unchanged.
   fakemodel-deepseek:
@@ -645,6 +650,11 @@ services:
       IDP_WORKSPACE_S3_BUCKET: member-files
       IDP_WORKSPACE_S3_ACCESS_KEY_FILE: /etc/idp/files-s3.access
       IDP_WORKSPACE_S3_SECRET_KEY_FILE: /etc/idp/files-s3.secret
+      # idp-workspace D40 (PATH V1): a PNG or JPEG attachment also carries a view ticket, with which idp-host (host-worker, on the same upstream network) fetches it from this internal listener (8561) to show it to a model that can see. IDP_WORKSPACE_FILE_VIEW_MB
+      # must equal `images.maxBytes` of host.yaml (5, the default of both); the lifetime of a view ticket (IDP_WORKSPACE_FILE_VIEW_TTL_MIN) is that of the other file tickets, which is what the longest run of a path needs. Off, the options idp-host gets are what they were.
+      IDP_WORKSPACE_FILE_VIEW: 'on'
+      IDP_WORKSPACE_FILE_VIEW_MB: '5'
+      IDP_WORKSPACE_FILE_VIEW_READS: '64'
     volumes: ['../../.local/platform/workspace.yaml:/etc/idp/workspace.yaml:ro', '../../.local/platform/exchange.secret:/etc/idp/exchange.secret:ro',
               '../../.local/platform/files-s3.access:/etc/idp/files-s3.access:ro', '../../.local/platform/files-s3.secret:/etc/idp/files-s3.secret:ro']
     depends_on: [host, files-s3]

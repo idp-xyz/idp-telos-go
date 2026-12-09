@@ -41,6 +41,9 @@
 #         call and the citation numbers continue, the CMI sees dave and not HOST's service; nobody reads another member's personal base through the tools (alice, ws-admin, included); a run with an external model has the confidential passage
 #         withheld (context.withheld); a follow-up question is rewritten before the first retrieval (the CMI is asked the rewritten one; with the rewrite off no model call is made for it); no run keeps the member's CMI token after it ends;
 #         context.sources limits read and find; erasing a document redacts the packages that read and find made of it, an empty find too. Uses the model double's know:, know-dig:, know-read:, call: flows and its rewrite
+# PATH V1 (deploy/compose/path_v1.sh, v1_check.py): images a member attaches (idp-host D202 to D214, idp-workspace D40). The HOST fetches them with a view ticket, strips every metadata block by decoding and encoding the pixels again, and gives them to a model that can see: sizes and
+#         removed metadata, an image over a limit not shown (pixels, side, bytes) and the read ticket still good in the same run, a model that cannot see told so, an image above the tenant's ceiling withheld from a run that may use an external model, no image byte (nor GPS text
+#         or author name) in a log, an event, a message, the inbox or a table, a follow-up turn that has only a line of text, the 400 net for a model that is said to see and cannot, a confirmation and the resume that fetches again. Needs the double's vision mode.
 # PATH S2 (deploy/compose/path_s2.sh, s2_check.py): DeepSeek's reasoning_content given back (idp-host D174 to D189). A tools run on the provider deepseek (the second double, strict like DeepSeek) completes with the reasoning of every earlier answer in each request
 #         and no 400; the reasoning is in no event, replay, thread message, A2A answer, inbox item, row or log of the HOST and the Workspace; deleting the conversation leaves no provider_state; a release with tools and a candidate that does not give reasoning back,
 #         and a structured release without effort off, are refused at compile; a thread with an answer from another provider goes on with thinking off and one idp.host/reasoning.unavailable; usage carries cachedTokens and reasoningTokens.
@@ -79,6 +82,7 @@
 #                                       IDP_LIVE_MODEL_CONTEXT_WINDOW (tokens, e.g. 131072) gives the HOST the live model's context window (idp-host D52);
 #                                       IDP_LIVE_MODEL_WATER_MARK (e.g. 0.6) overrides the share at which older content is shortened;
 #                                       IDP_LIVE_MODEL_KEEP_NOTES=1 (with the window) keeps the budget notes of earlier steps in the request
+#                                       IDP_LIVE_MODEL_VISION=1 says the live model can see: members' PNG and JPEG attachments are shown to it (idp-host D202 to D224)
 #                                       until a batch of shortening drops them (idp-host D59; for a server that caches by turn boundary)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -241,6 +245,8 @@ SYSGW_URL=http://mcp-gateway-system:3320/mcp
 umask 022
 # an https issuer (idp-eer accepts no other): a CA and a server certificate for 127.0.0.1 and keycloak
 rm -rf "$L/tls"; mkdir -p "$L/tls"
+# PATH V1: where the model double writes the images it is sent (platform.yaml, FAKEMODEL_IMAGE_DIR); the container runs as another user, hence 0777; a stack's own, empty at the start
+mkdir -p "$L/vision-images"; chmod 777 "$L/vision-images"; rm -f "$L/vision-images"/*
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=IDP TELOS platform test CA" -keyout "$L/tls/ca.key" -out "$L/tls/ca.crt" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=keycloak" -keyout "$L/tls/server.key" -out "$L/tls/server.csr" 2>/dev/null
 printf 'subjectAltName=IP:127.0.0.1,DNS:keycloak,DNS:localhost\n' > "$L/tls/san.ext"
@@ -274,6 +280,14 @@ if [[ "$MODEL" == live && -n "${IDP_LIVE_MODEL_CONTEXT_WINDOW:-}" ]]; then
   [[ -z "${IDP_LIVE_MODEL_WATER_MARK:-}" ]] || CTX+=("waterMarkShare: $IDP_LIVE_MODEL_WATER_MARK")
   [[ "${IDP_LIVE_MODEL_KEEP_NOTES:-}" != 1 ]] || CTX+=("keepBudgetNotes: true")
   if ((${#CTX[@]})); then printf '        context: {%s}\n' "$(IFS=,; echo "${CTX[*]/#/}" | sed 's/,/, /g')" >> "$L/host.yaml"; fi
+fi
+# Images with a live model (idp-host D202 to D224, idp-workspace D40): IDP_LIVE_MODEL_VISION=1 says the live model can see (llama.cpp with its
+# mmproj loaded: GET /props reports modalities.vision); the HOST then shows a member's PNG and JPEG to it, fetched with the Workspace's view
+# tickets (IDP_WORKSPACE_FILE_VIEW=on in platform.yaml). IDP_LIVE_MODEL_IMAGE_MAX_PIXELS caps what is sent (default 2000000). Unset, nothing changes.
+if [[ "$MODEL" == live && "${IDP_LIVE_MODEL_VISION:-}" == 1 ]]; then
+  [[ -n "${IDP_LIVE_MODEL_CONTEXT_WINDOW:-}" ]] || printf '    models:\n      - name: %s\n' "$AGENT_MODEL" >> "$L/host.yaml"
+  printf '        vision: true\n        imageMaxPixels: %s\n' "${IDP_LIVE_MODEL_IMAGE_MAX_PIXELS:-2000000}" >> "$L/host.yaml"
+  printf 'images:\n  maxBytes: 5242880\nfiles:\n  viewUrl: http://workspace:8561/internal/v1/files\n  viewInsecure: true\n' >> "$L/host.yaml"
 fi
 # KB8 (idp-host D65 to D69): with the model double, a second provider that is the same double but not declared the enterprise's own (no `external: false`), so that PATH P3c has a run whose model is
 # external and the HOST screens what the knowledge tools return by sensitivity (D44); and `reasoningEffort: true` on the first, so that the question rewrite's low thinking effort is sent to it (D69-2 k).
@@ -327,6 +341,29 @@ YAML
           medium: { thinking: { type: enabled }, reasoning_effort: high }
           high:   { thinking: { type: enabled }, reasoning_effort: high }
 YAML
+  # PATH V1 (idp-host D202 to D214, idp-workspace D40): `local-vision` is the first double, the enterprise's own (external: false), with the model that can see (`vision-double`) and a model that is said to see and cannot
+  # (`vision-claimed`: the double answers an image with 400 image_input_not_supported, which is what the 400 net of D209 is for). Images are fetched from the Workspace's internal listener (viewUrl; http, so viewInsecure) with the view ticket
+  # of the attachment; images.maxBytes is IDP_WORKSPACE_FILE_VIEW_MB (platform.yaml). Only a release that names `local-vision` is given images: the agents of the other paths use `local`.
+  cat >> "$L/host.yaml" <<'YAML'
+  - name: local-vision
+    kind: openai
+    baseUrl: MODEL_BASE_HERE
+    insecure: true
+    external: false
+    models:
+      - name: vision-double
+        vision: true
+      - name: vision-claimed
+        vision: true
+images:
+  maxBytes: 5242880
+  maxPixels: 25000000
+  maxSide: 8192
+files:
+  viewUrl: http://workspace:8561/internal/v1/files
+  viewInsecure: true
+YAML
+  sed -i "s#MODEL_BASE_HERE#$MODEL_BASE#" "$L/host.yaml"
 fi
 # the CMI: the HOST reads AS THE MEMBER (RFC 8693 exchange for the CMI audience, so a member's own memories are the ones
 # retrieved) and writes conversation memory with its own identity (the client idp-host-svc: cmi-writer), for which it
@@ -1734,6 +1771,17 @@ else
   source deploy/compose/path_s2.sh
 fi
 path_end S2; else path_skip S2; fi
+
+if want V1; then path_start V1
+# ---- PATH V1: images a member attaches go to the models that can see them (idp-host ADR-0001 D202 to D214, contract idp.telos.host 1.17.0; idp-workspace D40; docs/adr/image-input-design.md); the steps are in deploy/compose/path_v1.sh and v1_check.py.
+# It uses the provider local-vision (the first double: the model vision-double sees, vision-claimed is said to and cannot), the double's vision mode and image directory, the view tickets of the Workspace (IDP_WORKSPACE_FILE_VIEW=on) and the sandbox's file
+# tools; with MODEL=live it is NOT_RUN ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH V1 uses the model double's vision mode (MODEL=fake)"
+else
+  source deploy/compose/path_v1.sh
+fi
+path_end V1; else path_skip V1; fi
 
 if want U1; then path_start U1
 # ---- PATH U1: the first browser path (KB5; idp-workspace D35, D36): Chromium signs dave and erin in through Keycloak and uses the knowledge pages of the shell (deploy/compose/path_u1.sh, browser_kb.mjs); uses the model double's know: flow ----

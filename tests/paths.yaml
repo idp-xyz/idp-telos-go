@@ -273,6 +273,15 @@ paths:
     script: deploy/compose/path_s2.sh
     files: [deploy/compose/s2_check.py]
     notes: DeepSeek's reasoning_content given back (idp-host D174 to D189) with the second model double (service fakemodel-deepseek, FAKEMODEL_DEEPSEEK=1 and its request-body log) as the provider deepseek. Compose only (no manifest change; kind is not run for it). Makes one web search of the tenant's three a day and zeroes the count before and after
+  - id: V1
+    pass: [V1a, V1b, V1c, V1d, V1e, V1f, V1g, V1h, V1i]
+    components: [idp-host, idp-workspace, idp-sandbox, idp-mcp]
+    needs: []
+    uses: [dave]
+    budgetSeconds: 120
+    script: deploy/compose/path_v1.sh
+    files: [deploy/compose/v1_check.py]
+    notes: images a member attaches go to the models that can see them (idp-host D202 to D214, contract 1.17.0; idp-workspace D40) with the model double's vision mode (model vision-double, FAKEMODEL_IMAGE_DIR) as the provider local-vision. Compose only (no manifest change; kind is not run for it). Needs the double to run its flow for a user message that starts with edit or call:, with images attached. Makes no web search
   - id: U1
     pass: [U1]
     components: [idp-workspace, idp-cmi, idp-host]

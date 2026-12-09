@@ -1,0 +1,541 @@
+"""PATH V1 (images a member attaches go to the models that can see them; idp-host ADR-0001 D202-D214, contract idp.telos.host 1.17.0; idp-workspace D40; docs/adr/image-input-design.md sections 8, 14.5 and 15).
+
+    python3 -I deploy/compose/v1_check.py CONFIG.json
+
+CONFIG.json is written by deploy/compose/path_v1.sh (tokens, addresses, the random suffix, the psql command, the compose logs commands, the directory the model double writes the images it receives to). Every step prints `ID<TAB>what it
+proved` (path_v1.sh turns each into the PASS line of that id); the first failure prints `FAIL: PATH V1x ...` to stderr and exits 1.
+
+The images are made here with the Python standard library only (nothing binary in the repository):
+  gps-blocks.jpg      64x64 baseline JPEG (a constant, made once with Go's encoder: four colour blocks) with the metadata spliced in: JFIF, JFXX thumbnail, APP1 Exif with GPS, APP1 XMP with the author and a position, APP13 (IPTC) and COM
+  author-blocks.png   64x64 PNG (zlib + struct): tEXt Author, iTXt XMP, eXIf with GPS
+  internal-blocks.png, secret-blocks.png   plain four-block PNGs with a tEXt Author (the second is uploaded as confidential)
+  giant.png           6000x6000 (36 million pixels: over images.maxPixels) of about 100 KB; side.png 8200x400 (over images.maxSide); thin.png 8200x8 (a shortest side under 16: shape); big.jpg over 5 MiB (images.maxBytes)
+The model double (idp-host tests/fixtures/fakemodel, vision mode) can see only with the model `vision-double`; it decodes what it is given, holds it to what the HOST promises to send (a broken promise is a 400 `vision_assert:<rule>` and a line `strict-400` in its log),
+answers `seen N: <type> <w>x<h> sha256:<12> meta:none` and writes each image it receives to its image directory.
+
+What this path needs of the double that its vision mode does not do today (it answers `seen N: ...` to the FIRST request of any run that has images, so a run with images never calls a tool): when the last user message starts with `edit ` or `call:` the
+double must run its flow as usual (the image checks still hold for every request) instead of answering `seen`. V1a (the sandbox import after image.shown) and V1i (a confirmation, then the resume) need it; V1d does not (its images are all refused: no image part).
+Member: dave. The one confirmation of V1i is dave's own.
+"""
+import base64
+import hashlib
+import http.client
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+import zlib
+
+CFG = json.load(open(sys.argv[1], encoding='utf-8'))
+HOST, WS, R, T = CFG['host'], CFG['ws'], CFG['r'], CFG['tokens']
+STEP = ['V1']
+DAVE, HA, HP, ALICE = T['dave'], T['hostadmin'], T['hostapprover'], T['alice']
+IMGDIR = CFG['imgdir']
+AUTHOR = f'Zorbaq{R}Quill'                      # a name nobody else has
+GPS = f'GPS-51.5007N-0.1246W-{R}'               # a position as text, in the XMP, the comment and the PNG text
+
+
+def fail(msg):
+    print(f'FAIL: PATH {STEP[0]} {msg}', file=sys.stderr)
+    sys.exit(1)
+
+
+def need(cond, msg):
+    if not cond:
+        fail(msg)
+
+
+def ok(step, text):
+    print(f'{step}\t{text}', flush=True)
+
+
+def call(base, method, path, token, body=None, headers=None, raw=False, data=None, timeout=120):
+    u = urllib.parse.urlparse(base)
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=timeout)
+    h = {'Authorization': 'Bearer ' + token}
+    if body is not None:
+        data = json.dumps(body).encode()
+        h['Content-Type'] = 'application/json'
+    elif data is not None:
+        h['Content-Type'] = 'application/octet-stream'
+    h.update(headers or {})
+    conn.request(method, path, body=data, headers=h)
+    r = conn.getresponse()
+    blob = r.read()
+    conn.close()
+    if raw:
+        return r.status, blob
+    try:
+        return r.status, (json.loads(blob) if blob else None)
+    except ValueError:
+        return r.status, {'_raw': blob[:200].decode('utf-8', 'replace')}
+
+
+def want(code, got, what):
+    status, js = got
+    need(status == code, f'{what}: HTTP {status} (want {code}): {json.dumps(js, ensure_ascii=False)[:300]}')
+    return js
+
+
+def sql(db, q):
+    out = subprocess.run(CFG['psql'] + [db, '-Atc', q], capture_output=True, text=True, timeout=120)
+    need(out.returncode == 0, f'psql {db} failed: {out.stderr[:200]}')
+    return out.stdout.strip()
+
+
+def logs(which):
+    out = subprocess.run(CFG['logs'][which], capture_output=True, text=True, timeout=300)
+    need(out.returncode == 0, f'the log of {which} could not be read: {out.stderr[:200]}')
+    return out.stdout
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- the images
+# a 64x64 baseline JPEG (YCbCr 4:2:0, quality 90) of four colour blocks: red, green / blue, yellow; made once with Go's image/jpeg and kept as a constant
+JPEG_HEX = (
+    'ffd8ffdb0084000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e11'
+    '0e0b0b1016101113141515150c0f1718161418121415140103040405040509050509140d0b0d14141414141414141414'
+    '14141414141414141414141414141414141414141414141414141414141414141414141414141414ffc0001108004000'
+    '4003012200021101031101ffc401a20000010501010101010100000000000000000102030405060708090a0b10000201'
+    '0303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f0243362'
+    '7282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a7374'
+    '75767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8'
+    'c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa0100030101010101010101010000000000'
+    '000102030405060708090a0b110002010204040304070504040001027700010203110405213106124151076171132232'
+    '8108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a53'
+    '5455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8'
+    'a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faff'
+    'da000c03010002110311003f00f12a28a2bf2a3fbf428a28a00f72a28a2bf3f3fc450a28a2803c368a28afd00ff6e828'
+    'a28a00f72a28a2bf3f3fc450a28a2803e2fa28a2bfd923fa5428a28a00fd8ea28a2bfe7fcfd7428a28a00fc71a28a2bf'
+    'e800fc8828a28a00fd8ea28a2bfe7fcfd7428a28a00fffd9'
+)
+
+
+def blocks_rgb(n=64, palette=((220, 30, 30), (30, 200, 30), (30, 30, 220), (230, 220, 30))):
+    rows = []
+    for y in range(n):
+        row = b''
+        for x in range(n):
+            row += bytes(palette[(y // (n // 2)) * 2 + x // (n // 2)])
+        rows.append(b'\x00' + row)
+    return b''.join(rows)
+
+
+def chunk(typ, data):
+    return struct.pack('>I', len(data)) + typ + data + struct.pack('>I', zlib.crc32(typ + data) & 0xffffffff)
+
+
+def png(width, height, raw_idat, extra_before=()):
+    out = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+    for typ, data in extra_before:
+        out += chunk(typ, data)
+    return out + chunk(b'IDAT', raw_idat) + chunk(b'IEND', b'')
+
+
+def exif_tiff(big=True):
+    """A TIFF block with one GPS IFD (latitude, longitude): what an Exif APP1 and a PNG eXIf carry."""
+    e = '>' if big else '<'
+    head = (b'MM\x00*' if big else b'II*\x00') + struct.pack(e + 'I', 8)
+    ifd0 = struct.pack(e + 'H', 1) + struct.pack(e + 'HHII', 0x8825, 4, 1, 26) + struct.pack(e + 'I', 0)    # GPSInfo -> the GPS IFD at 26
+    nent = 4
+    data_at = 26 + 2 + 12 * nent + 4
+    gps = struct.pack(e + 'H', nent)
+    gps += struct.pack(e + 'HHI', 1, 2, 2) + b'N\x00\x00\x00'
+    gps += struct.pack(e + 'HHII', 2, 5, 3, data_at)
+    gps += struct.pack(e + 'HHI', 3, 2, 2) + b'W\x00\x00\x00'
+    gps += struct.pack(e + 'HHII', 4, 5, 3, data_at + 24)
+    gps += struct.pack(e + 'I', 0)
+    rat = lambda *pairs: b''.join(struct.pack(e + 'II', a, b) for a, b in pairs)
+    return head + ifd0 + gps + rat((51, 1), (30, 1), (252, 100)) + rat((0, 1), (7, 1), (4560, 100))
+
+
+def jpeg_with_metadata(base):
+    def seg(marker, payload):
+        return b'\xff' + bytes([marker]) + struct.pack('>H', len(payload) + 2) + payload
+    xmp = (f'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+           f'<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="{GPS}"><dc:creator><rdf:Seq><rdf:li>{AUTHOR}</rdf:li></rdf:Seq></dc:creator>'
+           f'</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>').encode()
+    iptc = b'\x1c\x02\x50' + struct.pack('>H', len(AUTHOR)) + AUTHOR.encode()      # record 2, dataset 80: By-line
+    bim = b'8BIM\x04\x04\x00\x00' + struct.pack('>I', len(iptc)) + iptc + (b'\x00' if len(iptc) % 2 else b'')
+    thumb = base                                                                       # a whole JPEG as the JFXX thumbnail
+    parts = [seg(0xe0, b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'), seg(0xe0, b'JFXX\x00\x10' + thumb[:60000]),
+             seg(0xe1, b'Exif\x00\x00' + exif_tiff()), seg(0xe1, b'http://ns.adobe.com/xap/1.0/\x00' + xmp),
+             seg(0xed, b'Photoshop 3.0\x00' + bim), seg(0xfe, f'{GPS} {AUTHOR}'.encode())]
+    return base[:2] + b''.join(parts) + base[2:]
+
+
+def make_images():
+    base = bytes.fromhex(JPEG_HEX)
+    raw = zlib.compress(blocks_rgb(), 9)
+    author = png(64, 64, raw, [(b'tEXt', b'Author\x00' + AUTHOR.encode()),
+                               (b'iTXt', b'XML:com.adobe.xmp\x00\x00\x00\x00\x00' + f'<x:xmpmeta><dc:creator>{AUTHOR}</dc:creator><exif:GPSLatitude>{GPS}</exif:GPSLatitude></x:xmpmeta>'.encode()),
+                               (b'eXIf', exif_tiff())])
+    plain = lambda who: png(64, 64, raw, [(b'tEXt', b'Author\x00' + who.encode())])
+    z = zlib.compressobj(6)
+    out = bytearray()
+    row = b'\x00' * (1 + 6000 * 3)
+    for _ in range(6000):
+        out += z.compress(row)
+    out += z.flush()
+    giant = png(6000, 6000, bytes(out))
+    z = zlib.compressobj(6)
+    side = png(8200, 400, z.compress(b'\x00' * (1 + 8200 * 3) * 400) + z.flush())        # a side over images.maxSide (8192), an aspect ratio of about 20
+    z = zlib.compressobj(6)
+    thin = png(8200, 8, z.compress(b'\x00' * (1 + 8200 * 3) * 8) + z.flush())          # a shortest side under 16: refused as `shape` before it is decoded (idp-host D220)
+    big = base[:2] + b''.join(b'\xff\xfe' + struct.pack('>H', 65535) + b'x' * 65533 for _ in range(100)) + base[2:]
+    return {'gps-blocks.jpg': jpeg_with_metadata(base), 'author-blocks.png': author, 'internal-blocks.png': plain(f'internal-{R}'),
+            'secret-blocks.png': plain(f'secret-{R}'), 'giant.png': giant, 'side.png': side, 'thin.png': thin, 'big.jpg': big}
+
+
+IMAGES = make_images()
+SHA = {n: hashlib.sha256(b).hexdigest() for n, b in IMAGES.items()}
+
+
+def upload(name, sensitivity=None):
+    q = f'/v1/workspaces/us-ops/files?name={urllib.parse.quote(name)}' + (f'&sensitivity={sensitivity}' if sensitivity else '')
+    js = want(201, call(WS, 'POST', q, DAVE, data=IMAGES[name]), f'upload {name}')
+    return js['id']
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- setup
+def agent(name, definition):
+    want(201, call(HOST, 'POST', '/api/v1/agents', HA, {'name': name, 'displayName': name, 'definition': definition}), f'agent {name}')
+    rel = want(201, call(HOST, 'POST', f'/api/v1/agents/{name}/releases', HA), f'release of {name}')['releaseId']
+    want(200, call(HOST, 'POST', f'/api/v1/releases/{rel}/approve', HP), f'approval of {name}')
+
+
+TOOLS = {'gateway': 'edge', 'allow': ['sandbox__sandbox_create', 'sandbox__sandbox_import_file', 'sandbox__sandbox_run', 'sandbox__sandbox_export_file']}
+VIS, CONF, TEXT, EXT, CLAIM = (f'v1-{k}-{R}' for k in ('vision', 'conf', 'text', 'ext', 'claim'))
+
+
+def definition(provider, model, extra_tools=None, fallbacks=None):
+    d = {'instructions': 'Look at what the member attached and answer.', 'model': {'provider': provider, 'model': model},
+         'tools': TOOLS, 'confirmation': {'default': 'auto', **({'tools': extra_tools} if extra_tools else {})}, 'limits': {'maxSteps': 12, 'runTimeoutSeconds': 300}}
+    if fallbacks:
+        d['model']['fallbacks'] = fallbacks
+    return d
+
+
+agent(VIS, definition('local-vision', 'vision-double'))
+agent(CONF, definition('local-vision', 'vision-double', {'sandbox__sandbox_run': 'confirm'}))
+agent(TEXT, definition('local', CFG['model']))
+agent(EXT, definition('local-vision', 'vision-double', fallbacks=[{'provider': 'local-ext', 'model': CFG['model']}]))
+agent(CLAIM, definition('local-vision', 'vision-claimed'))
+want(200, call(WS, 'PUT', '/api/v1/workspaces/us-ops/members/dave', ALICE, {'roles': []}), 'dave in us-ops')
+INPUT = {'type': 'object', 'required': ['message'], 'properties': {'message': {'type': 'string'}, 'files': {'type': 'array', 'maxItems': 10, 'items': {'type': 'string', 'format': 'idp-file'}}}, 'additionalProperties': False}
+want(201, call(WS, 'POST', '/api/v1/apps', ALICE, {
+    'schemaVersion': 'idp.workspace.app/v1', 'name': f'v1look{R}', 'version': '1.0.0', 'title': 'Look', 'publisher': 'IDP', 'capabilities': [],
+    'actions': [{'name': k, 'title': k, 'target': {'kind': 'host.run', 'agent': a}, 'input': INPUT} for k, a in (('vision', VIS), ('conf', CONF), ('text', TEXT), ('ext', EXT), ('claim', CLAIM))]}), 'the app')
+want(201, call(WS, 'PUT', f'/api/v1/workspaces/us-ops/installations/v1look{R}', ALICE, {'version': '1.0.0'}), 'the installation')
+RUNS, THREADS = [], []
+
+
+def ask(action, message, files=(), thread=None):
+    body = {'app': f'v1look{R}', 'action': action, 'input': dict({'message': message}, **({'files': list(files)} if files else {}))}
+    if thread:
+        body['threadId'] = thread
+    res = want(201, call(WS, 'POST', '/v1/workspaces/us-ops/actions/invoke', DAVE, body), f'invoke {action}')['result']
+    RUNS.append(res['id'])
+    if res['threadId'] not in THREADS:
+        THREADS.append(res['threadId'])
+    return res['id'], res['threadId']
+
+
+def wait_status(run, accept, limit=180):
+    t0 = time.time()
+    while True:
+        st, js = call(HOST, 'GET', f'/v1/runs/{run}', DAVE)
+        need(st == 200, f'GET run {run}: HTTP {st}')
+        if js['status'] in accept:
+            return js
+        need(js['status'] not in ('FAILED', 'CANCELLED') or js['status'] in accept, f'the run {run} is {js["status"]} {js.get("failureCode")} {js.get("failureMessage")}')
+        need(time.time() - t0 < limit, f'the run {run} is {js["status"]} after {limit} s')
+        time.sleep(1)
+
+
+def done(run, limit=180):
+    return wait_status(run, ('COMPLETED',), limit)
+
+
+def events(run):
+    got = want(200, call(HOST, 'GET', f'/v1/runs/{run}/events?limit=500', DAVE), f'events of {run}')
+    return [e.get('event', e) for e in got.get('events', [])]
+
+
+def custom(evs, name):
+    return [e['value'] for e in evs if e.get('type') == 'CUSTOM' and e.get('name') == name]
+
+
+def answer(evs):
+    text, cur = '', ''
+    for e in evs:
+        if e.get('type') == 'TEXT_MESSAGE_START':
+            cur = ''
+        elif e.get('type') == 'TEXT_MESSAGE_CONTENT':
+            cur += e.get('delta', '')
+        elif e.get('type') == 'TEXT_MESSAGE_END' and cur.strip():
+            text = cur.strip()
+    return text
+
+
+def tool_results(evs, name_part):
+    names, out = {}, []
+    for e in evs:
+        if e.get('type') == 'TOOL_CALL_START':
+            names[e.get('toolCallId')] = e.get('toolCallName', '')
+        elif e.get('type') == 'TOOL_CALL_RESULT' and name_part in names.get(e.get('toolCallId'), ''):
+            out.append(e.get('content', ''))
+    return out
+
+
+def bodies(which, marker):
+    lines = [l.split('request-body ', 1)[1] for l in logs(which).splitlines() if 'request-body ' in l]
+    need(lines, f'the double logged no `request-body` line ({which})')
+    return [json.loads(l) for l in lines if marker in l]
+
+
+def strict400s():
+    return len([l for l in logs('fakemodel').splitlines() if l.startswith('strict-400 ')])
+
+
+def views_of(file_id):
+    return len([l for l in logs('workspace').splitlines() if 'file.viewed' in l and file_id in l])
+
+
+def received():
+    return {f: open(os.path.join(IMGDIR, f), 'rb').read() for f in sorted(os.listdir(IMGDIR))}
+
+
+def image_parts(body):
+    """How many image parts a logged request body holds (the double replaces each data URL with `[<n> bytes sha256:<12>]`)."""
+    return json.dumps(body).count(' bytes sha256:')
+
+
+def png_chunks(b):
+    p, out = 8, []
+    while p + 12 <= len(b):
+        n = struct.unpack('>I', b[p:p + 4])[0]
+        out.append(b[p + 4:p + 8].decode('latin1'))
+        p += 12 + n
+    return out
+
+
+def jpeg_markers(b):
+    p, out = 2, []
+    while p + 4 <= len(b) and b[p] == 0xff:
+        m = b[p + 1]
+        out.append(m)
+        if m == 0xd9:
+            break
+        p += 2 + struct.unpack('>H', b[p + 2:p + 4])[0]
+        if m == 0xda:
+            while p + 1 < len(b) and not (b[p] == 0xff and b[p + 1] not in (0, *range(0xd0, 0xd8))):
+                p += 1
+    return out
+
+
+SEEN = re.compile(r'(image/(?:png|jpeg)) (\d+)x(\d+) sha256:([0-9a-f]{12}) meta:none')
+JPG, PNG, INT, SEC = 'gps-blocks.jpg', 'author-blocks.png', 'internal-blocks.png', 'secret-blocks.png'
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1a, V1b
+STEP[0] = 'V1a'
+f_jpg, f_png = upload(JPG), upload(PNG)
+before = set(received())
+run_a, T_A = ask('vision', f'what is in the pictures? v1a{R}', [f_jpg, f_png])
+done(run_a)
+evs_a = events(run_a)
+shown = custom(evs_a, 'idp.host/image.shown')
+need(len(shown) == 2 and {s['ref'] for s in shown} == {'attachment:1', 'attachment:2'} and not any(s.get('resumed') for s in shown), f'image.shown events: {shown}')   # ref is the attachment's reference in the run (attachment:N, in the order the files were attached)
+by = {{'attachment:1': f_jpg, 'attachment:2': f_png}[s['ref']]: s for s in shown}
+need(not custom(evs_a, 'idp.host/image.refused') and not custom(evs_a, 'idp.host/image.unsupported'), 'an image was refused or the model was said not to see')
+reply = answer(evs_a)
+seen = SEEN.findall(reply)
+need(reply.startswith('seen 2:') and len(seen) == 2, f'the double\'s reply is {reply!r}')
+for (mt, w, h, sha12), ref, want_mt in zip(seen, (f_jpg, f_png), ('image/jpeg', 'image/png')):
+    s = by[ref]
+    need(mt == want_mt and (int(w), int(h)) == (s['width'], s['height']) and (s['origWidth'], s['origHeight']) == (64, 64), f'sizes: the double saw {mt} {w}x{h}, the event says {s}')
+need(strict400s() == 0, 'the double refused an image (strict-400 in its log): the HOST broke a promise')
+need(views_of(f_jpg) == 1 and views_of(f_png) == 1, f'file.viewed in the Workspace log: {views_of(f_jpg)}, {views_of(f_png)} (want one each)')
+new_imgs = {k: v for k, v in received().items() if k not in before}
+need(len(new_imgs) == 2, f'the double wrote {len(new_imgs)} images')
+# the sandbox import still works after image.shown (a view ticket is not a read ticket), in the same run
+run_a2, T_A2 = ask('vision', 'edit office: cp in.jpg out.jpg', [f_jpg, f_png])
+done(run_a2)
+evs_a2 = events(run_a2)
+need(len(custom(evs_a2, 'idp.host/image.shown')) >= 1, 'no image.shown in the file run')
+imp = tool_results(evs_a2, 'sandbox_import_file')
+need(len(imp) == 1 and not imp[0].startswith('error'), f'the sandbox import of attachment:1 after image.shown: {imp} (the run called {[e.get("toolCallName") for e in evs_a2 if e.get("type") == "TOOL_CALL_START"]}, answered {answer(evs_a2)[:200]!r})')
+need(any(e.get('type') == 'CUSTOM' and e.get('name') == 'idp.host/file.delivered' for e in evs_a2), 'the file run delivered nothing')
+ok('V1a', f'{VIS} (provider local-vision, model vision-double) was shown a JPEG and a PNG (two image.shown, sizes sent = the double\'s {[(m, w + "x" + h) for m, w, h, _ in seen]}, original 64x64), the double\'s strict rules held (no strict-400), '
+          f'one file.viewed each in the Workspace log; in a second run with both attached the sandbox import of attachment:1 after image.shown worked (read ticket intact) and the edited file was delivered')
+
+STEP[0] = 'V1b'
+removed = set()
+for s in shown:
+    removed |= set(s.get('removed') or [])
+need({'exif', 'xmp', 'iptc', 'text'} <= removed, f'removed[] of the two images: {sorted(removed)} (want exif, xmp, iptc and text among them)')
+need({'exif', 'xmp', 'iptc'} <= set(by[f_jpg].get('removed') or []) and 'text' in set(by[f_png].get('removed') or []), f'removed[] per image: {[(s["mediaType"], s.get("removed")) for s in shown]}')
+for sha12 in (x[3] for x in seen):
+    got = [v for k, v in new_imgs.items() if k.endswith(sha12)]
+    need(len(got) == 1, f'no image of the double with the digest {sha12}')
+    data = got[0]
+    need(sha12 not in (SHA[JPG][:12], SHA[PNG][:12]), 'the double got the original bytes')
+    for needle in (b'Exif', b'xap/1.0', b'Photoshop', b'JFXX', b'JFIF', b'XML:com', AUTHOR.encode(), GPS.encode(), b'tEXt', b'iTXt', b'eXIf', b'zTXt', b'iCCP', b'tIME'):
+        need(needle not in data, f'the image the double decoded still has {needle!r}')
+    if data[:2] == b'\xff\xd8':
+        need(not [m for m in jpeg_markers(data) if 0xe0 <= m <= 0xef or m == 0xfe], f'the JPEG the double decoded has APPn or COM markers: {[hex(m) for m in jpeg_markers(data)]}')
+    else:
+        need(set(png_chunks(data)) <= {'IHDR', 'IDAT', 'IEND'}, f'the PNG the double decoded has chunks {png_chunks(data)}')
+for name, fid in ((JPG, f_jpg), (PNG, f_png)):
+    st, blob = call(WS, 'GET', f'/v1/workspaces/us-ops/files/{fid}/content', DAVE, raw=True)
+    need(st == 200 and hashlib.sha256(blob).hexdigest() == SHA[name], f'the original {name} the Workspace keeps changed: HTTP {st}')
+need(AUTHOR.encode() in IMAGES[JPG] and GPS.encode() in IMAGES[JPG] and AUTHOR.encode() in IMAGES[PNG], 'the fixtures do not carry what the scan looks for (the positive control)')
+ok('V1b', f'removed[] of the two images holds {sorted(removed)} (the JPEG: exif, xmp, iptc...; the PNG: text...); the two images the double decoded have no Exif, XMP, IPTC, JFIF/JFXX, comment, text or time chunk, no author name and no position, '
+          f'and are not the original bytes (JPEG markers and PNG chunks checked); the originals in the Workspace are unchanged (SHA-256 of the download)')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1c
+STEP[0] = 'V1c'
+f_c = upload(JPG)
+run_c, T_C = ask('text', f'what is in the picture? v1c{R}', [f_c])
+done(run_c)
+evs_c = events(run_c)
+need(custom(evs_c, 'idp.host/image.unsupported') and not custom(evs_c, 'idp.host/image.shown'), f'events of the text-only run: {[e["name"] for e in evs_c if e.get("type") == "CUSTOM"]}')
+bc = bodies('fakemodel', f'v1c{R}')
+need(bc and all('image_url' not in json.dumps(b) and image_parts(b) == 0 for b in bc), 'a request to the model that cannot see has an image part')
+need(any('cannot see images' in json.dumps(b) for b in bc), 'no request to the model that cannot see carries the note that it cannot see images')
+need(views_of(f_c) == 0, 'the Workspace served the image of a run whose model cannot see')
+ok('V1c', f'{TEXT} (provider local, no vision) was told "cannot see images" in its request, no image part in any request, one image.unsupported, no image.shown, and no file.viewed in the Workspace log for the file')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1d
+STEP[0] = 'V1d'
+f_giant, f_side, f_big, f_thin = upload('giant.png'), upload('side.png'), upload('big.jpg'), upload('thin.png')
+run_d, T_D = ask('vision', 'edit office: cp in.png out.png', [f_giant, f_side, f_big, f_thin])
+done(run_d)
+evs_d = events(run_d)
+refused = {r['ref']: r['reason'] for r in custom(evs_d, 'idp.host/image.refused')}
+need(refused == {'attachment:1': 'pixels', 'attachment:2': 'side', 'attachment:3': 'bytes', 'attachment:4': 'shape'}, f'image.refused: {refused} (want pixels, side, bytes, shape for attachment 1 to 4)')
+need(not custom(evs_d, 'idp.host/image.shown'), 'an over-limit image was shown')
+imp_d = tool_results(evs_d, 'sandbox_import_file')
+need(len(imp_d) == 1 and not imp_d[0].startswith('error'), f'the sandbox import of attachment:1 in the run whose images were all refused: {imp_d}')
+ok('V1d', 'over the limits and not shown: a 6000x6000 PNG (pixels), an 8200x400 PNG (side), a 6 MiB JPEG (bytes) and an 8200x8 PNG (shape: a shortest side under 16) each got one image.refused with that reason and no image.shown; in the same run the sandbox import of attachment:1 worked')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1e
+STEP[0] = 'V1e'
+f_int, f_sec = upload(INT, 'internal'), upload(SEC, 'confidential')
+before_e = set(received())
+run_e, T_E = ask('ext', f'what are these? v1e{R}', [f_int, f_sec])
+done(run_e)
+evs_e = events(run_e)
+wh = custom(evs_e, 'idp.host/attachment.withheld')
+need(len(wh) == 1 and wh[0].get('name') == SEC and wh[0].get('sensitivity') == 'confidential', f'attachment.withheld: {wh}')
+sh_e = custom(evs_e, 'idp.host/image.shown')
+need(len(sh_e) == 1 and sh_e[0]['mediaType'] == 'image/png' and (sh_e[0]['origWidth'], sh_e[0]['origHeight']) == (64, 64), f'the positive control: image.shown {sh_e} (the internal image must be shown)')
+need(views_of(f_sec) == 0 and views_of(f_int) == 1, f'file.viewed: secret {views_of(f_sec)}, internal {views_of(f_int)} (want 0 and 1)')
+need(answer(evs_e).startswith('seen 1:'), f'the double saw {answer(evs_e)!r} (want one image)')
+be = bodies('fakemodel', f'v1e{R}')
+need(be and sum(image_parts(b) for b in be) >= 1 and all(image_parts(b) <= 1 for b in be), f'image parts in the requests of the run: {[image_parts(b) for b in be]}')
+need(len([k for k in received() if k not in before_e]) == 1, 'the double received an image other than the internal one')
+ok('V1e', f'{EXT} (local-vision, with the external local-ext as fallback; tenant ceiling internal): the confidential image was withheld (attachment.withheld, no file.viewed, never in a request) and, as the positive control in the same run, the internal image was shown (image.shown, one file.viewed, "seen 1")')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1g
+STEP[0] = 'V1g'
+v_before = (views_of(f_jpg), views_of(f_png))
+run_g, _ = ask('vision', f'and what was in them? v1g{R}', thread=T_A)
+done(run_g)
+bg = bodies('fakemodel', f'v1g{R}')
+need(bg and all(image_parts(b) == 0 and 'data:image' not in json.dumps(b) for b in bg), 'a request of the follow-up turn has an image part')
+need(any('you cannot see it now' in json.dumps(b) for b in bg), 'the follow-up turn has no placeholder line for the earlier image')
+need((views_of(f_jpg), views_of(f_png)) == v_before, 'the follow-up turn fetched an image again')
+need(not custom(events(run_g), 'idp.host/image.shown'), 'the follow-up turn shows an image')
+ok('V1g', 'a follow-up question in the conversation of V1a: no image part in any request, one placeholder line per image after the first message ("shown only in the run that message started"), no new file.viewed, no image.shown')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1h
+STEP[0] = 'V1h'
+f_h = upload(JPG)
+s400 = strict400s()
+run_h, T_H = ask('claim', f'what is in the picture? v1h{R}', [f_h])
+done(run_h)
+evs_h = events(run_h)
+rf = [r for r in custom(evs_h, 'idp.host/image.refused') if r.get('reason') == 'provider']
+need(len(rf) == 1 and rf[0].get('model') == 'vision-claimed' and rf[0].get('ref') == 'attachment:1', f'image.refused: {custom(evs_h, "idp.host/image.refused")}')
+need(any(e.get('outcome') == 'retry_images_off' for e in custom(evs_h, 'idp.host/model.error')), f'no model.error with outcome retry_images_off: {custom(evs_h, "idp.host/model.error")}')
+bh = bodies('fakemodel', f'v1h{R}')
+need(len(bh) >= 2 and image_parts(bh[0]) == 1 and all(image_parts(b) == 0 for b in bh[1:]), f'image parts in the requests of the run: {[image_parts(b) for b in bh]} (the first goes with the image, the retry without)')
+need(strict400s() == s400, 'the 400 of a model that cannot see counted as a strict-400')
+need(views_of(f_h) == 1, 'the image was fetched more than once')
+ok('V1h', f'400 net: {CLAIM} (vision: true for a model that cannot see) was sent the image, answered 400 image_input_not_supported, the HOST asked again without it (image.refused reason provider, model.error retry_images_off), the run COMPLETED; not a strict-400, one file.viewed')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1i
+STEP[0] = 'V1i'
+f_i = upload(JPG)
+run_i, T_I = ask('conf', 'edit office: cp in.jpg out.jpg', [f_i])
+t0 = time.time()
+pending = None
+while pending is None:
+    st, js = call(HOST, 'GET', f'/v1/runs/{run_i}/tool-calls', DAVE)
+    need(st == 200, f'tool-calls of {run_i}: HTTP {st}')
+    pending = next((c['toolCallId'] for c in js['toolCalls'] if c['state'] == 'PENDING_CONFIRMATION'), None)
+    need(pending is not None or time.time() - t0 < 120, f'the run {run_i} never waits for the confirmation')
+    time.sleep(1)
+need(views_of(f_i) == 1, f'before the confirmation the Workspace served the image {views_of(f_i)} times (want 1)')
+need(len(custom(events(run_i), 'idp.host/image.shown')) == 1, 'image.shown before the confirmation')
+want(200, call(HOST, 'POST', f'/v1/runs/{run_i}/tool-calls/{pending}/decide', DAVE, {'decision': 'confirm'}), 'the confirmation')
+done(run_i)
+evs_i = events(run_i)
+sh_i = custom(evs_i, 'idp.host/image.shown')
+need(len(sh_i) == 2 and [bool(s.get('resumed')) for s in sh_i] == [False, True], f'image.shown events of the run: {sh_i}')
+need(views_of(f_i) == 2, f'file.viewed in the Workspace log for the file: {views_of(f_i)} (want 2: the first claim and the resume)')
+need(any(e.get('type') == 'CUSTOM' and e.get('name') == 'idp.host/file.delivered' for e in evs_i), 'the resumed run delivered nothing')
+ok('V1i', f'{CONF}: the run waited for dave\'s confirmation of sandbox_run with the image already shown (one image.shown, one file.viewed), and after he confirmed the resumed claim fetched it again: image.shown {{resumed: true}}, two file.viewed in the Workspace log, the file delivered')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1f
+STEP[0] = 'V1f'
+
+
+def b64_fragments(data, n=3, width=48):
+    """n fragments of the base64 text of data, from its last third (the image data, after the metadata of a header), each with some variety in it."""
+    text = base64.b64encode(data).decode()
+    lo = int(len(text) * 0.67) // 4 * 4
+    out = []
+    for i in range(n):
+        for a in range(lo + i * 40 // 4 * 4, len(text) - width, 4):
+            frag = text[a:a + width]
+            if len(set(frag)) >= 14 and frag not in out and all(abs(a - text.index(o)) >= width for o in out):
+                out.append(frag)
+                break
+    return out
+
+
+originals = {n: IMAGES[n] for n in (JPG, PNG, INT, SEC)}
+all_received = received()
+need(all_received, 'the double received no image: the scan has nothing to be afraid of')
+fragments, labels = [], []
+for n, data in list(originals.items()) + [(f'received {k}', v) for k, v in all_received.items()]:
+    fr = b64_fragments(data)
+    need(len(fr) >= 1, f'no usable base64 fragment of {n}')
+    fragments += fr
+    labels += [n] * len(fr)
+terms = fragments + [AUTHOR, GPS]
+surfaces = {'the logs of every service': logs('all')}
+for rid in RUNS:
+    surfaces[f'the events of run {rid}'] = json.dumps(events(rid))
+for th in THREADS:
+    surfaces[f'the messages of thread {th}'] = json.dumps(want(200, call(HOST, 'GET', f'/v1/threads/{th}/messages', DAVE), f'messages of {th}'))
+surfaces['the Workspace inbox'] = json.dumps(want(200, call(WS, 'GET', '/v1/workspaces/us-ops/inbox?kind=run&status=all', DAVE), 'the inbox'))
+for label, text in surfaces.items():
+    need(len(text) > 100, f'{label} came back empty: the scan would be vacuous')
+    for term in terms:
+        need(term not in text, f'{"a base64 fragment of " + labels[fragments.index(term)] if term in fragments else repr(term)} is in {label}')
+likes = ','.join("'%" + t.replace("'", "''") + "%'" for t in terms)
+ids = ','.join(repr(r) for r in RUNS)
+tids = ','.join(repr(t) for t in THREADS)
+for tbl, cond in (('run_events', f'e.run_id IN ({ids})'), ('thread_messages', f'e.thread_id IN ({tids})'), ('runs', f'e.id IN ({ids})'), ('tool_calls', f'e.run_id IN ({ids})')):
+    n = sql('idp_host', f"SELECT count(*) FROM {tbl} e WHERE {cond} AND e::text LIKE ANY (ARRAY[{likes}])")
+    need(n == '0', f'{n} rows of {tbl} hold image bytes, an author name or a position')
+for k, v in all_received.items():
+    need(AUTHOR.encode() not in v and GPS.encode() not in v, f'the image {k} the double received has an author name or a position')
+ok('V1f', f'no image byte and no metadata text outside the Workspace\'s file store and the double\'s image directory: {len(fragments)} base64 fragments (48 characters each, of the originals and of the {len(all_received)} images the double received), the author name and the position '
+          f'are in no log of any service, no event or message of the {len(RUNS)} runs, no inbox item, no row of run_events, thread_messages, runs or tool_calls; the originals do carry them (the positive control)')

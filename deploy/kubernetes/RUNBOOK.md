@@ -951,3 +951,76 @@ HOST 的 D43/D44 上限只限制"哪些数据能给外部模型"，不能代替�
   - 用量带缓存命中与思考 token。
 - 没有改部署清单，不跑 kind。
 - 真实 DeepSeek 没有调用过；接入之前先定数据条款。
+
+## 升级须知（成员附的图片给能看图的模型的 BOM，2026-12-09）
+
+从上一个 BOM 升到这个 BOM 之后：
+- 成员在附件里附的 PNG、JPEG，经 D43/D44 筛选，交给声明了 `vision: true` 的模型去看（OpenAI 兼容的 `image_url` 加 data URL，放在本次运行的用户消息里、文字之后）；其他文件仍然不经过模型；
+- HOST 凭 Workspace 签的查看票据取图，在自己的内存里解码、缩小、重新编码（只剩像素，所有元数据块都不会到模型），字节不进线程、事件、日志、工具调用与运行的 input；
+- 后续轮次只读到一行占位；不能看图的模型读到一条说明；超限的图不显示，原因记在事件里。
+
+依据：idp-host D202–D214，契约 `idp.telos.host` **1.17.0**（只增不改：`FileAttachment.viewTicket`）；idp-workspace D40；设计 `docs/adr/image-input-design.md` §13–§15。**没有迁移。** `idp-host/deploy/kubernetes` 本批不改；没有 `files.viewUrl` 时 HOST 照常启动，图都是 `image.refused {reason: unavailable}`，模型读到说明。
+
+### 部署顺序
+
+1. **先部署 HOST**（1.17.0）。此时 Workspace 还没有签查看票据，一切照旧。
+2. **再在 Workspace 打开 `IDP_WORKSPACE_FILE_VIEW=on`**（缺省关，别的值启动失败）。
+3. **回滚 HOST 之前先把开关关掉。** 只认 1.16.0 的 HOST 对未知字段 `viewTicket` 回 422：开关开着而 HOST 是旧的，所有带 PNG、JPEG 附件的运行都会被拒。
+4. 在 HOST 的配置里声明看图的模型（见下），重启 HOST。
+
+### 配置
+
+**HOST**（`host.yaml`）：
+```yaml
+providers:
+  - name: local
+    kind: openai                 # vision 只给 kind openai；别的 kind 配 vision: true，启动失败
+    baseUrl: http://llm:8080/v1
+    external: false
+    models:
+      - name: qwen3-vl
+        vision: true             # 缺省 false；按 name 声明（match 条目不能声明）
+        imageMaxPixels: 2000000  # 送给这个模型的图最多这么多像素；imagePixelsPerToken、imageMinTokens、imageMaxTokens 在试用模型上量过之后再调
+images:                          # 全部可省
+  maxBytes: 5242880              # 必须等于 Workspace 的 IDP_WORKSPACE_FILE_VIEW_MB
+  maxPixels: 25000000
+  maxSide: 8192
+  maxDecodeBytes: 201326592      # 解码、缩放、编码整条流水线估算的内存
+  maxOutputBytes: 2097152
+  maxPerRun: 4
+  maxRunBytes: 20971520
+files:
+  viewUrl: https://workspace:8561/internal/v1/files   # 图从 {viewUrl}/view 取
+  viewCaFile: /etc/idp/workspace-ca.pem
+  viewInsecure: false            # 只有可信的内网明文 http 才设 true（compose 是 http）
+```
+**Workspace**：`IDP_WORKSPACE_FILE_VIEW=on`、`IDP_WORKSPACE_FILE_VIEW_MB`（缺省 5）、`IDP_WORKSPACE_FILE_VIEW_TTL_MIN`（缺省等于读写票据的 `IDP_WORKSPACE_FILE_TICKET_MIN`）、`IDP_WORKSPACE_FILE_VIEW_READS`（缺省 64，**不是安全控制**，真正的边界是有效期与运行结束）。
+
+### 要检查的几件事
+
+- **新的出口：host-worker → `workspace:8561`**（Workspace 的内部文件端点，不发布到主机）。compose 里两者同在 `upstream` 网络；生产要给 host-worker 加到 Workspace 内部端口的 NetworkPolicy（与沙箱到同一端点的那条同理）。取图的客户端不跟随重定向、不用代理、除 `viewInsecure` 外必须 https，每次认领总共 60 秒。
+- **模型服务器要加载 mmproj。** 没有加载时，声明了 `vision: true` 的模型收到图片会被拒。检查：llama.cpp 的启动参数里有 `--mmproj`，`GET /props` 里 `modalities.vision` 为 true；或者直接发一张小图试一次。**试用服务器在没有 mmproj 时实际返回什么还没有量过**：量一次，把状态码与形状写在这里。HOST 的安全网（D209）只看状态码与请求的形状（400、413、`context_length`，或重试用完后仍是 500、501），不读错误文字：被拒时同一候选去掉图再问一次（`image.refused {reason: provider}`，`model.error` 的 `outcome: retry_images_off`），并在本进程里记住这个模型 10 分钟，不计入路由。
+- **`images.maxBytes` 必须等于 `IDP_WORKSPACE_FILE_VIEW_MB`。** Workspace 的端点拒绝更大的图（413，在耗票之前）；HOST 的值更大，介于两者之间的图会取不到；HOST 的值更小，更大的图根本不取（`image.refused {reason: bytes}`）。
+- **有效期。** 查看票据的有效期 `IDP_WORKSPACE_FILE_VIEW_TTL_MIN` 不要短于看图 agent 的 `runTimeoutSeconds`：确认之后续跑、worker 换手都会再取一次图（`image.shown {resumed: true}`），票据过期就取不到（`unavailable`）。运行结束的记录保留到最长的有效期之后。**跟随者是一个 goroutine，Workspace 重启之后，运行可能永远不会被标记结束，这时只靠有效期**，不要把有效期设得比需要长得多。
+- **内存。** 解码、缩放、编码一张图按估算最多用 `images.maxDecodeBytes`（缺省 192 MiB）；一个进程同一时刻只解码一张（最多排队 30 秒，超时 `busy`）。host-worker 的容器内存与 `GOMEMLIMIT` 要留出这一份：`GOMEMLIMIT` 至少比容器上限低 256 MiB，容器上限不低于 512 MiB（HOST 其余的用量照旧）。
+- **敏感级别。** 图与别的附件一样按 D43/D44 筛选：高于租户上限、而 agent 可能用外部模型时，整张图被扣下（`attachment.withheld`），连查看票据一起丢；取图之前按当前配置重新筛选一次，取创建时与现在中较严的。
+
+### 事件与监控
+
+- `idp.host/image.shown {ref, mediaType, origWidth, origHeight, width, height, bytes, removed[], resumed}`：每次认领每张图一次；`removed[]` 是输入里见到并去掉的块（exif、xmp、iptc、icc、text、comment、thumbnail、trailing）。
+- `idp.host/image.refused {ref, reason}`：原因 `type mismatch bytes pixels side memory malformed busy count total integrity unavailable withheld window nomessage provider`。`unavailable` 多说明 `viewUrl` 没配、票据过期或 Workspace 不可达，值得看一眼。
+- `idp.host/image.unsupported {step, provider, model, images}`：模型看不到（或被学到拒收图），读到的是说明。
+- `idp.host/tool.loop {class: progress, code: steps, count: 15, action: advise}`：同一个工具成功用了 15 步的提示，不撤工具。
+- Workspace 日志 `file.viewed`（租户、主体、文件、运行、大小、哈希，没有字节、没有票据）；被拒绝的记 `file view refused`（原因）。
+
+### 已知限制
+
+- 只支持 PNG 与 JPEG（webp 本批不做）；输出永远是 8 位不透明的 RGB（透明像素铺白底）；子运行没有图（子运行拿不到票据，D37）。
+- PNG 的 `eXIf` 方向这一批不读（JPEG 的 EXIF 方向会读并转正）。
+- 模型服务器的图像解码器只会收到 HOST 的编码器产出的标准 baseline JPEG 或 PNG，攻击面缩到最小，但仍是剩余风险。
+- 图片 token 的估算（`imagePixelsPerToken`）要在试用模型上量过再调，量之前先告诉所有者测量窗口。
+- `FAKEMODEL_IMAGE_DIR` 只用于测试栈（模型替身把收到的图写到文件里，供泄露扫描）。
+
+### 验收
+
+新路径 V1（compose，模型替身的看图模式）。2026-12-09，在 idp-host `img` 21bc702、idp-workspace `img` bcab92f（其余为 main）上跑全部路径：33 条、113 项通过，路径合计 693 秒、整个脚本 762 秒（V1 18 秒，预算 120 秒）；`verify` 通过。compose 的沙箱把每个成员的工作区上限提到 16（`IDP_SANDBOX_MAX_PER_CALLER`），因为 J2、S2、V1 都为同一个成员建工作区而不删。
