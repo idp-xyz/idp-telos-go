@@ -855,3 +855,99 @@ Workspace → HOST → 沙箱镜像与办公镜像 → **最后**打开沙箱的
   - 循环止损：第 3、4 次附提示，第 5 次撤下工具，运行照常完成；
   - 护栏拒绝；没有交付的运行看不到交付工具。
 - 没有改部署清单，不跑 kind。
+
+## 升级须知（DeepSeek 与思考状态回传的 BOM，2026-12-09）
+
+从上一个 BOM 升到这个 BOM 之后，HOST 可以接 DeepSeek 一类"带工具的思考运行要把上一轮的思考内容原样传回"的供应商：
+- HOST 把供应商返回的思考内容封存在 `thread_messages` 的单独一列，只给声明了回传的供应商、只在带工具的请求里传回；
+- 思考内容不出现在事件、重放、线程消息、A2A、收件箱、日志、追踪里；
+- 线程里只要有一条没有状态的助手消息（回退到别的供应商作答、调用方自带的历史、超过上限被丢弃），之后带工具的请求就关掉思考，并在这条线程上记一次 `idp.host/reasoning.unavailable`。
+
+依据：idp-host D174–D189，设计 `docs/adr/deepseek-adapter-design.md` §7；契约 `idp.telos.host` 仍是 1.16.0（没有变化）。**没有部署清单的改动**，不需要重跑 kind。
+
+### 迁移
+
+- **0020**：`thread_messages` 加 `provider_state`、`state_endpoint`、`state_bytes`；`threads` 加 `reasoning_gap_noted`；`tenant_policies` 加 `reasoning_replay`。都是新增列，有缺省值。
+- 同以往的迁移：先停 API 与 worker 再迁移，升级后启动。旧版的 HOST 不认迁移版本 20，退回旧版要恢复数据库。
+
+### 配置（HOST 的 `providers[]`）
+
+```yaml
+providers:
+  - name: deepseek
+    kind: openai
+    baseUrl: https://api.deepseek.com          # 没有 /v1
+    apiKeyFile: /etc/idp/deepseek.key          # 密钥放在文件里
+    external: true                             # 外部模型
+    reasoningRoundTrip: true
+    thinksByDefault: true
+    structuredOutput: { mode: json_object }
+    models:
+      - name: deepseek-flash
+        contextWindow: 1000000
+        maxOutputTokens: 65536
+        effort:
+          off:    { thinking: { type: disabled } }
+          low:    { thinking: { type: enabled }, reasoning_effort: low }
+          medium: { thinking: { type: enabled }, reasoning_effort: high }
+          high:   { thinking: { type: enabled }, reasoning_effort: high }
+      # deepseek-v4-pro 同样写四档
+```
+
+- **密钥放在文件里**：`apiKeyFile` 指向一个只有 HOST 能读的文件（Kubernetes 用 Secret 挂载，compose 用只读卷），不写进 `host.yaml`，不放环境变量，不进镜像、日志和聊天。
+- **`external: true`**：HOST 把它当外部模型，D43/D44 的上限照样适用：机密级别以上的知识包与文件不给用这个供应商的运行；网关工具的结果按敏感级别筛选。**不要为了让某个运行"能用"而把它改成 `external: false`**，它不是企业自己的模型。
+- **启动检查**（失败就不启动）：声明了 `reasoningRoundTrip` 的供应商只能是 `kind: openai`，不能同时写 `reasoningEffort: true`；每个模型都要有显式的 `off` 条目，`low`、`medium`、`high` 条目必须写 `thinking: {type: enabled}`；每个点名的模型都要被某个条目匹配。
+- **`IDP_HOST_CREDENTIAL_KEY` 必须设置**：没有它 HOST 什么思考内容也不保存（启动时记一条警告），带工具的请求都用思考关。compose 与 kind 的栈已经设置。
+- 上下文窗口与输出上限要写明（不依赖供应商的缺省）；只用 `tool_choice` 的 `auto` 与 `none`。
+
+### 数据条款：用真实数据之前必须先定下来
+
+**这些条款没有定之前，不要让真实数据（成员的对话、网页、文件、知识）经过 DeepSeek；只用合成数据。** 要定的是：
+- **零留存**：供应商不保留请求与响应（它的上下文缓存是写磁盘的，也在这个范围里）；
+- **不训练**：不用我们的数据训练模型；
+- **处理地点**：服务在中国处理数据，要先确认这符合数据的地域要求与客户的合同。
+
+HOST 的 D43/D44 上限只限制"哪些数据能给外部模型"，不能代替这些条款。
+
+### 租户策略 `reasoningReplay`
+
+- `PUT /api/v1/policy`，`{"reasoningReplay": "off"}`：关掉回传。HOST 不再保存思考内容，每条会话从此一直是"断档"，带工具的请求都用思考关。缺省（空）是：声明了回传的供应商就开着。
+- **什么时候关**：DeepSeek 的运行读取不可信的内容（外部网页、文件）时。思考内容回传时在不可信包装之外，模型会把它当作自己的想法；HOST 保存前用检测器扫一遍（`idp.host/guard.flagged {source: reasoning}`；`guards.input.toolResults: block` 时不保存），但检测器只认已知的句式。代价是思考关，带工具的任务会变笨一些。
+
+### 运维清理 `purge-reasoning`
+
+- `idp-host purge-reasoning [-tenant ID] [-endpoint openai|api.deepseek.com]`，至少给一个；用 `IDP_MIGRATION_DATABASE_URL`（owner 连接）。
+- 只清思考状态，消息留着；该会话此后断档。用在：供应商换了、怀疑状态被污染、租户要求清理。
+- 删除会话和擦除主体不需要它：它们删行，这一列随之消失。主体访问导出不包含思考内容。
+
+### 发布件的规则
+
+- **结构化输出的发布件**（`output`）配到 `thinksByDefault` 的供应商，必须写 `model.effort: off`，否则编译与批准时拒绝，出错信息指出是哪个候选：json_object 加思考在供应商文档里没有确认。运行时也一律用思考关。
+- **带工具的发布件**配到声明了回传的供应商：要么 `effort: off`，要么所有候选（含后备与路由候选）都声明 `reasoningRoundTrip`，否则编译拒绝，并指出哪个候选不回传。`effort` 留空在 `thinksByDefault` 的供应商上等于开着思考。
+- 不回传的供应商（本机的 llama.cpp、vLLM）从不收到 `reasoning_content`。
+
+### 事件、用量与监控
+
+- `idp.host/reasoning.unavailable {step, provider, model, reason}`：每条会话一次；原因是 `no_state` 等。很多说明常常断档（频繁回退、调用方自带历史）。
+- `idp.host/reasoning.rejected {step, provider, model}`：供应商对"思考加工具"的请求返回了 400，HOST 关掉思考重试了一次。**出现就要看**：说明回传的内容被拒，可能是供应商改了规则。
+- `model.usage` 带 `cachedTokens`（缓存命中）与 `reasoningTokens`（思考 token）。`completion_tokens` 已经包含思考 token，不要重复相加。
+
+### 已知限制
+
+- 对真实的 DeepSeek 接口没有探测过（负责人决定按官方文档保守设计，文档没写清的按"会被拒"处理）；有密钥之后要用合成数据核实一遍。
+- `FAKEMODEL_DEEPSEEK=1`、`FAKEMODEL_LOG_BODIES=1` 只用于测试栈（模型替身的 DeepSeek 模式与请求体日志，日志里有回传的思考内容）。
+
+### 验收
+
+新路径 S2（compose，第二个模型替身，严格模拟 DeepSeek）。2026-12-09 的结果：
+- **T2**：32 条路径、104 项通过，用时 656 秒，在 idp-host 7a8d584 上跑。
+- **T1**：最终版本 823e5c6 上 24 条路径、83 项通过，用时 419 秒；0ea08e6 上的结果相同。
+- **S2 a–f 全过**，用时 9 秒：
+  - 多步带工具的思考运行原样回传，没有 400；
+  - 思考内容不出现在任何出口；
+  - 删除之后没有残留；
+  - 两种编译拒绝都生效；
+  - 断档后思考关，事件只记一次；
+  - 用量带缓存命中与思考 token。
+- 没有改部署清单，不跑 kind。
+- 真实 DeepSeek 没有调用过；接入之前先定数据条款。

@@ -264,6 +264,15 @@ paths:
     script: deploy/compose/path_j2.sh
     files: [deploy/compose/j2_check.py]
     notes: delegated delivery and document export (idp-host D148 to D155, idp-sandbox D26 to D30, idp-workspace D39) with the model double; needs the double's loop flow and request-body log, the sandbox's IDP_SANDBOX_DOCUMENT_EXPORT=1 and an office image with md2pdf --export. Compose only (no manifest change; kind is not run for it). Makes one web search of the tenant's three a day and zeroes the count before and after
+  - id: S2
+    pass: [S2a, S2b, S2c, S2d, S2e, S2f]
+    components: [idp-host, idp-workspace, idp-mcp, idp-sandbox, idp-web]
+    needs: []
+    uses: [dave]
+    budgetSeconds: 90
+    script: deploy/compose/path_s2.sh
+    files: [deploy/compose/s2_check.py]
+    notes: DeepSeek's reasoning_content given back (idp-host D174 to D189) with the second model double (service fakemodel-deepseek, FAKEMODEL_DEEPSEEK=1 and its request-body log) as the provider deepseek. Compose only (no manifest change; kind is not run for it). Makes one web search of the tenant's three a day and zeroes the count before and after
   - id: U1
     pass: [U1]
     components: [idp-workspace, idp-cmi, idp-host]

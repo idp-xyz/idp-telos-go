@@ -557,6 +557,13 @@ services:
     networks: [upstream]
     # TEST STACK ONLY: the double logs each request body (`request-body <json>`), which PATH S1 reads to see what the HOST sent (response_format, effort fragments)
     environment: {IDP_FAKEMODEL_LISTEN: '0.0.0.0:18080', FAKEMODEL_LOG_BODIES: '1'}
+  # PATH S2 (idp-host D174 to D189): a second double that behaves like DeepSeek's API (strict reasoning_content rules, /chat/completions without /v1, the models deepseek-flash and deepseek-v4-pro).
+  # TEST STACK ONLY: it logs each request body (`request-body <json>`), which holds the reasoning the HOST gives back; the leak scan of PATH S2 does not read this log. The double above is unchanged.
+  fakemodel-deepseek:
+    <<: *hardened
+    image: ${IDP_FAKEMODEL_IMAGE:-idp-host-fakemodel:dev}
+    networks: [upstream]
+    environment: {IDP_FAKEMODEL_LISTEN: '0.0.0.0:18080', FAKEMODEL_DEEPSEEK: '1', FAKEMODEL_LOG_BODIES: '1'}
   host-admin:
     <<: *hardened
     image: ${IDP_HOST_IMAGE:-idp-host:dev}
@@ -588,7 +595,7 @@ services:
       IDP_HOST_WORKERS: '0'
     volumes: ['../../.local/platform/host.yaml:/etc/idp/host.yaml:ro', '../../.local/platform/cmi-client.secret:/etc/idp/cmi-client.secret:ro', '../../.local/platform/host.key:/etc/idp/host.key:ro', '../../.local/platform/live-model.key:/etc/idp/live-model.key:ro']
     extra_hosts: ['host.docker.internal:host-gateway']   # MODEL=live: the model forwarder on the Docker host
-    depends_on: [fakemodel, cmi]
+    depends_on: [fakemodel, fakemodel-deepseek, cmi]
   host-worker:
     <<: *hardened
     image: ${IDP_HOST_IMAGE:-idp-host:dev}
@@ -599,7 +606,7 @@ services:
       IDP_HOST_WORKERS: '2'
     volumes: ['../../.local/platform/host.yaml:/etc/idp/host.yaml:ro', '../../.local/platform/cmi-client.secret:/etc/idp/cmi-client.secret:ro', '../../.local/platform/host.key:/etc/idp/host.key:ro', '../../.local/platform/live-model.key:/etc/idp/live-model.key:ro']
     extra_hosts: ['host.docker.internal:host-gateway']
-    depends_on: [fakemodel, cmi]
+    depends_on: [fakemodel, fakemodel-deepseek, cmi]
 
   # ---- idp-workspace ----
   workspace-admin:

@@ -41,6 +41,9 @@
 #         call and the citation numbers continue, the CMI sees dave and not HOST's service; nobody reads another member's personal base through the tools (alice, ws-admin, included); a run with an external model has the confidential passage
 #         withheld (context.withheld); a follow-up question is rewritten before the first retrieval (the CMI is asked the rewritten one; with the rewrite off no model call is made for it); no run keeps the member's CMI token after it ends;
 #         context.sources limits read and find; erasing a document redacts the packages that read and find made of it, an empty find too. Uses the model double's know:, know-dig:, know-read:, call: flows and its rewrite
+# PATH S2 (deploy/compose/path_s2.sh, s2_check.py): DeepSeek's reasoning_content given back (idp-host D174 to D189). A tools run on the provider deepseek (the second double, strict like DeepSeek) completes with the reasoning of every earlier answer in each request
+#         and no 400; the reasoning is in no event, replay, thread message, A2A answer, inbox item, row or log of the HOST and the Workspace; deleting the conversation leaves no provider_state; a release with tools and a candidate that does not give reasoning back,
+#         and a structured release without effort off, are refused at compile; a thread with an answer from another provider goes on with thinking off and one idp.host/reasoning.unavailable; usage carries cachedTokens and reasoningTokens.
 # PATH J2 (deploy/compose/path_j2.sh, j2_check.py): delegated delivery and document export (idp-host D148 to D155, idp-sandbox D26 to D30, idp-workspace D39). A web agent searches and then makes a PDF with document_export (the pictures of its Markdown are
 #         placeholders) that dave receives; a sub-agent leaves a file in its workspace and is offered no delivery tool, the parent hands the file over with sandbox_export_file; deleting the conversations removes the delivered files; the loop
 #         guard advises at the 3rd failure of one key and withdraws the tool at the 5th, the run completes; text that matches a blocked pattern is refused before the call, a run without delivery is offered no delivery tool. Needs the double's loop: flow.
@@ -294,6 +297,36 @@ if [[ "$MODEL" != live ]]; then
           low: {chat_template_kwargs: {enable_thinking: true}}
 YAML
   sed -i "s#MODEL_BASE_HERE#$MODEL_BASE#" "$L/host.yaml"
+  # PATH S2 (idp-host D174 to D189): the provider `deepseek` is the second double (fakemodel-deepseek), configured the way the README of idp-host configures DeepSeek: an external model that gives its reasoning back (reasoningRoundTrip),
+  # thinks unless told not to (thinksByDefault), json_object for structured answers, a base URL without /v1 and an explicit off fragment for every model. No key: the double asks for none (a real key goes in apiKeyFile, RUNBOOK).
+  # Only a release that names `deepseek` is affected: the agents of the other paths use `local`. IDP_HOST_CREDENTIAL_KEY (set above for every run) is what lets the HOST keep the reasoning.
+  cat >> "$L/host.yaml" <<'YAML'
+  - name: deepseek
+    kind: openai
+    baseUrl: http://fakemodel-deepseek:18080
+    insecure: true
+    external: true
+    reasoningRoundTrip: true
+    thinksByDefault: true
+    structuredOutput: { mode: json_object }
+    models:
+      - name: deepseek-flash
+        contextWindow: 1000000
+        maxOutputTokens: 65536
+        effort:
+          off:    { thinking: { type: disabled } }
+          low:    { thinking: { type: enabled }, reasoning_effort: low }
+          medium: { thinking: { type: enabled }, reasoning_effort: high }
+          high:   { thinking: { type: enabled }, reasoning_effort: high }
+      - name: deepseek-v4-pro
+        contextWindow: 1000000
+        maxOutputTokens: 65536
+        effort:
+          off:    { thinking: { type: disabled } }
+          low:    { thinking: { type: enabled }, reasoning_effort: low }
+          medium: { thinking: { type: enabled }, reasoning_effort: high }
+          high:   { thinking: { type: enabled }, reasoning_effort: high }
+YAML
 fi
 # the CMI: the HOST reads AS THE MEMBER (RFC 8693 exchange for the CMI audience, so a member's own memories are the ones
 # retrieved) and writes conversation memory with its own identity (the client idp-host-svc: cmi-writer), for which it
@@ -1691,6 +1724,16 @@ else
   source deploy/compose/path_j2.sh
 fi
 path_end J2; else path_skip J2; fi
+
+if want S2; then path_start S2
+# ---- PATH S2: DeepSeek's reasoning given back (idp-host ADR-0001 D174 to D189; docs/adr/deepseek-adapter-design.md section 7); the steps are in deploy/compose/path_s2.sh and s2_check.py. It uses the provider `deepseek` (the second model double, in
+# its DeepSeek mode, with its request-body log), the double's web: and call: flows, the web tools (one search of the tenant's three a day: the count is zeroed before and after) and a Workspace app; with MODEL=live it is NOT_RUN ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH S2 uses the model double's DeepSeek mode (MODEL=fake)"
+else
+  source deploy/compose/path_s2.sh
+fi
+path_end S2; else path_skip S2; fi
 
 if want U1; then path_start U1
 # ---- PATH U1: the first browser path (KB5; idp-workspace D35, D36): Chromium signs dave and erin in through Keycloak and uses the knowledge pages of the shell (deploy/compose/path_u1.sh, browser_kb.mjs); uses the model double's know: flow ----
