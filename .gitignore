@@ -16,3 +16,6 @@
 __pycache__/
 # docs/ is kept locally only (not versioned)
 /docs/
+
+# diagnostics of a failed acceptance run (deploy/compose/e2e.sh), uploaded by the workflows
+/diag/

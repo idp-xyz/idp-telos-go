@@ -221,10 +221,71 @@ mapfile -t THIRD < <("${C[@]}" config --images | sort -u | grep -vxF -f <(printf
 bash tools/pull_image.sh "${THIRD[@]}"
 
 "${C[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+# failure_diag: before `down -v` throws the stack away, what a failed run needs to be understood afterwards, into diag/ (the workflows upload it).
+# Best effort, every command bounded, the exit status untouched. Only these: the logs of the embedding path (the last 5000 lines each), the
+# State of each container of this compose project (never `docker inspect` as a whole and never the environment: both hold secrets), and the memory.
+# Every log goes through diag_redact: text-embeddings-inference prints its arguments at startup, `api_key: Some("...")` included (idp-embedding's start.sh
+# filters that now, this is the second line of defence, and also covers an image built before it), and a log may hold a bearer token.
+# The patterns are in a sed script file (never on a command line: `ps` shows command lines), made by diag_rules: the fixed ones (the TEI
+# argument line with its whole escaped string, x-api-key and authorization headers, bearer tokens, JWTs, token and key query values) and one for
+# each line of at least 12 characters of the key and secret files the stack wrote into $L (read from the files, never put in an argument).
+diag_rules() {
+  cat <<'EOF'
+s/(api_key: Some\()"([^"\\]|\\.)*"\)/\1"REDACTED")/
+s/([Xx]-[Aa]pi-[Kk]ey"? *[:=] *"?)[^ ",]+/\1REDACTED/g
+s/([Aa]uthorization"? *[:=] *"?)([A-Za-z]+ +)?[^ ",]+/\1REDACTED/g
+s/([Bb]earer +)[^ ",]+/\1REDACTED/g
+s/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/REDACTED/g
+s/((access_|id_|refresh_)?[Tt]oken|client_secret|api[_-]?key|password)=[^& "]+/\1=REDACTED/g
+s/("((access_|refresh_|id_)?token|client_secret|secret|api_?[kK]ey|password)" *: *)"[^"]*"/\1"REDACTED"/g
+s/(\\"((access_|refresh_|id_)?token|client_secret|secret|api_?[kK]ey|password)\\" *: *\\")[^\\"]*\\"/\1REDACTED\\"/g
+EOF
+  [[ -n "${L:-}" && -d "$L" ]] || return 0
+  python3 -I - "$L" <<'PY' 2>/dev/null || true
+import glob, os, sys
+seen = set()
+for pat in ("*.key", "*.keys", "*.secret", "*.auth", "*.token", "*.pass", "*.password"):
+    for f in sorted(glob.glob(os.path.join(sys.argv[1], pat)))[:200]:
+        try:
+            lines = open(f, encoding="utf-8", errors="ignore").read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if len(line) < 12 or len(line) > 4096 or line.startswith("-----") or line in seen:
+                continue
+            seen.add(line)
+            print("s/" + "".join("\\" + c if c in "[]\\/.*^$&|+?(){}" else c for c in line) + "/REDACTED/g")
+PY
+}
+diag_redact() { sed -E -f "$DIAG_RULES"; }
+failure_diag() {
+  local d=diag svc c ids
+  mkdir -p "$d" 2>/dev/null || return 0
+  [[ -n "${L:-}" && -d "$L" ]] || return 0   # no place for the rules file, so no unredacted log either
+  DIAG_RULES="$(umask 077; mktemp "$L/.diag-rules.XXXXXX" 2>/dev/null)" || return 0   # under $L (.local/platform, git-ignored), mode 600, removed at the end of failure_diag and by the trap
+  diag_rules > "$DIAG_RULES" 2>/dev/null || true
+  for svc in cmi embedding embedding-query sandbox-ingest; do
+    timeout 60 "${C[@]}" logs --timestamps --no-color --tail 5000 "$svc" 2>&1 | diag_redact > "$d/$svc.log" || true
+  done
+  ids="$(timeout 20 docker ps -aq --filter label=com.docker.compose.project=idp-telos-platform 2>/dev/null || true)"
+  {
+    echo "# name status oomkilled exitcode startedat health"
+    for c in $ids; do
+      timeout 20 docker inspect --format '{{.Name}} {{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.StartedAt}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>&1 || true
+    done
+  } > "$d/containers.txt" 2>&1 || true
+  rm -f "$DIAG_RULES"
+  { date -u +%FT%TZ; timeout 10 free -m; [[ -z "$ids" ]] || timeout 60 docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' $ids; } > "$d/memory.txt" 2>&1 || true
+  return 0
+}
+rm -rf diag   # this run's alone: nothing of an earlier run's is uploaded as if it were this one's
 cleanup() {
   local status=$?
   acceptance_report || true   # each path's seconds against its budget (never fails)
   [[ -n "${FORWARDER:-}" && "${KEEP:-0}" != 1 ]] && kill "$FORWARDER" 2>/dev/null
+  [[ $status -ne 0 && "${KEEP:-0}" != 1 ]] && { failure_diag || true; }
+  [[ -z "${DIAG_RULES:-}" ]] || rm -f "$DIAG_RULES"
   if [[ "${KEEP:-0}" != 1 ]]; then
     "${C[@]}" down -v --remove-orphans >/dev/null 2>&1
     docker ps -aq --filter label=idp.sandbox=platform | xargs -r docker rm -fv >/dev/null 2>&1
@@ -724,7 +785,7 @@ ALICE="$(user_token alice)"; BOB="$(user_token bob)"; HADMIN="$(user_token hosta
 acc_path_hook() { ALICE="$(user_token alice)"; BOB="$(user_token bob)"; HADMIN="$(user_token hostadmin)"; HAPPROVER="$(user_token hostapprover)"; }
 # what the knowledge paths (P0 to P3) take from here, defined once so that any of them can run without the others
 p0_s3_keys() { kbs3 -f "http://127.0.0.1:19510/knowledge-originals?list-type=2&max-keys=1000" | grep -o '<Key>[^<]*</Key>' | sed 's#</\?Key>##g'; }
-p1_metrics() { curl -s --noproxy '*' http://127.0.0.1:19564/metrics; }   # the CMI's Prometheus text
+p1_metrics() { curl -s --max-time 10 --noproxy '*' http://127.0.0.1:19564/metrics; }   # the CMI's Prometheus text
 p1_sql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_cmi -Atc "$1"; }
 # STOP_AFTER_SETUP=1 (with KEEP=1): the platform is up and configured, nothing else is run (to try a path on its own: deploy/compose/p_only.sh)
 [[ "${STOP_AFTER_SETUP:-0}" != 1 ]] || { echo "READY: the platform is up (STOP_AFTER_SETUP)"; exit 0; }

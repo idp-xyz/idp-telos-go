@@ -98,4 +98,5 @@ jobs:
           path: |
             timings.json
             e2e.log
+            diag/
           if-no-files-found: ignore

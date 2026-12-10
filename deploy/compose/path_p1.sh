@@ -4,6 +4,7 @@
 # answering /health), p1_sql SQL (psql on the CMI's database, tuples only), p1_metrics (the CMI's Prometheus text) and p1_query_stop / p1_query_start (the second embedding instance, idp-cmi D59). Random suffix per run; the words searched for are made of it.
 # EMBED (lib_acceptance.sh): with the double only (a) runs in full; (b) to (e) need semantic similarity and print NOT_RUN. The embedding service is up for every earlier path. Here it is stopped, documents are uploaded and resolved (lexically, nothing marked permanent), then it returns and backfill embeds them.
 set -u
+P1_ON_FAIL=
 R1="$(openssl rand -hex 3)"; P1_SRC="p1-docs-$R1"; P1_KB="p1-kb-$R1"
 W_RET="tulipwren${R1//[0-9]/x}"; W_PICK="hatchlark${R1//[0-9]/x}"; W_LIVE="quillfinch${R1//[0-9]/x}"
 # the paraphrases share no word at all with their document (not even `the` or `to`: the lexical side is an OR of the query's words, so any shared word is a lexical hit), and the floor 0.40 is cleared by the meaning alone
@@ -20,7 +21,30 @@ for it in json.load(sys.stdin)['package']['items']:
     if sys.argv[1] in json.dumps(it, ensure_ascii=False): print(it.get('match','?')); break
 else: print('none')" "$1"; }
 source deploy/compose/lib_p1_helpers.sh   # p1_metric and p1_metric_max (path_p2.sh uses them too, so they are in a file of their own)
-p1_bad() { echo "FAIL: PATH P1 $*" >&2; exit 1; }
+# P1_ON_FAIL names a function that p1_bad calls first (best effort, never changes the failure): (d) sets it to p1d_diag
+p1_bad() { echo "FAIL: PATH P1 $*" >&2; if [[ -n "${P1_ON_FAIL:-}" ]]; then "$P1_ON_FAIL" || true; fi; exit 1; }
+# p1_bounded SECONDS COMMAND...: run COMMAND (a function or a program) and stop waiting for it after SECONDS
+p1_bounded() { local secs="$1" pid w rc; shift; "$@" & pid=$!; ( sleep "$secs"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 & w=$!; wait "$pid" 2>/dev/null; rc=$?; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; return "$rc"; }
+# p1d_diag: what the next person needs when (d) fails (the vector of a document uploaded while the service is up never came): the document's chunk rows and projection events, and the CMI's embedding metrics, appended to diag/p1d.txt (uploaded by the workflows)
+p1d_diag() {
+  mkdir -p diag 2>/dev/null || return 0
+  {
+    echo "=== P1d diagnostics $(date -u +%FT%TZ) document=${DOC_D:-unknown} ==="
+    echo "--- chunk rows (seq | has_vector | embed_attempts | embed_retry_at | embed_error)"
+    p1_bounded 20 p1_sql "SELECT seq, embedding IS NOT NULL, embed_attempts, embed_retry_at, left(coalesce(embed_error, ''), 200) FROM knowledge_chunks WHERE document_id = '${DOC_D:-00000000-0000-0000-0000-000000000000}' ORDER BY seq" 2>&1
+    echo "--- projection_events of the document (id | kind | seq | version | action | attempts | created_at | processed_at | claimed_until)"
+    p1_bounded 20 p1_sql "SELECT id, kind, seq, version, action, attempts, created_at, processed_at, claimed_until FROM projection_events WHERE object_id = '${DOC_D:-00000000-0000-0000-0000-000000000000}' ORDER BY id" 2>&1
+    echo "--- projection_events not processed (all tenants), memory records and chunks without a vector"
+    p1_bounded 20 p1_sql "SELECT (SELECT count(*) FROM projection_events WHERE processed_at IS NULL), (SELECT count(*) FROM memory_records WHERE embedding IS NULL AND status = 'active'), (SELECT count(*) FROM knowledge_chunks WHERE embedding IS NULL)" 2>&1
+    echo "--- CMI metrics"
+    local m; m="$(mktemp 2>/dev/null)" || m=diag/.p1d-metrics.$$   # a file, not a pipe: a metrics command that hangs leaves nothing open for grep to wait on
+    p1_bounded 20 p1_metrics > "$m" 2>&1
+    grep -E '^(idp_cmi_embed_failures_total|idp_cmi_embedding_requests_total|idp_cmi_embedding_last_success_timestamp_seconds|idp_cmi_query_endpoint_state|idp_cmi_projection_pending)[ {]' "$m"
+    rm -f "$m"
+    echo "--- now: $(date +%s)"
+  } >> diag/p1d.txt 2>&1 || true
+}
+
 p1_wait() { local what="$1" want="$2" w="$3" q="$4" secs="$5" got="" t0; t0=$(date +%s)   # poll a resolve until the item has one of the wanted matches (words), for secs seconds
   while :; do got="$(p1_match "$w" "$q")"; [[ " $want " == *" $got "* ]] && { P1_WAITED=$(( $(date +%s) - t0 )); return 0; }; (( $(date +%s) - t0 > secs )) && p1_bad "$what: after $secs s the match is '$got', want $want"; sleep 3; done; }
 P1_TEXT_A="Returns policy. $W_RET is the marker of this rule. A customer may hand back an unwanted purchase within fourteen days of its delivery, and the sum paid is credited to the original card."
@@ -75,6 +99,7 @@ p1_wait "(c) a Chinese question" semantic "$W_RET" "我不想要了，收到后�
 echo "PASS: PATH P1c — a Chinese question ('我不想要了，收到后多少天之内可以退还并拿回钱款') finds the English returns document with match semantic"
 
 # (d) a document uploaded while the service is up gets its vector through the projection (the outbox, D26), and the HNSW index is the one the query uses (D38)
+P1_ON_FAIL=p1d_diag
 DOC_D="$(p1_up pickup "Pickup counter. $W_PICK is the marker of this note. The hatch where parcels are collected opens at six in the morning and closes at noon.")"
 p1_wait "(d) a document uploaded while the service is up" "semantic both" "$W_PICK" "$P1_PARA_D" 120
 P1_D_WAIT=$P1_WAITED
@@ -84,6 +109,7 @@ HNSW="$(p1_sql "SELECT count(*) FROM pg_indexes WHERE tablename = 'knowledge_chu
 [[ "$BOTH" == both || "$BOTH" == lexical || "$BOTH" == semantic ]] || p1_bad "(d): a query that shares the marker finds '$BOTH'"
 echo "PASS: PATH P1d — a document uploaded while the service is up is found by a paraphrase with a vector match (semantic, or both when a word of the question is also in the text) $P1_D_WAIT s after the upload (projection); the query that shares its marker word is '$BOTH'; the database has $HNSW HNSW index(es) on knowledge_chunks (D38)"
 
+P1_ON_FAIL=
 # (e) the query instance stopped: a resolve still answers (from words alone), the failure is counted under role query, and with the instance back the paraphrase is semantic again (D59)
 QF0="$(p1_metric idp_cmi_embed_failures_total kind=unavailable role=query)"
 p1_query_stop
