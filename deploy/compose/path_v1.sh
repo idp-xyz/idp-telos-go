@@ -19,7 +19,7 @@ PY
 V1_OUT="$(python3 -I deploy/compose/v1_check.py "$V1_CFG")" || v1_bad "the steps above failed"
 declare -A V1R=()
 while IFS=$'\t' read -r id what; do [[ -n "$id" ]] && V1R[$id]="$what"; done <<< "$V1_OUT"
-for id in V1a V1b V1c V1d V1e V1f V1g V1h V1i; do [[ -n "${V1R[$id]:-}" ]] || v1_bad "the steps did not report $id: $V1_OUT"; done
+for id in V1a V1b V1c V1d V1e V1f V1g V1h V1i V1j; do [[ -n "${V1R[$id]:-}" ]] || v1_bad "the steps did not report $id: $V1_OUT"; done
 echo "PASS: PATH V1a — ${V1R[V1a]}"
 echo "PASS: PATH V1b — ${V1R[V1b]}"
 echo "PASS: PATH V1c — ${V1R[V1c]}"
@@ -29,3 +29,4 @@ echo "PASS: PATH V1f — ${V1R[V1f]}"
 echo "PASS: PATH V1g — ${V1R[V1g]}"
 echo "PASS: PATH V1h — ${V1R[V1h]}"
 echo "PASS: PATH V1i — ${V1R[V1i]}"
+echo "PASS: PATH V1j — ${V1R[V1j]}"

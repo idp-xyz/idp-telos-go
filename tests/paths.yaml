@@ -274,7 +274,7 @@ paths:
     files: [deploy/compose/s2_check.py]
     notes: DeepSeek's reasoning_content given back (idp-host D174 to D189) with the second model double (service fakemodel-deepseek, FAKEMODEL_DEEPSEEK=1 and its request-body log) as the provider deepseek. Compose only (no manifest change; kind is not run for it). Makes one web search of the tenant's three a day and zeroes the count before and after
   - id: V1
-    pass: [V1a, V1b, V1c, V1d, V1e, V1f, V1g, V1h, V1i]
+    pass: [V1a, V1b, V1c, V1d, V1e, V1f, V1g, V1h, V1i, V1j]
     components: [idp-host, idp-workspace, idp-sandbox, idp-mcp]
     needs: []
     uses: [dave]

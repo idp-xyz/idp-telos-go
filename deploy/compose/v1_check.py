@@ -16,6 +16,8 @@ answers `seen N: <type> <w>x<h> sha256:<12> meta:none` and writes each image it 
 What this path needs of the double that its vision mode does not do today (it answers `seen N: ...` to the FIRST request of any run that has images, so a run with images never calls a tool): when the last user message starts with `edit ` or `call:` the
 double must run its flow as usual (the image checks still hold for every request) instead of answering `seen`. V1a (the sandbox import after image.shown) and V1i (a confirmation, then the resume) need it; V1d does not (its images are all refused: no image part).
 Member: dave. The one confirmation of V1i is dave's own.
+V1j (idp-host D226 to D229, independent of images): a run with attachments is always told of them: an agent with no tool gets a PDF and a PNG and a files note that says no tool can open them and not to guess, with one
+idp.host/attachments.unopenable (refs and count only); an agent with the sandbox tools gets the same files and a note that says how to open them, and no event.
 """
 import base64
 import hashlib
@@ -186,7 +188,8 @@ def make_images():
     z = zlib.compressobj(6)
     thin = png(8200, 8, z.compress(b'\x00' * (1 + 8200 * 3) * 8) + z.flush())          # a shortest side under 16: refused as `shape` before it is decoded (idp-host D220)
     big = base[:2] + b''.join(b'\xff\xfe' + struct.pack('>H', 65535) + b'x' * 65533 for _ in range(100)) + base[2:]
-    return {'gps-blocks.jpg': jpeg_with_metadata(base), 'author-blocks.png': author, 'internal-blocks.png': plain(f'internal-{R}'),
+    pdf = b'%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n'      # what the platform keeps of a PDF is its magic; a model with no tool cannot open it
+    return {'doc.pdf': pdf, 'gps-blocks.jpg': jpeg_with_metadata(base), 'author-blocks.png': author, 'internal-blocks.png': plain(f'internal-{R}'),
             'secret-blocks.png': plain(f'secret-{R}'), 'giant.png': giant, 'side.png': side, 'thin.png': thin, 'big.jpg': big}
 
 
@@ -208,7 +211,7 @@ def agent(name, definition):
 
 
 TOOLS = {'gateway': 'edge', 'allow': ['sandbox__sandbox_create', 'sandbox__sandbox_import_file', 'sandbox__sandbox_run', 'sandbox__sandbox_export_file']}
-VIS, CONF, TEXT, EXT, CLAIM = (f'v1-{k}-{R}' for k in ('vision', 'conf', 'text', 'ext', 'claim'))
+VIS, CONF, TEXT, EXT, CLAIM, BARE, BAREV = (f'v1-{k}-{R}' for k in ('vision', 'conf', 'text', 'ext', 'claim', 'bare', 'barev'))
 
 
 def definition(provider, model, extra_tools=None, fallbacks=None):
@@ -224,11 +227,13 @@ agent(CONF, definition('local-vision', 'vision-double', {'sandbox__sandbox_run':
 agent(TEXT, definition('local', CFG['model']))
 agent(EXT, definition('local-vision', 'vision-double', fallbacks=[{'provider': 'local-ext', 'model': CFG['model']}]))
 agent(CLAIM, definition('local-vision', 'vision-claimed'))
+agent(BAREV, {'instructions': 'Answer what the member asks.', 'model': {'provider': 'local-vision', 'model': 'vision-double'}, 'tools': {'allow': []}, 'confirmation': {'default': 'auto'}, 'limits': {'maxSteps': 4, 'runTimeoutSeconds': 300}})   # no tool, a model that can see
+agent(BARE, {'instructions': 'Answer what the member asks.', 'model': {'provider': 'local', 'model': CFG['model']}, 'tools': {'allow': []}, 'confirmation': {'default': 'auto'}, 'limits': {'maxSteps': 4, 'runTimeoutSeconds': 300}})   # no tool at all (idp-host D226)
 want(200, call(WS, 'PUT', '/api/v1/workspaces/us-ops/members/dave', ALICE, {'roles': []}), 'dave in us-ops')
 INPUT = {'type': 'object', 'required': ['message'], 'properties': {'message': {'type': 'string'}, 'files': {'type': 'array', 'maxItems': 10, 'items': {'type': 'string', 'format': 'idp-file'}}}, 'additionalProperties': False}
 want(201, call(WS, 'POST', '/api/v1/apps', ALICE, {
     'schemaVersion': 'idp.workspace.app/v1', 'name': f'v1look{R}', 'version': '1.0.0', 'title': 'Look', 'publisher': 'IDP', 'capabilities': [],
-    'actions': [{'name': k, 'title': k, 'target': {'kind': 'host.run', 'agent': a}, 'input': INPUT} for k, a in (('vision', VIS), ('conf', CONF), ('text', TEXT), ('ext', EXT), ('claim', CLAIM))]}), 'the app')
+    'actions': [{'name': k, 'title': k, 'target': {'kind': 'host.run', 'agent': a}, 'input': INPUT} for k, a in (('vision', VIS), ('conf', CONF), ('text', TEXT), ('ext', EXT), ('claim', CLAIM), ('bare', BARE), ('barev', BAREV))]}), 'the app')
 want(201, call(WS, 'PUT', f'/api/v1/workspaces/us-ops/installations/v1look{R}', ALICE, {'version': '1.0.0'}), 'the installation')
 RUNS, THREADS = [], []
 
@@ -490,6 +495,63 @@ need(len(sh_i) == 2 and [bool(s.get('resumed')) for s in sh_i] == [False, True],
 need(views_of(f_i) == 2, f'file.viewed in the Workspace log for the file: {views_of(f_i)} (want 2: the first claim and the resume)')
 need(any(e.get('type') == 'CUSTOM' and e.get('name') == 'idp.host/file.delivered' for e in evs_i), 'the resumed run delivered nothing')
 ok('V1i', f'{CONF}: the run waited for dave\'s confirmation of sandbox_run with the image already shown (one image.shown, one file.viewed), and after he confirmed the resumed claim fetched it again: image.shown {{resumed: true}}, two file.viewed in the Workspace log, the file delivered')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1j
+STEP[0] = 'V1j'
+f_pdf, f_png2 = upload('doc.pdf'), upload(INT, 'internal')
+NOPE = 'no tool available to you can open it'
+
+
+def files_note(run_marker):
+    """The files note of the requests of a run: the system or developer message that begins "The user attached these files" (the double logs the bodies; V1c reads them the same way)."""
+    bs = bodies('fakemodel', run_marker)
+    need(bs, f'the double logged no request of {run_marker}')
+    notes = {m['content'] for b in bs for m in b['messages'] if m.get('role') in ('system', 'developer') and isinstance(m.get('content'), str) and 'The user attached these files' in m['content']}
+    need(len(notes) == 1, f'{len(notes)} different files notes in the requests of {run_marker} (want one)')
+    return notes.pop()
+
+
+def note_lines(note):
+    return {int(m.group(1)): m.group(0) for m in re.finditer(r'(?m)^attachment:(\d+)  .*$', note)}
+
+
+run_j, T_J = ask('bare', f'what do the attached files say? v1j{R}', [f_pdf, f_png2])
+done(run_j)
+note = files_note(f'v1j{R}')
+lines = note_lines(note)
+SUFFIX = ' (an image: the note on images says whether you can see it)'      # idp-host D230: the files note does not judge whether an image is seen
+need(set(lines) == {1, 2} and 'doc.pdf' in lines[1] and INT in lines[2], f'the files note lists {lines}')
+need(all(NOPE in l and 'open it with' not in l and 'shown to you as an image' not in l for l in lines.values()), f'a line of the note says it can be opened: {lines}')
+need(not lines[1].endswith(SUFFIX) and lines[2].endswith(SUFFIX), f'the image suffix is on the PDF line or missing from the PNG line: {lines}')
+need('do not guess' in note, f'the note does not tell the model not to guess about the PDF: {note[-200:]!r}')
+evs_j = events(run_j)
+un = custom(evs_j, 'idp.host/attachments.unopenable')
+need(len(un) == 1 and un[0].get('count') == 2 and un[0].get('refs') == ['attachment:1', 'attachment:2'], f'idp.host/attachments.unopenable: {un}')
+need(set(un[0]) <= {'refs', 'count'} and 'doc.pdf' not in json.dumps(un) and INT not in json.dumps(un), f'the event names a file or carries more than refs and count: {un}')
+run_j2, T_J2 = ask('text', f'what do the attached files say? v1k{R}', [f_pdf, f_png2])    # the same files, an agent with the sandbox tools
+done(run_j2)
+note2 = files_note(f'v1k{R}')
+lines2 = note_lines(note2)
+need(set(lines2) == {1, 2} and all('open it with' in l and 'sandbox__sandbox_import_file' in l and NOPE not in l and ', and ' not in l for l in lines2.values()), f'the files note of the agent with tools: {lines2}')
+need(lines2[2].endswith(SUFFIX) and not lines2[1].endswith(SUFFIX), f'the image suffix of the agent with tools: {lines2}')
+need('do not guess' not in note2, 'the note of an agent that can open the files tells it not to guess')
+need(not custom(events(run_j2), 'idp.host/attachments.unopenable'), 'attachments.unopenable for an agent that has a tool that opens the files')
+# a tool-less agent on a model that can see, given only an image: it is not called unopenable, because the model is shown it
+f_png3 = upload(INT, 'internal')
+run_j3, T_J3 = ask('barev', f'what is in the picture? v1m{R}', [f_png3])
+done(run_j3)
+note3 = files_note(f'v1m{R}')
+lines3 = note_lines(note3)
+need(set(lines3) == {1} and INT in lines3[1] and NOPE in lines3[1] and lines3[1].endswith(SUFFIX), f'the files line of the image for the model that can see: {lines3}')
+need('do not guess' not in note3 and 'Tell the user plainly' not in note3, f'the files note has a closing sentence although only an image is attached: {note3!r}')
+img_notes = {m['content'] for b in bodies('fakemodel', f'v1m{R}') for m in b['messages'] if m.get('role') in ('system', 'developer') and isinstance(m.get('content'), str) and 'The user attached these images' in m['content']}
+need(len(img_notes) == 1 and 'are shown to you' in next(iter(img_notes)), f'the note on images: {img_notes}')
+evs_j3 = events(run_j3)
+need(len(custom(evs_j3, 'idp.host/image.shown')) == 1 and not custom(evs_j3, 'idp.host/attachments.unopenable'), f'events of the run with the image: image.shown {len(custom(evs_j3, "idp.host/image.shown"))}, unopenable {custom(evs_j3, "idp.host/attachments.unopenable")}')
+need(answer(evs_j3).startswith('seen 1:'), f'the double saw {answer(evs_j3)!r}')
+ok('V1j', f'{BARE} (provider local, no tool) was given a PDF and a PNG: its request carries a files note that lists both ("{NOPE}"; the PNG line ends with the image suffix), tells it not to guess (the PDF), exactly one idp.host/attachments.unopenable with count 2 and the references only; '
+          f'{TEXT}, with the sandbox tools, was given the same files: "open it with sandbox__sandbox_import_file" for both, no "do not guess", no unopenable event; {BAREV} (no tool, local-vision/vision-double) was given only the PNG: the image suffix, no closing sentence, the note on images says it is shown '
+          f'(image.shown, "seen 1"), and no unopenable event')
 
 # ------------------------------------------------------------------------------------------------------------------------------- V1f
 STEP[0] = 'V1f'

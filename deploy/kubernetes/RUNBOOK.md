@@ -1082,3 +1082,15 @@ idp-cmi D83–D91，迁移 **0024**（`memory_records` 加嵌入的几列）：
 **试用环境（`idp-telos-platform-*`）** 在用 `idp-embedding:dev`（1.9.4）：要升级的话，另用 `idp-embedding:tei110` 构建（`EMBEDDING_BASE` 指向本地已有的上游 digest 镜像，镜像库复制完成之前），按上面的顺序换。
 
 **验收（这一批）：** compose，`EMBED=double`，全部路径：idp-cmi `tei` 5bbcddb，其余为 main，33 条、113 项通过，路径合计 633 秒、整个脚本 732 秒；`verify` 通过。`EMBED=double` 不构建也不用 `idp-embedding:dev`（用的是 `idp-embedding-double`），所以新的 TEI 镜像、`selftest.sh` 与新的模型身份 `qwen3-embedding-0.6b+tei1.10` 都不在这一跑里：它们由 CI 的真实嵌入（T3）与镜像自测覆盖。kind（`SANDBOX_RUNTIME_CLASS=gvisor EMBED=double bash tests/kind/full.sh`，一个自己的单节点集群 `kbt110`、Calico 与 gVisor、自己的 kubeconfig、备份与原件存储用另外的端口与容器名；先把 `fs.inotify.max_user_instances` 提到 8192，默认的 128 起不了第二个集群的节点）：22 条路径、65 项通过，路径合计 918 秒、整个脚本 1071 秒；`verify` 通过；P1b 到 P1e 是 `EMBED=double` 的 NOT_RUN。`deploy/kubernetes/full` 渲染出新的身份 `qwen3-embedding-0.6b+tei1.10`，`EMBED=double` 时 `full.sh` 的那条 `sed` 把它换成 `idp-embedding-double`（没有 TEI Pod），集群里应用的是后者；真实嵌入的 TEI 1.10.1 在 kind 里没有跑（T3）。`tests/kind/full.sh` 里换模型身份的那条 `sed` 原来写成 `…tei1.10$#model:…`：在双引号里 `$#` 会被 shell 展开成参数个数，整条 sed 报 unterminated；已去掉行尾锚点。
+
+## 升级须知（附件总是告诉模型的 BOM，2026-12-10）
+
+idp-host D226–D235，契约不变，没有迁移。运行有附件，模型就读到一条文件说明，**不管有没有工具能接收**：
+- 每个附件一行（名称、类型、大小），要么写"open it with <接收文件引用的工具>"（超过 5 个工具时加 ", and N more"），要么写"no tool available to you can open it"；只有符合工具名形状的名字才进说明，从不含票据；
+- **图片行末加 " (an image: the note on images says whether you can see it)"**：文件说明不判断图看没看得到，由按候选的图片说明说（已显示、看不到、没显示）；
+- 只有**不是图片**的附件没有工具能打开时，才在末尾写"Tell the user plainly which attachments you cannot open here, and do not guess or describe their contents."；只附了图片就没有这句；
+- 子 Agent 的运行什么也不说；运行收尾时只给交付工具，说明写"no tool available"。
+
+新事件 `idp.host/attachments.unopenable {refs, count}`：每个运行一次，没有任何工具接收文件引用时，**非图片**的附件都算，图片只有在没有给主候选显示时才算（被拒、取不到、被窗口丢掉、主模型看不了图，不管原因）；只带引用，不带名称。**监控：**这个事件多，说明成员常给没有文件工具的 agent 附文件，要么给 agent 配接收文件的工具，要么告诉成员。D235：图片在判断窗口够不够之后才取，被窗口在调用之前拒绝的一步不再白取图片。
+
+**验收：** 全部 idp-host 的路径（compose，`EMBED=double`，idp-host `att` 74b0d24，其余为 main）：25 条、93 项通过，路径合计 454 秒、整个脚本 541 秒；`verify` 通过。PATH V1j：没有工具、在 `local` 上的 agent 收到一个 PDF 和一个 PNG，两行都写"no tool available to you can open it"，PNG 行末有图片后缀，因为 PDF 而有"do not guess"，恰好一个 `attachments.unopenable`（`count: 2`，只有引用）；同样的文件给有沙箱工具的 agent，两行写"open it with sandbox__sandbox_import_file"，没有结尾句、没有这个事件；没有工具、在 `vision-double` 上的 agent 只收到 PNG：图片后缀、没有结尾句、图片说明说"shown to you"、有 `image.shown`、没有 `attachments.unopenable`。
