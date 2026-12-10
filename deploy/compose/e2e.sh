@@ -122,7 +122,7 @@ if [[ "$EMBED" == double ]]; then
   EMBED_IMAGE=idp-embedding-double:dev EMBED_MODEL=idp-embedding-double
   export IDP_EMBEDDING_IMAGE="$EMBED_IMAGE" IDP_EMBEDDING_HEALTHCMD='python -I /app/server.py --healthcheck' IDP_EMBEDDING_CPUS=1 IDP_EMBEDDING_QUERY_CPUS=1 IDP_EMBEDDING_MEMORY=256m IDP_EMBEDDING_QUERY_MEMORY=256m
 else
-  EMBED_IMAGE=idp-embedding:dev EMBED_MODEL=qwen3-embedding-0.6b
+  EMBED_IMAGE=idp-embedding:dev EMBED_MODEL=qwen3-embedding-0.6b+tei1.10   # the model identity carries the server version (RUNBOOK, TEI 1.10 upgrade): vectors of another server version are never taken for these
 fi
 MODEL="${MODEL:-fake}"
 GITHUB_APP_DIR="${GITHUB_APP_DIR:-.local/github-app}"
@@ -1749,6 +1749,12 @@ p1_embedding_start() {
   "${C[@]}" logs --tail 20 embedding; echo "FAIL: PATH P1: the embedding service did not become healthy" >&2; exit 1
 }
 p1_query_stop() { "${C[@]}" stop embedding-query >/dev/null; }
+# p1_embed_post ROLE BODYFILE: POST the file to /v1/embeddings of the documents or the query instance and print the answer (diagnostics only, path_p1.sh p1_diag). The key is read INSIDE the container from its
+# secret file: it is on no command line of this host and in no output
+p1_embed_post() {
+  local svc=embedding; [[ "$1" == query ]] && svc=embedding-query
+  "${C[@]}" exec -T "$svc" sh -c 'curl -sf --max-time 50 -H "Authorization: Bearer $(cat /run/secrets/embedding/api-key)" -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:8700/v1/embeddings' < "$2"
+}
 p1_query_start() {
   "${C[@]}" start embedding-query >/dev/null
   for _ in $(seq 1 600); do [[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${C[@]}" ps -q embedding-query)" 2>/dev/null)" == healthy ]] && return 0; sleep 2; done

@@ -60,6 +60,12 @@ jobs:
         with:
           path: .local/embedding-model
           key: embedding-model-${{ hashFiles('deploy/images/embedding/MODEL_REVISION', 'deploy/images/embedding/model.sha256') }}
+      - name: Build the embedding image and self-test it (a vector must not depend on its batch; fails on text-embeddings-inference up to 1.9.4, upstream issue 882)
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          bash deploy/images/embedding/build.sh idp-embedding:dev   # e2e.sh builds it again below: every layer is cached
+          bash deploy/images/embedding/selftest.sh idp-embedding:dev | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The paths that need real embeddings, with the real image
         env:
           EER_TEMPORAL_IMAGE: ghcr.io/idp-xyz/mirror:docker.io__temporalio__temporal__1.10.0

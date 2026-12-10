@@ -21,29 +21,69 @@ for it in json.load(sys.stdin)['package']['items']:
     if sys.argv[1] in json.dumps(it, ensure_ascii=False): print(it.get('match','?')); break
 else: print('none')" "$1"; }
 source deploy/compose/lib_p1_helpers.sh   # p1_metric and p1_metric_max (path_p2.sh uses them too, so they are in a file of their own)
-# P1_ON_FAIL names a function that p1_bad calls first (best effort, never changes the failure): (d) sets it to p1d_diag
+# P1_ON_FAIL names a function that p1_bad calls first (best effort, never changes the failure): every step from (b) on sets it to p1_diag, with P1_DIAG_STEP, P1_DIAG_DOCS (the document ids the step is about,
+# comma separated) and P1_DIAG_PARA (the question the step asks) set before it
 p1_bad() { echo "FAIL: PATH P1 $*" >&2; if [[ -n "${P1_ON_FAIL:-}" ]]; then "$P1_ON_FAIL" || true; fi; exit 1; }
 # p1_bounded SECONDS COMMAND...: run COMMAND (a function or a program) and stop waiting for it after SECONDS
 p1_bounded() { local secs="$1" pid w rc; shift; "$@" & pid=$!; ( sleep "$secs"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 & w=$!; wait "$pid" 2>/dev/null; rc=$?; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; return "$rc"; }
-# p1d_diag: what the next person needs when (d) fails (the vector of a document uploaded while the service is up never came): the document's chunk rows and projection events, and the CMI's embedding metrics, appended to diag/p1d.txt (uploaded by the workflows)
-p1d_diag() {
+# p1_diag: what the next person needs when (b) to (e) fail, appended to diag/p1.txt (uploaded by the workflows; the compose failure_diag redacts the service logs, this file holds no key: the key is read inside
+# the embedding container by p1_embed_post, never here, and every command has a time limit). For the chunks of the step's documents (at most 8):
+#   has_vector, embedding_model, when the document and its projection event were written; cosine of the STORED vector to a fresh embedding of the chunk's index_text from the documents instance (about 1.0 when the
+#   stored vector is the vector of its own text; far below 1 is what a vector computed in a wrong batch looks like, TEI up to 1.9.4); cosine of the stored vector to the vector of the step's question from the query
+#   instance; then the full resolve (items with score and match, omitted.lowSimilarity) and idp_cmi_query_endpoint_state and the embedding counters
+p1_diag() {
   mkdir -p diag 2>/dev/null || return 0
+  local docs="${P1_DIAG_DOCS:-}" para="${P1_DIAG_PARA:-}" idl d w
+  idl="'$(echo "${docs:-00000000-0000-0000-0000-000000000000}" | sed "s/[^0-9a-f,-]//g; s/,/','/g")'"
+  w="$(mktemp -d "diag/.p1diag.XXXXXX" 2>/dev/null)" || return 0
   {
-    echo "=== P1d diagnostics $(date -u +%FT%TZ) document=${DOC_D:-unknown} ==="
-    echo "--- chunk rows (seq | has_vector | embed_attempts | embed_retry_at | embed_error)"
-    p1_bounded 20 p1_sql "SELECT seq, embedding IS NOT NULL, embed_attempts, embed_retry_at, left(coalesce(embed_error, ''), 200) FROM knowledge_chunks WHERE document_id = '${DOC_D:-00000000-0000-0000-0000-000000000000}' ORDER BY seq" 2>&1
-    echo "--- projection_events of the document (id | kind | seq | version | action | attempts | created_at | processed_at | claimed_until)"
-    p1_bounded 20 p1_sql "SELECT id, kind, seq, version, action, attempts, created_at, processed_at, claimed_until FROM projection_events WHERE object_id = '${DOC_D:-00000000-0000-0000-0000-000000000000}' ORDER BY id" 2>&1
-    echo "--- projection_events not processed (all tenants), memory records and chunks without a vector"
+    echo "=== P1 diagnostics step=${P1_DIAG_STEP:-?} $(date -u +%FT%TZ) documents=$docs question=$para ==="
+    echo "--- chunk rows (document | seq | has_vector | embedding_model | embed_attempts | embed_retry_at | embed_error | document created_at)"
+    p1_bounded 20 p1_sql "SELECT c.document_id, c.seq, c.embedding IS NOT NULL, coalesce(c.embedding_model, ''), c.embed_attempts, c.embed_retry_at, left(coalesce(c.embed_error, ''), 200), d.created_at FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id WHERE c.document_id IN ($idl) ORDER BY c.document_id, c.seq" 2>&1
+    echo "--- projection_events of the documents (id | kind | seq | version | action | attempts | created_at | processed_at | claimed_until)"
+    p1_bounded 20 p1_sql "SELECT id, kind, seq, version, action, attempts, created_at, processed_at, claimed_until FROM projection_events WHERE object_id IN ($idl) ORDER BY id" 2>&1
+    echo "--- not processed projection events (all tenants), active memory records and chunks without a vector"
     p1_bounded 20 p1_sql "SELECT (SELECT count(*) FROM projection_events WHERE processed_at IS NULL), (SELECT count(*) FROM memory_records WHERE embedding IS NULL AND status = 'active'), (SELECT count(*) FROM knowledge_chunks WHERE embedding IS NULL)" 2>&1
+    echo "--- the question's vector (query instance), kept for the cosines"
+    python3 -c 'import json,sys; print(json.dumps({"input":[sys.argv[1]],"model":"m"}))' "$para" > "$w/para.body" 2>/dev/null
+    p1_bounded 60 p1_embed_post query "$w/para.body" > "$w/para.json" 2>"$w/para.err" || echo "(the query instance gave no vector: $(head -c 200 "$w/para.err"))"
+    echo "--- the stored vector against a fresh embedding of the chunk's index_text (documents instance), and against the question's vector (cosine; seq | has_vector | to_fresh | to_question)"
+    p1_bounded 30 p1_sql "SELECT json_build_object('doc', c.document_id, 'seq', c.seq, 'text', c.index_text, 'vec', c.embedding)::text FROM knowledge_chunks c WHERE c.document_id IN ($idl) ORDER BY c.document_id, c.seq LIMIT 8" > "$w/rows.jsonl" 2>/dev/null
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
+      printf '%s' "$line" > "$w/row.json"
+      python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps({"input":[r["text"]],"model":"m"}))' "$w/row.json" > "$w/fresh.body" 2>/dev/null
+      p1_bounded 60 p1_embed_post documents "$w/fresh.body" > "$w/fresh.json" 2>"$w/fresh.err" || : > "$w/fresh.json"
+      python3 -c '
+import json, math, sys
+def cos(a, b):
+    na, nb = math.sqrt(sum(x*x for x in a)), math.sqrt(sum(x*x for x in b))
+    return sum(x*y for x, y in zip(a, b)) / (na*nb) if na and nb and len(a) == len(b) else None
+def vec(path):
+    try: return json.load(open(path))["data"][0]["embedding"]
+    except Exception: return None
+r = json.load(open(sys.argv[1])); st = r.get("vec")
+f, q = vec(sys.argv[2]), vec(sys.argv[3])
+fmt = lambda c: "n/a" if c is None else "%.4f" % c
+print("%s/%s | %s | %s | %s" % (r["doc"][:8], r["seq"], st is not None, fmt(cos(st, f)) if st and f else "n/a", fmt(cos(st, q)) if st and q else "n/a"))' "$w/row.json" "$w/fresh.json" "$w/para.json" 2>&1
+    done < "$w/rows.jsonl"
+    echo "--- the full resolve of the question (carol): items (score | match | text start), omitted"
+    p1_bounded 30 p1_diag_resolve "$para" 2>&1
     echo "--- CMI metrics"
-    local m; m="$(mktemp 2>/dev/null)" || m=diag/.p1d-metrics.$$   # a file, not a pipe: a metrics command that hangs leaves nothing open for grep to wait on
-    p1_bounded 20 p1_metrics > "$m" 2>&1
-    grep -E '^(idp_cmi_embed_failures_total|idp_cmi_embedding_requests_total|idp_cmi_embedding_last_success_timestamp_seconds|idp_cmi_query_endpoint_state|idp_cmi_projection_pending)[ {]' "$m"
-    rm -f "$m"
+    p1_bounded 20 p1_metrics > "$w/metrics" 2>&1
+    grep -E '^(idp_cmi_embed_failures_total|idp_cmi_embed_probe_failures_total|idp_cmi_embedding_requests_total|idp_cmi_embedding_last_success_timestamp_seconds|idp_cmi_query_endpoint_state|idp_cmi_projection_pending)[ {]' "$w/metrics"
     echo "--- now: $(date +%s)"
-  } >> diag/p1d.txt 2>&1 || true
+  } >> diag/p1.txt 2>&1 || true
+  rm -rf "$w"
 }
+# p1_diag_resolve QUESTION: the resolve as the step makes it, in full (a subshell: a refused call must not end the diagnostics)
+p1_diag_resolve() ( call 200 POST "$CMI/v1/context/resolve" "$CAROL" "$(q1 "$1")" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)["package"]
+for it in p.get("items", []):
+    print("%s | %s | %s" % (it.get("score"), it.get("match", "?"), json.dumps(it, ensure_ascii=False)[:160]))
+print("omitted: %s" % json.dumps(p.get("omitted") or {}, sort_keys=True))
+print("omitted.lowSimilarity: %s" % (p.get("omitted") or {}).get("lowSimilarity", 0))' )
 
 p1_wait() { local what="$1" want="$2" w="$3" q="$4" secs="$5" got="" t0; t0=$(date +%s)   # poll a resolve until the item has one of the wanted matches (words), for secs seconds
   while :; do got="$(p1_match "$w" "$q")"; [[ " $want " == *" $got "* ]] && { P1_WAITED=$(( $(date +%s) - t0 )); return 0; }; (( $(date +%s) - t0 > secs )) && p1_bad "$what: after $secs s the match is '$got', want $want"; sleep 3; done; }
@@ -85,6 +125,7 @@ for id in P1b P1c P1d P1e; do path_needs_real "$id" || true; done
 else
 # (b) the service returns: the pending chunks get vectors through backfill, and the paraphrase now finds the document with match semantic
 p1_embedding_start
+P1_ON_FAIL=p1_diag; P1_DIAG_STEP=b; P1_DIAG_DOCS="$DOC_A,$DOC_B"; P1_DIAG_PARA="$P1_PARA"
 p1_wait "(b) the paraphrase after the service returned" semantic "$W_RET" "$P1_PARA" 300
 P1_B_WAIT=$P1_WAITED
 for _ in $(seq 1 20); do LS1="$(p1_metric_max idp_cmi_embedding_last_success_timestamp_seconds role=documents)"; awk -v a="$LS1" -v b="$LS0" 'BEGIN{exit !(a>b)}' && break; sleep 3; done   # the newest success of any replica, polled for up to a minute
@@ -95,12 +136,13 @@ LEFT="$(p1_sql "SELECT count(*) FROM knowledge_chunks WHERE document_id IN ('$DO
 echo "PASS: PATH P1b — the service back: the chunks uploaded while it was down got their vectors through backfill ($P1_B_WAIT s after the start, none left without), and the paraphrase '$P1_PARA', which shares no content word with the document, finds it with match semantic"
 
 # (c) a Chinese question finds the English document
+P1_DIAG_STEP=c; P1_DIAG_DOCS="$DOC_A"; P1_DIAG_PARA="我不想要了，收到后多少天之内可以退还并拿回钱款"
 p1_wait "(c) a Chinese question" semantic "$W_RET" "我不想要了，收到后多少天之内可以退还并拿回钱款" 60
 echo "PASS: PATH P1c — a Chinese question ('我不想要了，收到后多少天之内可以退还并拿回钱款') finds the English returns document with match semantic"
 
 # (d) a document uploaded while the service is up gets its vector through the projection (the outbox, D26), and the HNSW index is the one the query uses (D38)
-P1_ON_FAIL=p1d_diag
 DOC_D="$(p1_up pickup "Pickup counter. $W_PICK is the marker of this note. The hatch where parcels are collected opens at six in the morning and closes at noon.")"
+P1_DIAG_STEP=d; P1_DIAG_DOCS="$DOC_D"; P1_DIAG_PARA="$P1_PARA_D"
 p1_wait "(d) a document uploaded while the service is up" "semantic both" "$W_PICK" "$P1_PARA_D" 120
 P1_D_WAIT=$P1_WAITED
 BOTH="$(p1_match "$W_PICK" "$W_PICK hatch collected morning")"
@@ -109,8 +151,8 @@ HNSW="$(p1_sql "SELECT count(*) FROM pg_indexes WHERE tablename = 'knowledge_chu
 [[ "$BOTH" == both || "$BOTH" == lexical || "$BOTH" == semantic ]] || p1_bad "(d): a query that shares the marker finds '$BOTH'"
 echo "PASS: PATH P1d — a document uploaded while the service is up is found by a paraphrase with a vector match (semantic, or both when a word of the question is also in the text) $P1_D_WAIT s after the upload (projection); the query that shares its marker word is '$BOTH'; the database has $HNSW HNSW index(es) on knowledge_chunks (D38)"
 
-P1_ON_FAIL=
 # (e) the query instance stopped: a resolve still answers (from words alone), the failure is counted under role query, and with the instance back the paraphrase is semantic again (D59)
+P1_DIAG_STEP=e; P1_DIAG_DOCS="$DOC_A"; P1_DIAG_PARA="$P1_PARA"
 QF0="$(p1_metric idp_cmi_embed_failures_total kind=unavailable role=query)"
 p1_query_stop
 M_E="$(p1_match "$W_RET" "$W_RET fourteen days unwanted purchase")"
@@ -123,5 +165,6 @@ p1_query_start
 p1_wait "(e) the paraphrase after the query instance returned" semantic "$W_RET" "$P1_PARA" 120
 P1_E_WAIT=$P1_WAITED
 [[ "$(p1_metric idp_cmi_query_endpoint_state state=ok)" -ge 1 ]] || p1_bad "(e): the query endpoint's state is not ok after the instance returned"
+P1_ON_FAIL=
 echo "PASS: PATH P1e — the query instance stopped: a resolve still answers, lexically (the shared-word query is $M_E, the paraphrase finds nothing), idp_cmi_embed_failures_total{kind=unavailable,role=query} grew from $QF0 to $QF1; with it back the paraphrase is semantic again after $P1_E_WAIT s and idp_cmi_query_endpoint_state is ok"
 fi

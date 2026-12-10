@@ -96,7 +96,8 @@ patches:
           cmi.yaml: |
             embedding:
               baseUrl: http://idp-embedding.idp-embedding.svc.cluster.local:8700/v1
-              model: qwen3-embedding-0.6b
+              # model: the identity of the stored vectors, the model AND the server version (text-embeddings-inference 1.10.1); it changes with the server (RUNBOOK, "TEI 1.10")
+              model: qwen3-embedding-0.6b+tei1.10
               apiKeyFile: /etc/idp/embedding/api-key
               queryPrefix: "Instruct: Given a user question, retrieve the passages that answer it\nQuery: "
               floor: 0.40

@@ -106,7 +106,7 @@ if [[ "$EMBED" == double ]]; then
   # deploy/images/embedding-double in place of the two text-embeddings-inference instances: no 1.2 GB image, no model in memory (the two pods asked 5.5 GiB and could use 7)
   EMBED_IMAGE=idp-embedding-double:dev EMBED_MODEL=idp-embedding-double
 else
-  EMBED_IMAGE=idp-embedding:dev EMBED_MODEL=qwen3-embedding-0.6b
+  EMBED_IMAGE=idp-embedding:dev EMBED_MODEL=qwen3-embedding-0.6b+tei1.10   # see deploy/compose/e2e.sh
 fi
 PFPIDS=()
 # a port-forward that survives its pod being replaced (a rolling restart): re-established until the script ends
@@ -436,7 +436,7 @@ fi
 if go run sigs.k8s.io/kustomize/kustomize/v5@v5.7.1 build "$L/overlay" > "$L/platform.yaml" 2>"$L/kustomize.err"; then :; else
   kubectl kustomize "$L/overlay" > "$L/platform.yaml" || { cat "$L/kustomize.err" >&2; echo "BLOCKED: kustomize" >&2; exit 2; }
 fi
-sed -i "s#203.0.113.40#$BACKUP_GW#g; s#19510#$KB_PORT#g; s#203.0.113.99#$APIIP#g; s#__SYSTEM_TENANT__#$SYSTEM_TENANT#g; s#__SYSTEM_SUBJECT__#$SYSTEM_SUBJECT#g; s#model: qwen3-embedding-0.6b#model: $EMBED_MODEL#g" "$L/platform.yaml"
+sed -i "s#203.0.113.40#$BACKUP_GW#g; s#19510#$KB_PORT#g; s#203.0.113.99#$APIIP#g; s#__SYSTEM_TENANT__#$SYSTEM_TENANT#g; s#__SYSTEM_SUBJECT__#$SYSTEM_SUBJECT#g; s#model: qwen3-embedding-0.6b+tei1.10#model: $EMBED_MODEL#g" "$L/platform.yaml"
 if [[ "$MODEL" == live ]]; then
   # the HOST's provider is the host's model through the forwarder, and the HOST's namespace may reach that address
   python3 - "$L/platform.yaml" "$MODEL_BASE" "$KIND_GW" "$LIVE_MODEL" <<'PY'
@@ -1698,6 +1698,11 @@ p1_embedding_stop() { kubectl -n idp-embedding scale deploy/idp-embedding --repl
 p1_embedding_start() { kubectl -n idp-embedding scale deploy/idp-embedding --replicas=1 >/dev/null; kubectl -n idp-embedding rollout status deploy/idp-embedding --timeout=600s >/dev/null || { kubectl -n idp-embedding describe pod | tail -12 >&2; echo "FAIL: PATH P1: the embedding service did not become ready" >&2; exit 1; }; }
 p1_query_stop() { kubectl -n idp-embedding scale deploy/idp-embedding-query --replicas=0 >/dev/null; kubectl -n idp-embedding wait --for=delete pod -l app.kubernetes.io/name=idp-embedding-query --timeout=120s >/dev/null; }
 p1_query_start() { kubectl -n idp-embedding scale deploy/idp-embedding-query --replicas=1 >/dev/null; kubectl -n idp-embedding rollout status deploy/idp-embedding-query --timeout=600s >/dev/null || { kubectl -n idp-embedding describe pod | tail -12 >&2; echo "FAIL: PATH P1: the query embedding service did not become ready" >&2; exit 1; }; }
+# p1_embed_post ROLE BODYFILE: POST the file to /v1/embeddings of the documents or the query instance and print the answer (diagnostics only, path_p1.sh p1_diag); the key is read inside the pod from its secret mount
+p1_embed_post() {
+  local d=idp-embedding; [[ "$1" == query ]] && d=idp-embedding-query
+  kubectl -n idp-embedding exec -i "deploy/$d" -- sh -c 'curl -sf --max-time 50 -H "Authorization: Bearer $(cat /run/secrets/embedding/api-key)" -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:8700/v1/embeddings' < "$2"
+}
 source deploy/compose/path_p1.sh
 path_end P1; else path_skip P1; fi
 

@@ -179,10 +179,6 @@ images:
     tag: "0.76.2"
     target: ghcr.io/idp-xyz/mirror:ghcr.io__aquasecurity__trivy__0.76.2
   # the embedding service of the platform (deploy/images/embedding, knowledge-base plan KB2): Hugging Face text-embeddings-inference, the CPU build
-  - source: ghcr.io/huggingface/text-embeddings-inference@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d
-    tag: "cpu-1.9.4"
-    target: ghcr.io/idp-xyz/mirror:ghcr.io__huggingface__text-embeddings-inference__cpu-1.9.4
-  # text-embeddings-inference cpu-1.10.1: fixes the Qwen3 causal mask for equal-length batches (upstream #882, PR #883); the image moves to it in the next change, then 1.9.4 goes
   - source: ghcr.io/huggingface/text-embeddings-inference@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f
     tag: "cpu-1.10.1"
     target: ghcr.io/idp-xyz/mirror:ghcr.io__huggingface__text-embeddings-inference__cpu-1.10.1

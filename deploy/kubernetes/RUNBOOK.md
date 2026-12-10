@@ -1048,3 +1048,37 @@ idp-cmi D83–D91，迁移 **0024**（`memory_records` 加嵌入的几列）：
 同以往的迁移：先停 CMI 再迁移，升级后启动。
 
 **验收失败时的诊断**（`deploy/compose/e2e.sh`，只用于测试栈）：路径失败时，在 `down -v` 之前把 `cmi`、`embedding`、`embedding-query`、`sandbox-ingest` 的最后 5000 行日志、各容器的状态（名称、状态、是否 OOM、退出码、启动时间、健康）和内存写进 `diag/`（工作流上传；`.gitignore` 已覆盖）。日志先经 `diag_redact`：本次运行生成的密钥和令牌（`*.key`、`*.secret`、`*.token` 等文件里的每一行）、`api_key: Some("…")`、`Authorization`、Bearer、JWT 和 `token=` 一类的参数都换成 `REDACTED`。`KEEP=1` 时不写。嵌入镜像的 `start.sh`（真实嵌入）也把 TEI 的输出过同样的过滤，并拒绝空密钥；`EMBED=double` 不用这个镜像，所以 `start.sh` 只在 T3（CI 的真实嵌入）里跑到。
+
+## 升级须知（嵌入服务升到 text-embeddings-inference 1.10.1：1.9.4 算错向量，2026-12-09）
+
+**缺陷。** TEI 1.9.4 的 Qwen3 后端（上游 issue 882，PR 883 在 1.10.0 修复）在一批里有一条以上序列、又不需要填充时，不建注意力偏置、跳过因果掩码，向量是错的（自检里批内向量与单发向量的余弦只有 0.02 到 0.22）。CPU 后端把 `max_batch_requests` 固定为 4，等长的块很常见，所以**生产里已存的向量也可能是错的，不只是验收**。`deploy/images/embedding` 的底座改为 `cpu-1.10.1`（镜像库条目的 digest `sha256:65757d88…`，Apache-2.0，上游 2026-12-02 构建，修订 e5bae877）；1.10.1 同时在启动日志里隐去 `api_key`（`start.sh` 的过滤仍保留，作纵深防御）。
+
+**从 1.9.4 到 1.10.1 的发行说明查过的几项**（1.9.x 没有 1.9.4 之后的版本）：
+- 破坏性改动两条，对平台都没有影响：HTTP 部署若把 `--prometheus-port` 设成与 API 不同的端口，指标只在那个端口上（平台本来就是 API 8700、指标 9700）；声明 `multi_label_classification` 的分类模型改回独立 sigmoid（我们只用嵌入）。
+- 没有改：`--max-batch-tokens`、`--max-client-batch-size`、`--auto-truncate`（默认 true 从 1.9.0 起）、`/v1/embeddings`、`/health`、指标名。`--help` 里这些旗标都在。基础系统仍是 Debian 12、bash 5.2、curl 在，`start.sh` 不用改，只改了注释。
+- 新增（用不到）：HTTP 路由前缀、OTLP 导出、JSON 日志里的 trace id；`te_queue_size` 的计数改为"请求留在队列里直到批发出"。
+- 镜像漏洞扫描（trivy 0.76.2，库为 2026-11-10 的）：`idp-embedding:tei110` 0 条 HIGH/CRITICAL 有修复，旧的 1.9.4 镜像 17 条。库已 29 天，发行前要在能联网的机器上更新库再扫一次。
+
+**怎么发现这个问题：自检。** `bash deploy/images/embedding/selftest.sh IMAGE` 起容器（`--network none`、只读根、一次性密钥文件，用 `docker exec curl` 请求），发 (a) 4 条相同输入的一个请求，加同一条文本单发；(b) 4 条不同但词元数完全相同的输入（用服务器自己的 `/tokenize` 找）的一个请求，加每条单发；批内每个向量与单发向量的余弦须 ≥ 0.999。1.9.4 上红（(a) 0.1787，(b) 0.0165 到 0.2234），1.10.1 上绿（全部 1.000000）。`acceptance-real-embeddings.yml` 在 e2e 之前构建镜像并跑它。
+
+**已存的向量：靠模型身份重嵌。** idp-cmi 把向量与 `embedding.model`（嵌入器的 `Model()`，加文档前缀的短标记）一起存进 `embedding_model`；向量检索只用 `embedding_model = 当前身份` 的行（`knowledge.go`、`memory.go`），回填挑 `embedding IS NULL OR embedding_model IS DISTINCT FROM 当前身份` 的行（D11）。所以**换身份不用改 CMI 代码**：平台配置里把 `embedding.model` 从 `qwen3-embedding-0.6b` 改为 **`qwen3-embedding-0.6b+tei1.10`**（compose 由 `e2e.sh` 写，kind 在 `deploy/kubernetes/full/kustomization.yaml` 的 `idp-cmi-config`；TEI 会忽略请求里的 `model`）。探测参照向量 `embedding_probe_references` 的键是（模型身份，探测文本摘要），新身份第一次探测时由文档实例重新记下，查询实例照常与它比；查询守卫的 `ModelName` 就是文档端的身份。旧身份的行留在库里，但没有任何检索用它们，被回填逐行换成新身份。
+
+**升级顺序（顺序错了会把错向量标成新身份）：**
+1. 构建并发布新 `idp-embedding`（BOM 带新镜像）；先合并镜像库条目（`mirror.yml` 把 TEI 1.10.1 复制到 `ghcr.io/idp-xyz/mirror`），再合并用到它的改动；
+2. **先**把两个嵌入实例（文档、查询）换成新镜像，等健康，对新镜像跑一次 `selftest.sh`（kind 里可以 `kubectl exec` 看 `/health`，自检在 CI 里跑）。这一步和下一步之间新写入的行带旧身份，下一步之后照样会被重嵌，无害；
+3. **再**发 CMI 的新配置（身份 `qwen3-embedding-0.6b+tei1.10`），滚动更新；**不要反过来**：新身份配在旧 TEI 上，回填会把 1.9.4 算的错向量标成新身份，没有任何东西再会重嵌它们；
+4. 滚动期间不要让旧配置与新配置的 CMI 副本长时间并存：旧副本看到新身份的行会按旧身份重嵌回去（来回改写，直到旧副本退出）。
+
+**重嵌要多久：** 回填每 30 秒一轮、每轮至多 `BackfillLimit` 行，快过 CPU 能给的速度，所以由嵌入服务的吞吐定：4 CPU 的文档实例每秒 0.24 到 0.37 块（上面"嵌入服务的吞吐"一行），约 **1,000 块 45 到 70 分钟，10,000 块约 8 到 11 小时**（摄入同时进行会更慢，二者共用文档实例）；记忆记录同样算一行。idp-cmi D93 起回填不再碰仍有未处理投影事件的新行（投影会做），新行不再被嵌两次。
+
+**成员这段时间看到什么：** 没有当前身份向量的行只走词面检索（`match: lexical`）；它们被回填换成新身份前，不用词的改述问法找不到它们（和嵌入服务停着时一样，D58）；已重嵌的行恢复 `semantic`/`both`。**不会混用**：向量检索只取 `embedding_model` 等于当前身份的行，旧向量不参与，也不会有新旧向量被放在一起比相似度。解析不会失败，`projectionLag` 不变（它只看投影事件）。
+
+**怎么验证：**
+- 剩余行数（接近 0 即完成；`NEW` 换成新身份）：`SELECT (SELECT count(*) FROM memory_records WHERE status = 'active' AND (embedding IS NULL OR embedding_model IS DISTINCT FROM 'NEW')) + (SELECT count(*) FROM knowledge_chunks WHERE embedding IS NULL OR embedding_model IS DISTINCT FROM 'NEW');`（被记为永久失败的行也会数进去：`embed_error IS NOT NULL` 的是文本本身被拒，不是没重嵌）；
+- 指标：`idp_cmi_embedding_last_success_timestamp_seconds{role="documents"}` 在走；`idp_cmi_embed_failures_total` 与 `idp_cmi_embed_probe_failures_total` 不涨；`idp_cmi_query_endpoint_state{state="ok"}` 为 1；
+- 数一数 `SELECT embedding_model, count(*) FROM knowledge_chunks GROUP BY 1`：旧身份的数字单调下降到 0；
+- 抽查：用一个不与文档共享词的改述问一次 resolve，`match` 为 `semantic`（PATH P1b 到 P1e 做的就是这件事，失败时 `diag/p1.txt` 有存下的向量对新算向量的余弦、对改述向量的余弦、完整的 resolve 和端点状态）。
+
+**试用环境（`idp-telos-platform-*`）** 在用 `idp-embedding:dev`（1.9.4）：要升级的话，另用 `idp-embedding:tei110` 构建（`EMBEDDING_BASE` 指向本地已有的上游 digest 镜像，镜像库复制完成之前），按上面的顺序换。
+
+**验收（这一批）：** compose，`EMBED=double`，全部路径：idp-cmi `tei` 5bbcddb，其余为 main，33 条、113 项通过，路径合计 633 秒、整个脚本 732 秒；`verify` 通过。`EMBED=double` 不构建也不用 `idp-embedding:dev`（用的是 `idp-embedding-double`），所以新的 TEI 镜像、`selftest.sh` 与新的模型身份 `qwen3-embedding-0.6b+tei1.10` 都不在这一跑里：它们由 CI 的真实嵌入（T3）与镜像自测覆盖。kind（`SANDBOX_RUNTIME_CLASS=gvisor EMBED=double bash tests/kind/full.sh`，一个自己的单节点集群 `kbt110`、Calico 与 gVisor、自己的 kubeconfig、备份与原件存储用另外的端口与容器名；先把 `fs.inotify.max_user_instances` 提到 8192，默认的 128 起不了第二个集群的节点）：22 条路径、65 项通过，路径合计 918 秒、整个脚本 1071 秒；`verify` 通过；P1b 到 P1e 是 `EMBED=double` 的 NOT_RUN。`deploy/kubernetes/full` 渲染出新的身份 `qwen3-embedding-0.6b+tei1.10`，`EMBED=double` 时 `full.sh` 的那条 `sed` 把它换成 `idp-embedding-double`（没有 TEI Pod），集群里应用的是后者；真实嵌入的 TEI 1.10.1 在 kind 里没有跑（T3）。`tests/kind/full.sh` 里换模型身份的那条 `sed` 原来写成 `…tei1.10$#model:…`：在双引号里 `$#` 会被 shell 展开成参数个数，整条 sed 报 unterminated；已去掉行尾锚点。

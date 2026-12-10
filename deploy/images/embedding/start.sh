@@ -3,9 +3,10 @@
 # The settings are the ones idp-cmi's evaluation measured (tests/eval/embedding-server.sh): batches of up to 64 texts, 4096 tokens per batch. The instance that only embeds
 # questions (idp-cmi embedding.query) takes smaller ones: IDP_EMBEDDING_MAX_BATCH_TOKENS and IDP_EMBEDDING_MAX_CLIENT_BATCH. The warm-up pass runs a full batch, so the
 # batch size sets the warm-up time and the peak memory; a text longer than the batch's tokens is refused (413).
-# The key does not reach the log: text-embeddings-inference 1.9.4 prints its arguments at startup, `api_key: Some("...")` included (1.10.1 redacts it, upstream; there
-# is no option in 1.9.4 to turn it off). Until the pinned version is raised, TEI runs as a child of this script with its stdout and stderr through `redact` (the key itself, `api_key: Some("...")`
-# and bearer tokens; NOT the JSON-escaped form that `--json-output` would print: the platform never passes it, and it must not be passed with a key that contains `"` or `\`), SIGTERM and SIGINT are passed on to it, and its exit status is this script's. bash, not sh, for the process substitutions (the base image has it).
+# The key does not reach the log: text-embeddings-inference up to 1.9.4 printed its arguments at startup, `api_key: Some("...")` included (1.10.0 redacts it, upstream:
+# "Redact --api-key in the startup log"; the image is on 1.10.1 now). The filter stays as defence in depth: a later version, a changed flag or another log line could print
+# the key again, and the check costs nothing. TEI runs as a child of this script with its stdout and stderr through `redact` (the key itself, `api_key: Some("...")`
+# and bearer tokens; NOT the JSON-escaped form that `--json-output` would print: the platform never passes it, and it must not be passed with a key that contains `"` or `\`), SIGTERM and SIGINT are passed on to it, and its exit status is this script's. bash, not sh, for the process substitutions (the base image has it: Debian 12, bash 5.2).
 set -eu
 keyfile="${EMBEDDING_API_KEY_FILE:-/run/secrets/embedding/api-key}"
 [ -s "$keyfile" ] || { echo "idp-embedding: no API key in $keyfile (EMBEDDING_API_KEY_FILE)" >&2; exit 2; }

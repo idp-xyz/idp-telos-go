@@ -55,6 +55,12 @@ that moved a component whose own manifests changed (idp-sandbox, idp-browser, id
 nightly. `PATHS` and `EMBED` work as in compose (kind has its own order, `kindOrder` in the manifest; `EMBED=double` starts no text-embeddings-inference pod). Use a cluster of your own for it if
 another one is in use (`KIND_CLUSTER`, `KIND_BACKUP_TARGET`, `KIND_BACKUP_PORT`, `KIND_KB_S3_NAME`, `KIND_KB_S3_PORT`), and never run compose and kind at the same time on one machine.
 
+A second kind cluster on one machine needs higher inotify limits. Every kind node (systemd, kubelet, containerd and each pod's processes) opens inotify instances against the host's
+per-user limit, and the default `fs.inotify.max_user_instances=128` is used up by one running cluster: the second one then fails at "Preparing nodes". Raise it once, as root,
+and keep it across restarts (a WSL host with systemd applies `/etc/sysctl.d/` at boot; from Windows, `wsl -u root sh -c '…'` needs no password):
+`printf 'fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n' > /etc/sysctl.d/60-inotify.conf && sysctl --system`.
+Never raise it from inside another cluster's node container, and never with a privileged container an agent starts on its own.
+
 Do not wait on real embeddings in any other tier. A path that needs them belongs in T3.
 
 ## The embedding double
