@@ -536,6 +536,36 @@ need(set(lines2) == {1, 2} and all('open it with' in l and 'sandbox__sandbox_imp
 need(lines2[2].endswith(SUFFIX) and not lines2[1].endswith(SUFFIX), f'the image suffix of the agent with tools: {lines2}')
 need('do not guess' not in note2, 'the note of an agent that can open the files tells it not to guess')
 need(not custom(events(run_j2), 'idp.host/attachments.unopenable'), 'attachments.unopenable for an agent that has a tool that opens the files')
+# what the Workspace shows when the conversation is opened again (idp-workspace D41): the files each run was sent and the positions the assistant could not open, from the run_files it recorded and the follower marked
+WANT_FILES = [(1, 'doc.pdf', 'application/pdf'), (2, INT, 'image/png')]
+
+
+def thread_entry(token, th, run, until, limit=90):
+    """The entry of a run in the thread's runs listing (GET /v1/workspaces/us-ops/threads/{th}/runs); waits until until(entry) holds: the follower marks the positions in the background."""
+    t0 = time.time()
+    while True:
+        js = want(200, call(WS, 'GET', f'/v1/workspaces/us-ops/threads/{th}/runs', token), f'the runs of thread {th}')
+        mine = [e for e in js.get('runs') or [] if e.get('runId') == run or e.get('id') == run]
+        if len(mine) == 1 and until(mine[0]):
+            return mine[0]
+        need(time.time() - t0 < limit, f'the thread {th} lists {len(mine)} entries of run {run} and not what is expected after {limit} s: {json.dumps(mine)[:400]}')
+        time.sleep(1)
+
+
+def shown_files(e):
+    need(all(set(a) <= {'position', 'name', 'mediaType', 'withheld'} and not a.get('withheld') for a in e.get('attachments') or []), f'an attachment entry has more than position, name and mediaType (or is withheld): {e.get("attachments")}')
+    return [(a['position'], a['name'], a['mediaType']) for a in e.get('attachments') or []]
+
+
+e_j = thread_entry(DAVE, T_J, run_j, lambda e: e.get('unopenable') == [1, 2])
+need(shown_files(e_j) == WANT_FILES, f'the thread lists the files of the tool-less run as {e_j.get("attachments")}')
+e_j2 = thread_entry(DAVE, T_J2, run_j2, lambda e: bool(e.get('attachments')))
+need(shown_files(e_j2) == WANT_FILES and not e_j2.get('unopenable'), f'the thread lists the run of the agent with tools as {e_j2.get("attachments")}, unopenable {e_j2.get("unopenable")}')
+for who, tok in (('alice (the administrator)', ALICE),):    # another member, the owner of nothing here: 404, whatever the reason
+    st, _ = call(WS, 'GET', f'/v1/workspaces/us-ops/threads/{T_J}/runs', tok)
+    need(st == 404, f'{who} listing the runs of dave\'s thread: HTTP {st} (want 404)')
+rows_j = int(sql('idp_workspace', f"SELECT count(*) FROM run_files WHERE run IN ('{run_j}', '{run_j2}')"))
+need(rows_j == 4, f'{rows_j} run_files rows for the two runs (want 4: two files each)')
 # a tool-less agent on a model that can see, given only an image: it is not called unopenable, because the model is shown it
 f_png3 = upload(INT, 'internal')
 run_j3, T_J3 = ask('barev', f'what is in the picture? v1m{R}', [f_png3])
@@ -549,7 +579,7 @@ need(len(img_notes) == 1 and 'are shown to you' in next(iter(img_notes)), f'the 
 evs_j3 = events(run_j3)
 need(len(custom(evs_j3, 'idp.host/image.shown')) == 1 and not custom(evs_j3, 'idp.host/attachments.unopenable'), f'events of the run with the image: image.shown {len(custom(evs_j3, "idp.host/image.shown"))}, unopenable {custom(evs_j3, "idp.host/attachments.unopenable")}')
 need(answer(evs_j3).startswith('seen 1:'), f'the double saw {answer(evs_j3)!r}')
-ok('V1j', f'{BARE} (provider local, no tool) was given a PDF and a PNG: its request carries a files note that lists both ("{NOPE}"; the PNG line ends with the image suffix), tells it not to guess (the PDF), exactly one idp.host/attachments.unopenable with count 2 and the references only; '
+V1J_TEXT = (f'{BARE} (provider local, no tool) was given a PDF and a PNG: its request carries a files note that lists both ("{NOPE}"; the PNG line ends with the image suffix), tells it not to guess (the PDF), exactly one idp.host/attachments.unopenable with count 2 and the references only; '
           f'{TEXT}, with the sandbox tools, was given the same files: "open it with sandbox__sandbox_import_file" for both, no "do not guess", no unopenable event; {BAREV} (no tool, local-vision/vision-double) was given only the PNG: the image suffix, no closing sentence, the note on images says it is shown '
           f'(image.shown, "seen 1"), and no unopenable event')
 
@@ -601,3 +631,18 @@ for k, v in all_received.items():
     need(AUTHOR.encode() not in v and GPS.encode() not in v, f'the image {k} the double received has an author name or a position')
 ok('V1f', f'no image byte and no metadata text outside the Workspace\'s file store and the double\'s image directory: {len(fragments)} base64 fragments (48 characters each, of the originals and of the {len(all_received)} images the double received), the author name and the position '
           f'are in no log of any service, no event or message of the {len(RUNS)} runs, no inbox item, no row of run_events, thread_messages, runs or tool_calls; the originals do carry them (the positive control)')
+
+# V1j, the last of it: deleting the conversations deletes what the Workspace kept of the files each run was sent (idp-workspace D41-7)
+STEP[0] = 'V1j'
+for th in (T_J, T_J2):
+    st, js = call(WS, 'DELETE', f'/v1/workspaces/us-ops/conversations/{th}', DAVE)
+    need(st in (200, 202), f'dave deleting conversation {th}: HTTP {st} {json.dumps(js)[:200]}')
+t0 = time.time()
+while True:
+    left = int(sql('idp_workspace', f"SELECT count(*) FROM run_files WHERE run IN ('{run_j}', '{run_j2}')"))
+    if left == 0:
+        break
+    need(time.time() - t0 < 120, f'{left} run_files rows of the deleted conversations are left after 120 s')
+    time.sleep(1)
+ok('V1j', V1J_TEXT + '; through the Workspace as dave the thread lists the tool-less run with attachments (1 doc.pdf application/pdf, 2 internal-blocks.png image/png) and unopenable [1, 2], and the sandbox-tools run with the same attachments and no unopenable; '
+          'alice (the administrator) gets 404 for the same thread; the four run_files rows of the two runs are gone after dave deleted the conversations')

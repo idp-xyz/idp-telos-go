@@ -1094,3 +1094,11 @@ idp-host D226–D235，契约不变，没有迁移。运行有附件，模型就
 新事件 `idp.host/attachments.unopenable {refs, count}`：每个运行一次，没有任何工具接收文件引用时，**非图片**的附件都算，图片只有在没有给主候选显示时才算（被拒、取不到、被窗口丢掉、主模型看不了图，不管原因）；只带引用，不带名称。**监控：**这个事件多，说明成员常给没有文件工具的 agent 附文件，要么给 agent 配接收文件的工具，要么告诉成员。D235：图片在判断窗口够不够之后才取，被窗口在调用之前拒绝的一步不再白取图片。
 
 **验收：** 全部 idp-host 的路径（compose，`EMBED=double`，idp-host `att` 74b0d24，其余为 main）：25 条、93 项通过，路径合计 454 秒、整个脚本 541 秒；`verify` 通过。PATH V1j：没有工具、在 `local` 上的 agent 收到一个 PDF 和一个 PNG，两行都写"no tool available to you can open it"，PNG 行末有图片后缀，因为 PDF 而有"do not guess"，恰好一个 `attachments.unopenable`（`count: 2`，只有引用）；同样的文件给有沙箱工具的 agent，两行写"open it with sandbox__sandbox_import_file"，没有结尾句、没有这个事件；没有工具、在 `vision-double` 上的 agent 只收到 PNG：图片后缀、没有结尾句、图片说明说"shown to you"、有 `image.shown`、没有 `attachments.unopenable`。
+
+## 升级须知（Workspace 记下每个运行发出的文件，D41，2026-12-10）
+
+idp-workspace D41-1 到 D41-11，迁移 **0010**（表 `run_files`：每个附件一行，运行号、发出时的位置、名称、类型，另有两个标记 `withheld`、`unopenable`；不存内容和票据；应用角色只能读、写，并更新这两个标记）和 **0011**（运行第一行的 `unopenable_extra`：idp-host 的编号超出留下的文件时，存成发出的文件之后的位置）。同以往的迁移：先停 Workspace 再迁移，升级后启动；`idp.telos.workspace` 契约不变。派发时记下运行的文件；运行跟随者一读到 `idp.host/attachment.withheld` 就标被扣下的文件，读到 `idp.host/attachments.unopenable`（idp-host 74b0d24 起发）就标打不开的位置，并把 idp-host 只数留下的文件的编号换回发出时的位置。`GET /v1/workspaces/{ws}/threads/{thread}/runs` 对带过文件的运行多给 `attachments: [{position, name, mediaType, withheld?}]` 与 `unopenable: [位置]`，只给所有者（别的成员、管理员、别的租户都是 404）。
+
+**页面上的"这个助手打不开下面这些附件：…"**：这条运行的助手没有任何工具能打开这些文件（或者模型没有看到图），它被告知这一点，也被要求直说而不是猜内容。重新打开会话之后页面用上面的列表画文件条和这条提示。**监控：**提示多，说明成员常给没有文件工具的助手附文件；给助手配接收文件的工具，或者告诉成员。删除会话和擦除成员会一起删掉这些行。
+
+**验收：** 全部受影响的路径（compose，`EMBED=double`，idp-workspace `unopenable` ce819bc、idp-host `att` 74b0d24，其余为 main，`select --changed idp-workspace`）：21 条路径通过，`verify` 通过。PATH V1j 加了：成员在会话的运行列表里看到没有工具的运行的两个附件（位置 1 的 doc.pdf、位置 2 的 internal-blocks.png）和 `unopenable: [1, 2]`，有沙箱工具的运行只有附件；管理员列同一个会话的运行得 404；删除会话之后这两个运行的四行 `run_files` 都没了。
