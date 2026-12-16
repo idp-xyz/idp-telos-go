@@ -1131,3 +1131,32 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 **残留（ADR D236–D266）：** 调用方（frontend）工具的参数宿主不判；终态运行的刷新令牌没有吊销（只清库里的密封列，不通知网关）；其他工具（不是成员文字、不交付文件的）的参数与结果原样写入，是否也要遮蔽等决定人回答；升级前已写入的被拒文字仍留在 `run_events`，不回溯清理；去掉不显示的字符会损伤交付文字里合法的 ZWJ/ZWNJ 与表情的 U+FE0F。
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
+
+## 升级须知（安全第二批：交给成员的文件分两段交付，2026-12-16）
+
+idp-host（D268 起，契约 `idp.telos.host` 1.18.0）、idp-sandbox（D44–D50，`docs/RUNBOOK.md` §8，新镜像 `idp-sandbox-filecheck`）。设计 `docs/adr/delivered-files-design-v2.md`（本地，不入库）。**这是一次要在一个窗口里做完的变更：中间任何一步停下，交付都失败（不是不检查就交付）。**
+
+**部署顺序（v2 §9；沙箱 RUNBOOK §8）：**
+1. 发布契约 1.18.0（`idp-contracts/idp.telos.host/1.18.0/`，含 `openapi.yaml`，`tools/validate.py`）。
+2. 上 HOST 1.18.0，**不配** `deliveries`：和旧沙箱照常工作（直接模式，启动 WARN，每次交付记 `idp_host_delivery_unchecked_total`）。
+3. 构建 `idp-sandbox-filecheck`（`idp-sandbox/deploy/filecheck/build.sh`，在 `umask 022` 下：脚本的自检把一个临时文件以 65534 绑定进容器，`umask 077` 下读不到，构建会失败）并让节点拿得到它；上新沙箱，**两个实例（`sandbox`、`sandbox-ingest`）都先关着开关**。目录不变。
+4. 一个窗口里做完：交互沙箱打开 `IDP_SANDBOX_STAGED_DELIVERY=1`（加 `IDP_SANDBOX_FILECHECK_IMAGE`、`IDP_SANDBOX_FILES_URL`）→ 目录漂移，`driftAction: block` 挡住这个 target → 重新发现、四眼批准 → 按确切名字把 `sandbox_delivery_commit`、`sandbox_delivery_discard` 授给 HOST 的角色（`deploy/compose/mcp_setup.py`，`EXPECT_STAGED_DELIVERY=1` 时目录里没有这两个就停下）→ 网关的 `hostOnlyTools` 加 `sandbox__sandbox_delivery_*`（任何发布件的允许列表都不写它们）→ HOST 配 `gateways[].deliveries` 与 `toolTimeoutSeconds`（不小于 55，HOST 启动时检查），滚动重启。
+5. T1 → kind → T2 → BOM。
+6. 下一个 BOM 去掉直接模式（网关列出带 `idp-delivery` 的工具却没配 `deliveries` 时 HOST 不提供它们）。
+
+**漂移期间这个 target 的所有沙箱工具都不可用，不只是交付：** 开关一开，沙箱目录与已批准的不同，网关的漂移检查（`driftAction: block`）挡住整个 `sandbox` target，`sandbox_create`、`sandbox_run` 也一样，直到重新批准。要在没有成员用沙箱的时段做；`sandbox-ingest` 在另一个 target（系统网关）上，不受影响。
+
+**回滚：** 先去掉 HOST 的 `deliveries`（交付失败，不会漏），再关沙箱的开关，重新发现、批准。开关开过之后，任何顺序都不会出现"没检查就交付"。HOST 与沙箱的版本矩阵见 v2 §9：旧 HOST 加开着开关的新沙箱是交付失败（`needs_staged_host`），不会漏。
+
+**必须保持的几件事：**
+- **沙箱必须是一个实例：`deploy/kubernetes/sandbox.yaml` 的 `replicas: 1`、`strategy: Recreate`。** 暂存在内存里；滚动更新会同时跑两个，提交打到另一个实例就找不到暂存（`stage_gone`）。沙箱启动时不读自己的 Deployment（不加 RBAC），所以由 `python3 -I tools/k8s_check.py`（逐组件与 `--full`）在 CI 里检查，`tools/tests/test_k8s_check.py` 测这条规则。compose 是一个容器。
+- **`sandbox-ingest` 的开关永远关着。** 它的所有者是 `ingest`，开着开关沙箱拒绝启动；系统网关的目录从不变，CMI 不用改。PATH J3e 查它的已批准目录摘要与搭建时相同、没有交付工具。
+- **抽取器的命名空间不进日志采集。** Kubernetes 上每次检查是 `idp-sandbox-runs` 里一个角色标签为 `check` 的 Job，输入是分块的 ConfigMap（读完输出就删），节点上的 Pod 日志里短暂有抽取器的输出（成员文件的文字）。把 `idp-sandbox-runs`（与 `idp-sandbox-ingest-runs`）排除在日志采集之外；etcd 里 ConfigMap 的历史靠压缩与加密（平台负责）。Docker 后端的抽取器容器用 `LogConfig: none`。
+- **配额与限额：** 运行命名空间的 ConfigMap 配额升到 128（沙箱自己的清单；两个 25 MiB 的检查各 26 块）；每成员 2 个暂存、全局 8 个，每成员同时 1 个检查、每分钟 6 次导出（`IDP_SANDBOX_EXPORTS_PER_MINUTE`；验收把它提到 120，因为 PATH J3 一个成员几分钟里交付三十个文件）；沙箱容器内存按 8 个暂存 × 传输上限（25 MiB 时 200 MiB）加两个检查给。
+- **HOST：** `toolTimeoutSeconds` 不小于 55（一次暂存最多 50 秒）；每个 HOST 进程同时最多检查 2 个文件，检查预算 60 秒；指标 `idp_host_file_withheld_total{reason}`、`idp_host_delivery_mismatch_total`（有数就告警：文件已交出而提交结果与暂存不同）、`idp_host_delivery_unchecked_total`（直接模式，窗口之外应为 0）、`idp_host_delivery_tool_dropped_total`。
+
+**成员会注意到的：** 被拒的文件模型读到固定的原因（不带文件里的字和名字），事件是 `idp.host/file.withheld {toolCallId, reason}`；`file.delivered` 多一个 `checked`（`text`、`partial`、`image`）；PNG 与 JPEG 去掉元数据（EXIF、tEXt 等）后才算摘要，所以交付的图与工作区里的不是同一个摘要；照片的方向信息随之丢失。类型白名单：pdf、docx、xlsx、pptx、md、txt、csv、png、jpg；其余一律拒。
+
+**平台的验收：** compose 的 `sandbox` 开着开关、`sandbox-ingest` 关着；e2e 构建 `idp-sandbox-filecheck:dev`，HOST 配了 `deliveries` 与 `toolTimeoutSeconds: 60`，网关 `hostOnlyTools` 加了 `sandbox__sandbox_delivery_*`，`mcp_setup.py` 按确切名字授权。PATH J3（a 正常文件，b 七种主动内容，c 禁用词的四种藏法与残余风险的钉子与误拒检查，d 协议与兜底交付，e `sandbox-ingest` 的目录不变）新增；J2、V1、S2、J0/J 等已有路径的断言没有改，全部经过两段交付通过。**kind：** `tests/kind/full.sh` 构建并装入 `idp-sandbox-filecheck:dev`，full 覆盖层给沙箱开开关并给 HOST 配 `deliveries`；**kind：** `tests/kind/full.sh` 构建并装入 `idp-sandbox-filecheck:dev`，full 覆盖层给沙箱开开关并给 HOST 配 `deliveries`。**kind 里没有可达的 Workspace 文件端点**：Workspace 监听内部端口（为了给运行签写票据，HOST 才提供交付工具）但没有 Service、没有 NetworkPolicy 放行，沙箱的 `IDP_SANDBOX_FILES_URL` 指向一个不存在的 Service，所以 kind 里能暂存和检查、提交一定失败，J3 不在 kind。kind 的 PATH J3k（只在 kind，`kindOnly`；compose 打印 NOT_RUN）用的正是这一点，覆盖 Kubernetes 后端的抽取器：每个文件一个 `check` 角色的 Job（gVisor RuntimeClass、ConfigMap 分块输入、wrapper 的 ulimit、stderr 走管道、读完即删）——普通 docx 与 PNG 的沙箱日志行 `verdict=ok`、HOST 的 `file.withheld` 是提交失败；带 DDEAUTO 的 docx 是 `active_content`（只有 Python 抽取器认得）；1.8 MB 的 CSV 用两个以上的 ConfigMap 分块且 `verdict=ok`；之后命名空间里没有 `check` 角色的 Job、Pod、ConfigMap；用开始于第一个文件之前的 watch 看到的 Pod 规格（RuntimeClass、无服务账号令牌、角色标签、输入只读）。**还没有在集群上跑过。**
+
+**验收（最终代码：idp-host 6f4bdcd、idp-sandbox 39f3446）：** compose，`EMBED=double`，`select --changed idp-host,idp-sandbox`，镜像重新构建（`idp-host:dev` sha256:e77c1e806ad5…、`idp-sandbox:dev` sha256:03898ffd2b31…、`idp-sandbox-filecheck:dev` sha256:23b8c931adea…）：29 条路径（J3k 打印 NOT_RUN）、111 项通过，路径合计 594 秒、整个脚本 676 秒；`verify` 通过；J3 73 秒（预算 200）。kind（一个自建的单节点 Calico 加 gVisor 集群，`EMBED=double`，`SANDBOX_RUNTIME_CLASS=gvisor`，同样的镜像，全部 23 条路径含 J3k）：全部通过，路径合计 960 秒、整个脚本 1075 秒；`verify` 通过。J3k 66 秒（预算 180）；gVisor 上每次检查的 `msg=check` `ms` 为 3.9 至 4.7 秒（1.2 KB 的 docx、69 字节的 PNG、DDEAUTO 的 docx、2 MB 的 CSV），检查 Pod 从创建到容器结束 1 至 2 秒，离 48 秒的暂存期限很远。`tools/platform.py check` 现在还检查 idp-host 与 idp-sandbox 共用的两对 golden 文件逐字节相同（`corpus_forms.json`、`stage_results.json`）。每分钟导出的限额在 `platform.yaml` 里是沙箱的默认 6（属主的试用也用这个文件），e2e.sh 只为验收导出 120。

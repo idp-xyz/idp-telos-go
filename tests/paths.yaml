@@ -12,6 +12,7 @@
 #   t3              also in the T3 run with the real embedding image, though it needs no semantic similarity (it measures the real service's load)
 #   budgetSeconds   measured on the compose acceptance with EMBED=double, plus headroom; over it only warns. realBudgetSeconds: with EMBED=real.
 #                   kindBudgetSeconds: tests/kind/full.sh (EMBED=double, gVisor)
+#   kindOnly        (with kind: true) a path of tests/kind/full.sh only: compose prints `NOT_RUN: PATH <id> ...` for each of its PASS ids and verify accepts that
 #   kind            tests/kind/full.sh runs it too; kindOrder gives the order there; kindExtras are PASS lines of kind that sit next to the path
 #   script, files   what `select --changed auto` maps to the path: its script, and other files only it uses
 #   uses, erases    the members whose accounts it uses and the ones it erases as subjects: a subject is never used after a path erased it
@@ -23,7 +24,7 @@
 version: 1
 smoke: [A]
 components: [idp-host, idp-cmi, idp-mcp, idp-sandbox, idp-web, idp-workspace, idp-eer, idp-mcp-bridge, idp-browser, idp-eii, idp-embedding, embedding-double]
-kindOrder: [A, B, E, F, D, I, L, G, H, M, M2, M3, M4, M5, N, M6, O, P0, P1, P2, P3, C]
+kindOrder: [A, B, E, F, D, I, L, J3k, G, H, M, M2, M3, M4, M5, N, M6, O, P0, P1, P2, P3, C]
 paths:
   - id: A
     pass: [A]
@@ -87,6 +88,18 @@ paths:
     kindBudgetSeconds: 90
     budgetSeconds: 30
     kindExtras: ["the assistant app is installed in us-ops"]
+  - id: J3k
+    pass: [J3ka, J3kb, J3kc, J3kd, J3ke]
+    components: [idp-sandbox, idp-host, idp-workspace, idp-mcp]
+    needs: []
+    uses: [bob]
+    kind: true
+    kindOnly: true
+    kindBudgetSeconds: 180
+    budgetSeconds: 5
+    script: deploy/compose/path_j3k.sh
+    files: [deploy/compose/j3k_check.py]
+    notes: the Kubernetes backend of the extractor of two-stage delivery (idp-sandbox D44 to D50, design v2 section 2.5; second review S5), kind only, with the model double. Four files through the HOST, the gateway and the sandbox, a Job of the check role for each, the Workspace's file endpoint unreachable so that every commit fails (the file the check passed ends in a commit failure, the one it refused in its refusal). a) verdict ok in the sandbox's audit log and a commit failure at the HOST, b) a DDEAUTO docx refused by the Python extractor in the pod, c) a CSV of more than one ConfigMap piece checked with the hash echo, d) no Job, pod or ConfigMap of the check role left, e) the pod specification seen by a watch started before the first file (RuntimeClass, no service account token, role label, read only input). Compose prints NOT_RUN for it
   - id: E
     pass: [E]
     components: [idp-host, idp-cmi, idp-workspace]
@@ -264,6 +277,15 @@ paths:
     script: deploy/compose/path_j2.sh
     files: [deploy/compose/j2_check.py]
     notes: delegated delivery and document export (idp-host D148 to D155, idp-sandbox D26 to D30, idp-workspace D39) with the model double (J2f to J2i are idp-host D236 to D252, security batch 1, that is member text judged before it is written, names, the sweeper and the step-limit salvage; the sweeper steps wait about 25 s for two runs with a 20 s deadline); needs the double's loop flow and request-body log, the sandbox's IDP_SANDBOX_DOCUMENT_EXPORT=1 and an office image with md2pdf --export. Compose only (no manifest change; kind is not run for it). Makes one web search of the tenant's three a day and zeroes the count before and after
+  - id: J3
+    pass: [J3a, J3b, J3c, J3d, J3e]
+    components: [idp-host, idp-sandbox, idp-workspace, idp-mcp]
+    needs: []
+    uses: [dave]
+    budgetSeconds: 200
+    script: deploy/compose/path_j3.sh
+    files: [deploy/compose/j3_check.py]
+    notes: two-stage delivery of the files given to members (idp-host D268 to D278, idp-sandbox D44 to D50, delivered-files design v2 section 8.2) with the model double. a) files that are fine are delivered through staging, with the redactions and \d{17}[\dXx] on, b) seven files with active content are refused, c) the blocked word hidden in four ways is refused by the HOST and the residual risks of the design are delivered, with files that look like what the rules refuse and are not, d) the commit and discard tools are the HOST's alone and the step-limit salvage is checked, e) the ingest sandbox's approved catalogue is the one it had. Needs the double's call and loop flows and request-body log, IDP_SANDBOX_STAGED_DELIVERY=1 with the filecheck image, and the HOST's gateways[].deliveries. Compose only (not on kind, whose overlay has no Workspace file store, so no file can be committed there). Each delivery is a run of its own and a member may export 6 files a minute (IDP_SANDBOX_EXPORTS_PER_MINUTE is raised for the acceptance)
   - id: S2
     pass: [S2a, S2b, S2c, S2d, S2e, S2f]
     components: [idp-host, idp-workspace, idp-mcp, idp-sandbox, idp-web]

@@ -52,6 +52,20 @@ class Platform:
     def git(self, repo, *args):
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
 
+    def golden_problems(self):
+        """The golden files the two repositories share must be byte for byte the same in the two checkouts (a pair whose checkout is missing is reported by check() as no checkout)."""
+        problems = []
+        for a, fa, b, fb in GOLDEN_PAIRS:
+            ra, rb = self.checkout(a), self.checkout(b)
+            if ra is None or rb is None:
+                continue
+            pa, pb = ra / fa, rb / fb
+            if not pa.is_file() or not pb.is_file():
+                problems.append(f"golden file: {a}/{fa if pa.is_file() else fa + ' (missing)'} and {b}/{fb if pb.is_file() else fb + ' (missing)'} must both exist")
+            elif pa.read_bytes() != pb.read_bytes():
+                problems.append(f"golden file: {a}/{fa} and {b}/{fb} differ (the two repositories test against different bytes)")
+        return problems
+
     def registered(self, namespace):
         return self.registry["namespaces"].get(namespace)
 
@@ -254,8 +268,15 @@ class Platform:
             keep = lambda rows: [r for r in rows if r["consumer"] not in missing]
             if keep(matrix_doc.get("rows", [])) != keep(current["rows"]):
                 problems.append("compatibility-matrix.yaml is out of date (run tools/platform.py matrix)")
+        problems += self.golden_problems()
         allowed = [line for line in not_run if any(line.startswith(a + ":") or line.startswith("matrix: " + a + ":") for a in allow_missing)]
         return problems, [line for line in not_run if line not in allowed] + [f"{line} (allowed)" for line in allowed]
+
+
+# idp-host and idp-sandbox each keep a copy of two golden files and test against their own: the sandbox's corpus of ordinary files (what HOST's check must never refuse) and its
+# staged results (what the HOST must read). The two copies being the same bytes is what makes the two repositories' tests one test (delivered-files design v2, 附二.3).
+GOLDEN_PAIRS = [("idp-sandbox", "tests/corpus/forms/corpus_forms.json", "idp-host", "internal/harness/testdata/corpus_forms.json"),
+                ("idp-sandbox", "tests/corpus/stage_results.json", "idp-host", "internal/run/testdata/stage_results.json")]
 
 
 HEADERS = {

@@ -285,6 +285,15 @@ services:
       # each run's proxy address carries a credential that says the caller's tenant (D21), signed with the key the two share
       IDP_SANDBOX_EGRESS_PROXY: ${COMPOSE_PROJECT_NAME}-sandbox-egress-1
       IDP_SANDBOX_EGRESS_KEY_FILE: /etc/idp/egress.key
+      # idp-sandbox D44 to D50 (delivered-files design v2): every file given to a member is staged, checked in a container of its own (IDP_SANDBOX_FILECHECK_IMAGE, built by e2e.sh from idp-sandbox/deploy/filecheck) and
+      # delivered only when the HOST commits it (sandbox_delivery_commit, the one tool that gets the write ticket). On needs IDP_SANDBOX_FILES_URL (above) and the image, and changes the gateway's catalogue (two new tools, two
+      # changed ones): discovery, review and the exact-name grants of the two HOST tools happen in one window (deploy/compose/mcp_setup.py), as for document_export. Stages are in memory: this is the one instance (compose
+      # has one container; Kubernetes pins replicas 1 and strategy Recreate, tools/k8s_check.py). The ingest sandbox below keeps it OFF: it refuses to start with it on when its owner is `ingest`, and its catalogue must not change
+      IDP_SANDBOX_STAGED_DELIVERY: '1'
+      # v2 section 2.6: a member may stage 6 files a minute (sandbox_export_file as document_export). This file is the owner's trial too, so the limit stays the sandbox's default (6) unless the environment sets it:
+      # deploy/compose/e2e.sh exports 120 for the acceptance only, because PATH J3 delivers about 30 files for one member in a few minutes, each in a run of its own
+      IDP_SANDBOX_EXPORTS_PER_MINUTE: ${IDP_SANDBOX_EXPORTS_PER_MINUTE:-6}
+      IDP_SANDBOX_FILECHECK_IMAGE: ${IDP_SANDBOX_FILECHECK_IMAGE:-idp-sandbox-filecheck:dev}
     depends_on: [sandbox-egress]
   # The sandbox's egress proxy: the only way out for a run that asked for network=egress. It takes only runs that show the
   # sandbox's credential and lets a tenant reach the hosts of its own list (egress-tenants.yaml; a tenant that is not
@@ -363,6 +372,7 @@ services:
       IDP_SANDBOX_CALLER_AUDIENCE: http://sandbox-ingest:8570/mcp
       IDP_SANDBOX_METRICS: 0.0.0.0:9570
       IDP_SANDBOX_OWNER: ingest
+      # idp-sandbox D44, v2 section 2.7: no IDP_SANDBOX_STAGED_DELIVERY here, ever. The service refuses to start with it on when its owner is `ingest`, and the system gateway's catalogue (the CMI's conversion tools) must not change; PATH J3e pins the approved catalogue's digest
       IDP_SANDBOX_PYTHON_IMAGE: ${IDP_SANDBOX_PYTHON_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim}
       IDP_SANDBOX_SHELL_IMAGE: ${IDP_SANDBOX_SHELL_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__alpine__3.22}
       IDP_SANDBOX_OFFICE_IMAGE: ${IDP_SANDBOX_OFFICE_IMAGE:-idp-sandbox-office:dev}

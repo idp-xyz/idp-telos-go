@@ -28,7 +28,7 @@ THIRD=(ghcr.io/idp-xyz/mirror:docker.io__pgvector__pgvector__0.8.7-pg17 ghcr.io/
        ghcr.io/idp-xyz/mirror:ghcr.io__cloudnative-pg__plugin-barman-cloud__v0.16.0 ghcr.io/idp-xyz/mirror:ghcr.io__cloudnative-pg__plugin-barman-cloud-sidecar__v0.16.0
        ghcr.io/idp-xyz/mirror:quay.io__jetstack__cert-manager-controller__v1.21.3 ghcr.io/idp-xyz/mirror:quay.io__jetstack__cert-manager-webhook__v1.21.3 ghcr.io/idp-xyz/mirror:quay.io__jetstack__cert-manager-cainjector__v1.21.3
        ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__alpine__3.22 ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim ghcr.io/idp-xyz/mirror:docker.io__rustfs__rustfs__1.0.4-glibc
-       idp-sandbox-office:dev)   # ours, but only the python image above plus the pinned OfficeCLI binary: nothing a rebuild of our code fixes
+       idp-sandbox-office:dev idp-sandbox-filecheck:dev)   # ours, but only the python image above plus the pinned OfficeCLI binary (office) or the pinned pypdf wheel (filecheck): nothing a rebuild of our code fixes
 case "${1:-}" in
   --own) IMAGES=("${OWN[@]}");;
   --third-party) IMAGES=("${THIRD[@]}");;

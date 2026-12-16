@@ -59,6 +59,15 @@ if os.environ.get('EXPECT_DOCUMENT_EXPORT') == '1' and 'document_export' not in 
     print('the sandbox did not offer document_export although IDP_SANDBOX_DOCUMENT_EXPORT=1 was expected', file=sys.stderr)
     sys.exit(2)
 tools += [t for t in ('document_export',) if t in found]
+# idp-sandbox D44 (delivered-files design v2 sections 2.3, 9): with IDP_SANDBOX_STAGED_DELIVERY=1 the catalogue has two more tools, which only the HOST calls (a file is staged by sandbox_export_file / document_export, checked, then committed or
+# discarded by the HOST). Granted by their exact names to the HOST's role in the same window as the others, never by a wildcard; the gateway's hostOnlyTools (sandbox__sandbox_delivery_*) keeps every other client from them, and no release
+# allow-list names them. EXPECT_STAGED_DELIVERY=1 (the compose script) says the sandbox was started with the flag: a sandbox that does not offer them stops the setup here. Without it, a catalogue that has them is still granted, because
+# the HOST offers a delivery tool only when its gateway lists the commit tool (fail closed)
+delivery = ('sandbox_delivery_commit', 'sandbox_delivery_discard')
+if os.environ.get('EXPECT_STAGED_DELIVERY') == '1' and not set(delivery) <= found:
+    print(f'the sandbox did not offer {sorted(set(delivery) - found)} although IDP_SANDBOX_STAGED_DELIVERY=1 was expected', file=sys.stderr)
+    sys.exit(2)
+tools += [t for t in delivery if t in found]
 g = must(operator, 'POST', '/api/v1/grants', {'serverId': sid, 'roles': [role], 'tools': tools})
 must(reviewer, 'POST', f"/api/v1/grants/{g['grantId']}/approve")
 if web:

@@ -69,6 +69,7 @@ class Path_:
     kind: bool = False
     kind_budget: int | None = None
     kind_extras: list = field(default_factory=list)
+    kind_only: bool = False
     script: str | None = None
     files: list = field(default_factory=list)
     t3: bool = False
@@ -154,9 +155,12 @@ def parse_manifest(data) -> Manifest:
         paths.append(Path_(
             id=pid, pass_ids=pass_ids, components=cs, needs=_list(d, "needs", where), budget=_budget(d, "budgetSeconds", where, True),
             real_embedding=real, real_budget=_budget(d, "realBudgetSeconds", where), kind=bool(d.get("kind", False)),
-            kind_budget=_budget(d, "kindBudgetSeconds", where), kind_extras=_list(d, "kindExtras", where), script=d.get("script"),
+            kind_budget=_budget(d, "kindBudgetSeconds", where), kind_extras=_list(d, "kindExtras", where), kind_only=bool(d.get("kindOnly", False)), script=d.get("script"),
             files=_list(d, "files", where), t3=bool(d.get("t3", False)), uses=_list(d, "uses", where), erases=_list(d, "erases", where),
             notes=str(d.get("notes", ""))))
+    for p in paths:
+        if p.kind_only and not p.kind:
+            raise ManifestError(f"path {p.id}: kindOnly needs kind: true")
     index = {p.id: i for i, p in enumerate(paths)}
     for p in paths:
         for n in p.needs:
@@ -351,6 +355,8 @@ def verify_log(m: Manifest, log: str, paths, embed="double") -> list:
         for x in p.pass_ids:
             need_pass = re.compile(r"^PASS: PATH %s(?![A-Za-z0-9])" % re.escape(x))
             ok = any(need_pass.match(l) for l in lines)
+            if not ok and p.kind_only:   # a path of the kind script only: compose says NOT_RUN: PATH x needs a Kubernetes cluster (kind)
+                ok = any(re.match(r"^NOT_RUN: PATH %s(?![A-Za-z0-9])" % re.escape(x), l) for l in lines)
             if not ok and embed == "double" and x in p.real_embedding:
                 nr = re.compile(r"^NOT_RUN: PATH %s(?![A-Za-z0-9])" % re.escape(x))
                 ok = any(nr.match(l) for l in lines)

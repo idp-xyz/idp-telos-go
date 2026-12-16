@@ -10,6 +10,7 @@ may name the namespace of an end (`from_namespace`, `to_namespace`) where it is 
 an instance of idp-sandbox in the namespace idp-sandbox-ingest).
 
   python tools/k8s_check.py [--root DIR]        exit 0 passed, 1 failed, 2 a component could not be rendered
+  The sandbox Deployment must be `replicas: 1` with `strategy: Recreate` in both modes (its stages are in memory; idp-sandbox D44).
   python tools/k8s_check.py --full              the same for the full kind overlay (deploy/kubernetes/full), where the
                                                 policies are those of the composed platform, every namespace (also PostgreSQL,
                                                 Keycloak, Temporal) is restricted and default-deny, and the flows to that
@@ -76,6 +77,22 @@ def _bytes(text):
     return int(float(m.group(1)) * (_UNITS.get(m.group(2), 1) if m.group(2) else 1))
 
 
+def sandbox_single_instance_problems(docs, where):
+    """idp-sandbox ADR-0001 D44 (delivered-files design v2 section 2.6, the maintainer's decision 3): the staged files of the two-stage delivery are held in the service's memory, so the sandbox
+    Deployment must be ONE instance and must never overlap itself: `replicas: 1` and `strategy: Recreate` (a rolling update would run two at once and a commit sent to the other would find no stage).
+    The service does not read its own Deployment at start-up (that would need an RBAC permission it does not have), so this is the check, with the RUNBOOK's line. `where` names what was rendered."""
+    found = [d for d in docs if d.get("kind") == "Deployment" and d["metadata"].get("name") == "idp-sandbox" and d["metadata"].get("namespace") == "idp-sandbox"]
+    if len(found) != 1:
+        return [f"{where}: {len(found)} Deployments idp-sandbox in the namespace idp-sandbox, want exactly one"]
+    spec = found[0]["spec"]
+    problems = []
+    if spec.get("replicas") != 1:
+        problems.append(f"{where}: Deployment idp-sandbox has replicas {spec.get('replicas')!r}, not 1: its stages are in memory, a second instance would not know them (idp-sandbox D44)")
+    if (spec.get("strategy") or {}).get("type") != "Recreate":
+        problems.append(f"{where}: Deployment idp-sandbox has strategy {(spec.get('strategy') or {}).get('type')!r}, not Recreate: a rolling update runs two instances at once (idp-sandbox D44)")
+    return problems
+
+
 def check_full(root):
     """the composed platform of deploy/kubernetes/full: every namespace restricted and default-deny, every integration of
     the catalog (between components) and every flow to the in-cluster infrastructure open at both ends"""
@@ -101,6 +118,7 @@ def check_full(root):
             problems.append(f"{fid}: {a} has no egress to {b}:{port}")
         if not allows(policies[b], "ingress", namespaces[a], port):
             problems.append(f"{fid}: {b} admits no ingress from {a} on {port}")
+    problems += sandbox_single_instance_problems(docs, "the full overlay")
     # KB5 (idp-cmi D81): the zip import is sized for a pod of 1.5 GiB with the Go runtime held to 1300 MiB; a pod limit below that is the failure the RUNBOOK warns of (an OOM kill in the middle of an import)
     cmi = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "idp-cmi"]
     if len(cmi) != 1:
@@ -154,6 +172,8 @@ def main(argv=None):
             rendered[c["name"]] = render(path)
         except RuntimeError as e:
             problems.append(f"{c['name']}: kustomize: {e}")
+        if c["name"] == "idp-sandbox" and c["name"] in rendered:
+            problems += sandbox_single_instance_problems(rendered[c["name"]], "idp-sandbox's own manifests")
     namespace_of, labels_of, policies_of = {}, {}, {}
     for name, docs in rendered.items():
         namespaces = [d for d in docs if d["kind"] == "Namespace"]

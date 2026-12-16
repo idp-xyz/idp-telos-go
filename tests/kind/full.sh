@@ -55,7 +55,7 @@
 #   PG_HA=1 ...                         PostgreSQL as a CloudNativePG cluster (a primary and two synchronous standbys, deploy/kubernetes/ha-postgres)
 #                                       instead of the single Deployment; tests/kind/failover-drill.sh then kills the primary under load
 #   SKIP_BUILD=1 ...                    use the images already built (idp-cmi:dev idp-host:dev idp-host-fakemodel:dev idp-workspace:dev
-#                                       eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-web:dev idp-mcp-bridge:dev)
+#                                       eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-sandbox-filecheck:dev idp-web:dev idp-mcp-bridge:dev)
 #   KIND_CLUSTER=kind ...               the cluster (default kind; kubectl context kind-$KIND_CLUSTER)
 #   KIND_BACKUP_TARGET=NAME KIND_BACKUP_PORT=N ...   the backup target container and its port (default idp-kind-backup-target, 19000): the script
 #                                       recreates the container, so a cluster that runs beside another one on this host names its own
@@ -168,6 +168,8 @@ if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
   # the ingest sandbox's office run image (ooxml2md and pdftext --markdown, idp-sandbox D25), built offline on the python run image like the compose acceptance's
   bash tools/pull_image.sh ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim
   BASE=ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim bash idp-sandbox/deploy/office/build.sh idp-sandbox-office:dev
+  # idp-sandbox D44 to D50: the extractor of the two-stage delivery (a Job of its own for each check, role `check`, in idp-sandbox-runs), built offline on the same python image; the pypdf wheel comes from the office build's cache
+  (umask 022; BASE=ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim bash idp-sandbox/deploy/filecheck/build.sh idp-sandbox-filecheck:dev)   # umask 022: the build's smoke run bind-mounts a mktemp file as user 65534
   # Qwen3-Embedding-0.6B at a pinned revision in the image (EMBEDDING_BASE / EMBEDDING_MODEL_DIR: see its build.sh); EMBED=real only
   if [[ "$EMBED" == real ]]; then bash deploy/images/embedding/build.sh idp-embedding:dev; fi
 fi
@@ -197,7 +199,7 @@ ensure_image() { # ensure_image IMAGE [NODE-NAME]
   load_image "$want"
 }
 log "loading images into $CLUSTER"
-for img in idp-cmi:dev idp-host:dev idp-host-fakemodel:dev idp-workspace:dev eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-web:dev idp-mcp-bridge:dev idp-browser:dev idp-browser-proxy:dev "$EMBED_IMAGE" idp-pg-backup:dev idp-sandbox-office:dev; do
+for img in idp-cmi:dev idp-host:dev idp-host-fakemodel:dev idp-workspace:dev eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-web:dev idp-mcp-bridge:dev idp-browser:dev idp-browser-proxy:dev "$EMBED_IMAGE" idp-pg-backup:dev idp-sandbox-office:dev idp-sandbox-filecheck:dev; do
   docker image inspect "$img" >/dev/null 2>&1 || { echo "BLOCKED: image $img missing (run without SKIP_BUILD)" >&2; exit 2; }
   load_image "$img"
 done
@@ -742,7 +744,7 @@ MADMIN="$(mcp_token carol admin)"; MOPERATOR="$(mcp_token alice operator)"; MREV
 GW="$(call 201 POST "$REG/api/v1/gateways" "$MADMIN" '{"name":"edge-1","authMode":"jwt","jwt":{"issuer":"'"$ISSUER"'","resource":"'"$GATEWAY_URL"'","jwksUrl":"http://'"$KCS"':7080/realms/idp/protocol/openid-connect/certs","tenantClaim":"tenant_id","rolesClaim":"roles"}}')"
 GW_ID="$(echo "$GW" | field "['gateway']['gatewayId']")"; GW_TOKEN="$(echo "$GW" | field "['token']")"
 mksecret idp-mcp idp-mcp-gateway-edge-1 --from-literal=gateway-id="$GW_ID" --from-literal=token="$GW_TOKEN"
-python3 -I deploy/compose/mcp_setup.py "$REG" "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user "$SANDBOX_URL" "$WEB_URL" >/dev/null \
+EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py "$REG" "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user "$SANDBOX_URL" "$WEB_URL" >/dev/null \
   || { kubectl -n idp-mcp logs deploy/idp-mcp-registry --tail 20; kubectl -n idp-mcp logs deploy/idp-mcp-gateway-edge-1 --tail 20; kubectl -n idp-web logs deploy/idp-web --tail 20; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
 # the gateway is Ready only once a release is deployed (mcp_setup.py above)
 kubectl -n idp-mcp rollout status deploy/idp-mcp-gateway-edge-1 --timeout=300s >/dev/null
@@ -1191,6 +1193,16 @@ SBLOG="$(kubectl -n idp-sandbox logs deploy/idp-sandbox 2>/dev/null || true)"
 grep -q '"tool":"sandbox_run".*network=egress' <<<"$SBLOG" || { tail -20 <<<"$SBLOG"; echo "FAIL: the sandbox did not record a run with network=egress" >&2; exit 1; }
 echo "PASS: PATH L — bob's token exchanged for the gateway (as idp-host does) -> idp-mcp gateway -> idp-sandbox (kubernetes backend) -> a run with network=egress -> the egress proxy, by bob's tenant: $LOUT"
 path_end L; else path_skip L; fi
+
+# ---- PATH J3k: the Kubernetes backend of the extractor of two-stage delivery (idp-sandbox D44 to D50, design v2 section 2.5): four files through the HOST and the sandbox, the extractor's Jobs watched, the commit failing because
+# the Workspace's file endpoint is not reachable from the sandbox on this cluster; the steps are in deploy/compose/path_j3k.sh and j3k_check.py. With MODEL=live it is NOT_RUN (it uses the model double's call: flow) ----
+if want J3k; then path_start J3k
+if [[ "$MODEL" == live ]]; then
+  for id in J3ka J3kb J3kc J3kd J3ke; do echo "NOT_RUN: PATH $id uses the model double's call flow (MODEL=fake)"; done
+else
+  source deploy/compose/path_j3k.sh
+fi
+path_end J3k; else path_skip J3k; fi
 
 # ---- the assistant app: a chat page in the shell for both agents (deploy/apps/assistant), on its own origin ----
 pf idp-workspace assistant 17561:8080

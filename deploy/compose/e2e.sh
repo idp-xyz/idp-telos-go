@@ -50,6 +50,10 @@
 # PATH J2 (deploy/compose/path_j2.sh, j2_check.py): delegated delivery and document export (idp-host D148 to D155, idp-sandbox D26 to D30, idp-workspace D39). A web agent searches and then makes a PDF with document_export (the pictures of its Markdown are
 #         placeholders) that dave receives; a sub-agent leaves a file in its workspace and is offered no delivery tool, the parent hands the file over with sandbox_export_file; deleting the conversations removes the delivered files; the loop
 #         guard advises at the 3rd failure of one key and withdraws the tool at the 5th, the run completes; text that matches a blocked pattern is refused before the call, a run without delivery is offered no delivery tool. Needs the double's loop: flow.
+# PATH J3 (deploy/compose/path_j3.sh, j3_check.py): two-stage delivery of the files given to members (idp-host D268 to D278, idp-sandbox D44 to D50, delivered-files design v2). Every file is staged, checked in a container of its own and by the HOST, and
+#         committed or discarded: files that are fine are delivered (docx, xlsx and pptx by officecli, creationId, people.xml, TOC, a PNG with tEXt stripped, a CSV with a BOM, a PDF), seven with active content are refused (active_content),
+#         the blocked word hidden in a run, an Info title, an HTML entity or a phone number is refused by the HOST (member_text_blocked, a discard follows) and the residual risks the design keeps are delivered, the commit and discard tools are the
+#         HOST's alone, the step-limit salvage is checked too, and the ingest sandbox's approved catalogue is the one it had. Uses the model double's call: and loop: flows and its request-body log
 # PATH P4 (deploy/compose/path_p4.sh, cite_check.py): HOST is the only citation numbering authority (idp-host D70 to D85, contract 1.13.0). One run with a knowledge search and a web search: contiguous HOST numbers, sources (web, webN) and
 #         knowledgeSources, both cited, an invented number unverified, a bracketed number in the knowledge text neutralised; a follow-up run of the thread goes on from the counter; a run that delegates twice: no duplicate numbers, the
 #         parent citing a child's number is not flagged, the sub-agents' credential_ref is the root's while they wait and nothing is held after, citation_counters.next is one past the highest. Uses the model double's mixed:, mixed-cite:, fan:, web: flows
@@ -58,7 +62,7 @@
 #
 #   bash deploy/compose/e2e.sh          build the component images from the side-by-side checkouts, run, tear down
 #   SKIP_BUILD=1 ...                    use the images already built (idp-cmi:dev, idp-host:dev, idp-host-fakemodel:dev, idp-workspace:dev, eer-runtime:dev,
-#                                       idp-mcp:dev, idp-sandbox:dev, idp-sandbox-egress:dev, idp-sandbox-office:dev, idp-web:dev, idp-mcp-bridge:dev)
+#                                       idp-mcp:dev, idp-sandbox:dev, idp-sandbox-egress:dev, idp-sandbox-office:dev, idp-sandbox-filecheck:dev, idp-web:dev, idp-mcp-bridge:dev)
 #   KEEP=1 ...                          leave the platform running
 #   PATHS="A P2 P3" ...                 run only these paths (setup always runs; the others print SKIPPED: PATH X (not selected)); default all. The paths a change needs:
 #                                       PATHS="$(python3 -I tools/acceptance.py select --changed idp-cmi)" (tests/ACCEPTANCE.md, tests/paths.yaml)
@@ -172,6 +176,8 @@ for v in IDP_HOST_ERASER_DB_PASSWORD IDP_WORKSPACE_ERASER_DB_PASSWORD IDP_MCP_ER
 for v in IDP_HOST_ERASURE_KEY IDP_WORKSPACE_ERASURE_KEY; do grep -q "^$v=" "$ENVF" || echo "$v=$(openssl rand -hex 32)" >> "$ENVF"; done
 grep -q "^IDP_FILES_S3_MASTER_KEY=" "$ENVF" || echo "IDP_FILES_S3_MASTER_KEY=$(openssl rand -base64 32)" >> "$ENVF"
 grep -q "^IDP_KB_S3_MASTER_KEY=" "$ENVF" || echo "IDP_KB_S3_MASTER_KEY=$(openssl rand -base64 32)" >> "$ENVF"
+# the acceptance only (platform.yaml leaves it at the sandbox's 6 a minute, which the owner's trial uses too): PATH J3 delivers about 30 files for one member in a few minutes (idp-sandbox D44, design v2 section 2.6)
+export IDP_SANDBOX_EXPORTS_PER_MINUTE=120
 set -a; source "$ENVF"; set +a
 
 for repo in idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-web idp-mcp-bridge idp-browser; do
@@ -206,11 +212,15 @@ if ! docker image inspect "$FILES_S3_IMG" >/dev/null 2>&1; then
 fi
 # the sandbox's office run image (idp-sandbox ADR-0001 D14) is built offline on that python image; OfficeCLI is pinned in its script
 [[ "${SKIP_BUILD:-0}" == 1 ]] || BASE=ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim bash idp-sandbox/deploy/office/build.sh idp-sandbox-office:dev
+# idp-sandbox D44 to D50 (delivered-files design v2 section 2.5): the extractor that checks every file before it is delivered, built offline on the same python image (the pinned pypdf wheel comes from the office build's cache or the user cache);
+# the service starts it in a new container for each check, so it must exist here and is looked for in the list of images below
+# umask 022 for the build: this script runs under umask 077, and the build's smoke run bind-mounts a mktemp file into the container as user 65534, which then cannot read it (PermissionError in the extractor, the build fails)
+[[ "${SKIP_BUILD:-0}" == 1 ]] || (umask 022; BASE=ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim bash idp-sandbox/deploy/filecheck/build.sh idp-sandbox-filecheck:dev)
 # idp-sandbox D26: document_export runs `md2pdf --export` in this image; an image built before that (SKIP_BUILD=1 with an old one) would fail every export at run time, so it is looked for here
 MD2PDF_HELP="$(docker run --rm --network none --read-only --cap-drop ALL --user 65534:65534 --tmpfs /tmp:rw,noexec,size=16m -e HOME=/tmp idp-sandbox-office:dev sh -c 'md2pdf --help 2>&1' || true)"
 [[ "$MD2PDF_HELP" == *--export* ]] \
   || { echo "BLOCKED: idp-sandbox-office:dev has no md2pdf --export: rebuild it from the idp-sandbox checkout (bash idp-sandbox/deploy/office/build.sh idp-sandbox-office:dev, or run without SKIP_BUILD)" >&2; exit 2; }
-OWN=(idp-cmi:dev idp-host:dev idp-host-fakemodel:dev idp-workspace:dev eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-sandbox-office:dev idp-web:dev idp-mcp-bridge:dev idp-browser:dev idp-browser-proxy:dev "$EMBED_IMAGE")
+OWN=(idp-cmi:dev idp-host:dev idp-host-fakemodel:dev idp-workspace:dev eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-sandbox-office:dev idp-sandbox-filecheck:dev idp-web:dev idp-mcp-bridge:dev idp-browser:dev idp-browser-proxy:dev "$EMBED_IMAGE")
 for img in "${OWN[@]}" "$FILES_S3_IMG"; do
   docker image inspect "$img" >/dev/null 2>&1 || { echo "BLOCKED: image $img missing" >&2; exit 2; }
 done
@@ -465,6 +475,14 @@ gateways:
     # a run that may use them is not given context items above the ceiling; and the member confirms a page address of their own
     externalTools: ["web__*"]
     confirmTools: ["web__web_open_url"]
+    # two-stage delivery (idp-host D268 to D278, idp-sandbox D44 to D50): every file given to a member is staged by one of these tools, checked by the HOST segment by segment, and committed (with the write ticket, which only the commit tool
+    # gets) or discarded. Without this entry the gateway delivers unchecked, the direct mode that stays only for the window of the change (v2 section 9); the names are the exposed ones, target__tool
+    deliveries:
+      - stage: [sandbox__sandbox_export_file, sandbox__document_export]
+        commit: sandbox__sandbox_delivery_commit
+        discard: sandbox__sandbox_delivery_discard
+# one staging call may take 50 s (queue 5, render 20, check 20, reads and writes 5) and must end before the HOST gives up on it: with deliveries the HOST refuses to start below 55 (idp-host D268). Said here, not left to the default of 60
+toolTimeoutSeconds: 60
 YAML
 python3 -c 'import json; print(json.load(open(".local/platform/clients.json"))["idp-host"])' > "$L/host.key"
 python3 -c 'import json; print(json.load(open(".local/platform/clients.json"))["idp-workspace"])' > "$L/exchange.secret"
@@ -526,12 +544,13 @@ chmod 644 "$L/caller.key" "$L/caller.pub"
 # the OAuth clients the gateway serves (idp-mcp ADR-0001 D46 to D49); it does not start without the file. idp-host is the HOST: the
 # only client that may call the web tools, which carry the controls (confirmation, sensitivity ceiling, untrusted marking) that live
 # in the HOST. idp-probe is a platform client that is not the HOST, for PATH M2 (realm.py: acceptance only). Platform clients are
-# not rate limited unless they say so; no other client calls the gateway.
+# not rate limited unless they say so; no other client calls the gateway. idp-sandbox D44 (delivered-files design v2 section 2.3): `sandbox__sandbox_delivery_*` (commit and discard; the commit tool is the only one that gets a member's
+# write ticket) is the HOST's alone, so it is a host-only tool, and mcp_setup.py grants the two by their exact names to the role of the HOST's delegated tokens and no release's allow-list names them.
 cat > "$L/gateway-clients.yaml" <<'Y'
 clients:
   idp-host: {kind: platform, host: true}
   idp-probe: {kind: platform}
-hostOnlyTools: ["web__*", "thirdparty__*", "thirdparty-pre__*", "github__*"]
+hostOnlyTools: ["web__*", "thirdparty__*", "thirdparty-pre__*", "github__*", "sandbox__sandbox_delivery_*"]
 Y
 chmod 644 "$L/gateway-clients.yaml"
 # KB3 (idp-cmi D62, D67, D70): the key that signs and verifies the file endpoint's tickets, the secret of the CMI's workload client, the key the system gateway signs the caller it
@@ -757,8 +776,8 @@ set -a; source "$ENVF"; set +a
 "${C[@]}" up -d mcp-gateway
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:3320/healthz && break; sleep 0.5; done
 for _ in $(seq 1 60); do "${C[@]}" logs --no-log-prefix web 2>&1 | grep -q '"msg":"idp-web listening' && break; sleep 0.5; done
-# idp-sandbox D26: the compose sandbox runs with IDP_SANDBOX_DOCUMENT_EXPORT=1, so discovery must find document_export and the grant names it (an exact name); a sandbox that does not offer it stops the setup here
-EXPECT_DOCUMENT_EXPORT=1 python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp >/dev/null \
+# idp-sandbox D26, D44: the compose sandbox runs with IDP_SANDBOX_DOCUMENT_EXPORT=1 and IDP_SANDBOX_STAGED_DELIVERY=1, so discovery must find document_export and the two delivery tools and the grant names them (exact names); a sandbox that does not offer them stops the setup here
+EXPECT_DOCUMENT_EXPORT=1 EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp >/dev/null \
   || { "${C[@]}" logs --tail 30 mcp-registry mcp-gateway sandbox web; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
 
 # KB3: the system gateway (one gateway per tenant: its tenant is the system tenant) and its one target, the ingest sandbox. The registry tokens are the system tenant's: the people who
@@ -773,6 +792,9 @@ set -a; source "$ENVF"; set +a
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:3321/healthz && break; sleep 0.5; done
 python3 -I deploy/compose/mcp_setup_ingest.py http://127.0.0.1:8250 "$SGW_ID" "$SMADMIN" "$SMOPERATOR" "$SMREVIEWER" cmi-ingest http://sandbox-ingest:8570/mcp >/dev/null \
   || { "${C[@]}" logs --tail 30 mcp-registry mcp-gateway-system sandbox-ingest; echo "BLOCKED: the idp-mcp setup of the system gateway failed" >&2; exit 2; }
+# the catalogue the system tenant's reviewer approved for the ingest sandbox, as it is now: PATH J3e (idp-sandbox D44, design v2 M12) says it is the same after the interactive sandbox's catalogue changed with the delivery tools
+INGEST_DIGEST="$(curl -sf --noproxy '*' -H "Authorization: Bearer $SMREVIEWER" http://127.0.0.1:8250/api/v1/servers | python3 -c "import json,sys; print([x for x in json.load(sys.stdin)['items'] if x['targetName']=='ingest'][0]['approvedDigest'])")" \
+  || { echo "BLOCKED: the approved catalogue of the ingest sandbox could not be read" >&2; exit 2; }
 
 "${C[@]}" up -d embedding embedding-query cmi host host-worker workspace eer-api eer-worker eer-projector
 for url in "$CMI/healthz" "$HOST/healthz" "$WS/healthz" "$EER/health/ready" http://127.0.0.1:18181/health/ready http://127.0.0.1:18182/health/ready; do
@@ -1828,6 +1850,19 @@ else
   source deploy/compose/path_j2.sh
 fi
 path_end J2; else path_skip J2; fi
+if want J3; then path_start J3
+# ---- PATH J3: two-stage delivery (idp-host D268 to D278, idp-sandbox D44 to D50, delivered-files design v2 section 8.2); the steps are in deploy/compose/path_j3.sh and j3_check.py. It uses the model double's call: and loop: flows and its
+# request-body log, the sandbox's staged delivery (IDP_SANDBOX_STAGED_DELIVERY=1) and the HOST's `deliveries`; with MODEL=live it is NOT_RUN ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH J3 uses the model double's call and loop flows (MODEL=fake)"
+else
+  source deploy/compose/path_j3.sh
+fi
+path_end J3; else path_skip J3; fi
+if want J3k; then path_start J3k
+# ---- PATH J3k is the Kubernetes backend of the extractor: tests/kind/full.sh runs it (deploy/compose/path_j3k.sh); compose has the Docker backend, which PATH J3 covers. verify takes the NOT_RUN lines of a kindOnly path ----
+for id in J3ka J3kb J3kc J3kd J3ke; do echo "NOT_RUN: PATH $id needs a Kubernetes cluster (kind only: the extractor's Job, ConfigMap input and RuntimeClass)"; done
+path_end J3k; else path_skip J3k; fi
 
 if want S2; then path_start S2
 # ---- PATH S2: DeepSeek's reasoning given back (idp-host ADR-0001 D174 to D189; docs/adr/deepseek-adapter-design.md section 7); the steps are in deploy/compose/path_s2.sh and s2_check.py. It uses the provider `deepseek` (the second model double, in

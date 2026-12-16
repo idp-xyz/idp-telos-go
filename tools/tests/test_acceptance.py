@@ -276,6 +276,17 @@ class VerifyTest(unittest.TestCase):
     def test_every_selected_id_present(self):
         self.assertEqual(self.v(LOG_OK, ["A", "B", "J0", "O"]), [])
 
+    def test_a_kind_only_path_may_say_not_run_in_compose(self):
+        d = manifest_data()
+        d["paths"].append({"id": "K", "pass": ["Ka", "Kb"], "components": ["x"], "needs": [], "budgetSeconds": 5, "kind": True, "kindOnly": True})
+        m = acc.parse_manifest(d)
+        self.assertEqual(acc.verify_log(m, "PASS: PATH A — x\nNOT_RUN: PATH Ka needs a cluster\nNOT_RUN: PATH Kb needs a cluster\n", ["A", "K"]), [])
+        self.assertEqual(len(acc.verify_log(m, "PASS: PATH A — x\nNOT_RUN: PATH Ka needs a cluster\n", ["A", "K"])), 1)
+        self.assertEqual(len(acc.verify_log(make(), "PASS: PATH A — x\nNOT_RUN: PATH B needs a cluster\n", ["A", "B"])), 1)   # an ordinary path may not
+        d["paths"][-1]["kind"] = False
+        with self.assertRaisesRegex(acc.ManifestError, "kindOnly needs kind"):
+            acc.parse_manifest(d)
+
     def test_unselected_paths_may_be_absent(self):
         self.assertEqual(self.v("PASS: PATH A — x\n", ["A"]), [])
 

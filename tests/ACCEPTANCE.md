@@ -61,6 +61,8 @@ and keep it across restarts (a WSL host with systemd applies `/etc/sysctl.d/` at
 `printf 'fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n' > /etc/sysctl.d/60-inotify.conf && sysctl --system`.
 Never raise it from inside another cluster's node container, and never with a privileged container an agent starts on its own.
 
+A path that only the kind script runs (`kindOnly: true` in the manifest, PATH J3k: the Kubernetes backend of the delivery extractor) prints `NOT_RUN: PATH <id> ...` in compose, and `verify` accepts that for it.
+
 Do not wait on real embeddings in any other tier. A path that needs them belongs in T3.
 
 ## The embedding double
@@ -86,6 +88,7 @@ Measured on 2026-11-26, this machine (20 cores, shared with the owner's other wo
 | Run | Wall clock | Of which the paths |
 |---|---|---|
 | T1, `--changed idp-cmi` (A E F G H N P0 P1 P2 P3 C), double | 5 min 41 s | 4 min 23 s (P1 99 s, P2 91 s, P0 34 s, P3 30 s, the others a few seconds) |
+| T1, `--changed idp-host,idp-sandbox` (28 paths: the delivered-files batch, 2026-12-16; J3 is the new path, 74 s), double | 11 min 22 s (the script; images already built) | 10 min 3 s (O 75 s, X1 97 s, P2 92 s, J3 74 s, P5 56 s, J2 55 s, P3 30 s, M6 27 s, V1 21 s, the others under 15 s) |
 | T2, every path, double | 8 min 1 s | 6 min 23 s (O 73 s, P1 90 s, P2 91 s, P0 33 s, P3 30 s, M6 26 s, the other 19 paths 2 to 6 s each) |
 | T3, A P1 P2, real image | 25 min 37 s | P1 205 s, P2 1201 s (P2g's drain 1103 s: the CPU embedding of the chunks) |
 | before: every path, real image | about 28 min | P2g's drain about 17 min of it |

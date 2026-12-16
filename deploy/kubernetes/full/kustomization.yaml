@@ -232,6 +232,14 @@ patches:
                 # page address of their own
                 externalTools: ["web__*"]
                 confirmTools: ["web__web_open_url"]
+                # two-stage delivery (idp-host D268 to D278): a file is staged by one of these tools, checked by the HOST segment by segment, then committed with the write ticket or discarded; without
+                # this entry the gateway delivers unchecked (the direct mode that stays only for the window of the change). The sandbox's catalogue must list the commit tool, or the HOST offers no delivery tool
+                deliveries:
+                  - stage: [sandbox__sandbox_export_file, sandbox__document_export]
+                    commit: sandbox__sandbox_delivery_commit
+                    discard: sandbox__sandbox_delivery_discard
+            # one staging call takes up to 50 s and must end before the HOST gives up on it: with deliveries the HOST refuses to start below 55 seconds (idp-host D268)
+            toolTimeoutSeconds: 60
   - target: {kind: Deployment, name: idp-host}
     patch: *http-probes
   # H6 (idp-host D104, D105): deletion and erasure under their own database role, and the master key of the erasure records (Secret idp-host-eraser, tests/kind/full.sh; the login is the Job kind-eraser-login). The HOST's
@@ -255,6 +263,9 @@ patches:
           IDP_WORKSPACE_OIDC_CLIENT_ID: "workspace-shell"
           IDP_WORKSPACE_PUBLIC_URL: "http://127.0.0.1:17560"
           IDP_WORKSPACE_SIGNING_KEY_FILE: "/etc/idp/signing/signing.pem"
+          # the file endpoint for the sandbox (idp-workspace D23): with it set, a host.run action gets a write ticket and the HOST offers its agents the delivery tools. It is listened on in the pod and NO Service exposes it, no NetworkPolicy opens it,
+          # and the sandbox's files address (IDP_SANDBOX_FILES_URL above) names a Service that does not exist: on this cluster a file can be staged and checked and no commit can succeed (PATH J3k relies on that)
+          IDP_WORKSPACE_INTERNAL_LISTEN: "0.0.0.0:8561"
           IDP_LOG_LEVEL: "info"
           IDP_METRICS_LISTEN: "0.0.0.0:9566"
   - target: {kind: ConfigMap, name: idp-workspace-config}
@@ -382,7 +393,7 @@ patches:
             clients:
               idp-host: {kind: platform, host: true}
               idp-probe: {kind: platform}
-            hostOnlyTools: ["web__*", "thirdparty__*"]
+            hostOnlyTools: ["web__*", "thirdparty__*", "sandbox__sandbox_delivery_*"]   # the delivery commit and discard tools are the HOST's alone (idp-sandbox D44, delivered-files design v2 section 2.3)
   - target: {kind: Deployment, name: idp-mcp-gateway-edge-1}
     patch: |-
       - {op: replace, path: /spec/replicas, value: 1}
@@ -407,6 +418,18 @@ patches:
       - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_SANDBOX_CALLER_AUDIENCE, value: "http://idp-sandbox.idp-sandbox.svc.cluster.local:8570/mcp"}}
       - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: gateway-caller-keys, mountPath: /etc/idp/gateway, readOnly: true}}
       - {op: add, path: /spec/template/spec/volumes/-, value: {name: gateway-caller-keys, configMap: {name: idp-sandbox-gateway-caller-keys}}}
+  # ================= idp-sandbox: two-stage delivery of the members' files (idp-sandbox ADR-0001 D44 to D50, delivered-files design v2 sections 2.5 to 2.7) =================
+  # Every file given to a member is staged, checked by the extractor (a Job of its own in idp-sandbox-runs, role `check`, under IDP_SANDBOX_CHECK_RUNTIME_CLASS or, when that is not set, the runs' RuntimeClass, which
+  # tests/kind/full.sh sets as gvisor on a cluster that has it) and delivered only when the HOST commits it. The image is built by idp-sandbox/deploy/filecheck/build.sh and loaded into the cluster by tests/kind/full.sh; its
+  # NetworkPolicy (no network at all), the Role (Jobs and ConfigMaps of the runs namespace) and the ConfigMap quota (128: two 25 MiB inputs of 26 pieces each) are idp-sandbox's own manifests. The flag changes the gateway's
+  # catalogue, which tests/kind/full.sh approves in its one window (mcp_setup.py grants the two HOST-only tools by name). It needs the Workspace's internal file endpoint: the service name is the one of idp-sandbox/deploy/kubernetes/sandbox.yaml;
+  # THE WORKSPACE'S FILE ENDPOINT IS NOT REACHABLE FROM THE SANDBOX HERE (the Workspace listens on its internal port, IDP_WORKSPACE_INTERNAL_LISTEN in the Workspace environment, so that runs get write tickets, but no Service or NetworkPolicy exposes it and the address above names no Service), so on kind a file can be staged and checked but a commit fails: no kind path delivers a file (PATH J3 is compose's; PATH J3k uses the failure). The ingest sandbox (ingest.yaml)
+  # never gets the flag. The Deployment stays replicas 1 / strategy Recreate (stages are in memory): tools/k8s_check.py fails otherwise.
+  - target: {kind: Deployment, name: idp-sandbox, namespace: idp-sandbox}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_SANDBOX_STAGED_DELIVERY, value: "1"}}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_SANDBOX_FILECHECK_IMAGE, value: "idp-sandbox-filecheck:dev"}}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_SANDBOX_FILES_URL, value: "http://idp-workspace-internal.idp-workspace.svc.cluster.local:8561/internal/v1/files"}}
   # ================= idp-mcp-bridge: Keycloak's keys over plain http inside the cluster, the Workspace's redirect address =================
   # The OAuth side's settings are the operator's own (the shipped Deployment says so): the Workspace's callback page, Keycloak's realm, the bridge's
   # audience and the one client whose token is accepted, and the realm role of the operators who authorize reviewer accounts. The secrets and files

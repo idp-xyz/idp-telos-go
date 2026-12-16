@@ -236,6 +236,11 @@ if HOST in schemas:
         ('release_output_message', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
         # 1.17.0 (image input, D202-D214): the view ticket of an image attachment
         ('options_image_attachment_with_view_ticket', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewTicket': 'ddd.eee.fff'}]})),
+        # 1.18.0 (two-stage delivery, D268): what the delivery service says about a staged file (example 0: ok with text, 1: an image, 2: refused)
+        ('staged_delivery_ok_two_segments', HOST, 'StagedDelivery', 0, P('forms.full', 'a\u001eb')),
+        ('staged_delivery_refused_without_forms', HOST, 'StagedDelivery', 2, S(verdict='unreadable')),
+        ('staged_delivery_refused_with_a_stage', HOST, 'StagedDelivery', 2, S(stage='a1' * 16)),
+        ('staged_delivery_refused_without_sha256', HOST, 'StagedDelivery', 2, U('sha256')),
         ('release_output_activity_limits', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'delivery': 'activity', 'activityType': 'example/plan', 'maxBytes': 262144, 'maxDepth': 64, 'maxAttempts': 1,
                                                                                          'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
     ]
@@ -276,6 +281,17 @@ if HOST in schemas:
         ('host_options_view_ticket_empty', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewTicket': ''}]})),
         ('host_options_view_ticket_too_long', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewTicket': 'a.' + 'b' * 8190 + '.c'}]})),
         ('host_options_attachment_unknown_field', HOST, 'RunOptions', 0, S(**{'idp.host/attachments': [{'ref': 'e17b3c58-2a40-4d9f-b6c1-7a05d8f2c394', 'name': 'photo.png', 'mediaType': 'image/png', 'size': 1000, 'sha256': '5e' * 32, 'ticket': 'aaa.bbb.ccc', 'viewUrl': 'http://x'}]})),
+        # 1.18.0 (D268)
+        ('staged_delivery_ok_without_forms', HOST, 'StagedDelivery', 0, U('forms')),
+        ('staged_delivery_ok_without_stage', HOST, 'StagedDelivery', 0, U('stage')),
+        ('staged_delivery_image_with_forms', HOST, 'StagedDelivery', 1, S(forms={'full': 'x'})),
+        ('staged_delivery_refused_with_empty_sha256', HOST, 'StagedDelivery', 2, S(sha256='')),
+        ('staged_delivery_ok_with_empty_sha256', HOST, 'StagedDelivery', 0, S(sha256='')),
+        ('staged_delivery_refused_with_forms', HOST, 'StagedDelivery', 2, S(forms={'full': 'x'})),
+        ('staged_delivery_unknown_verdict', HOST, 'StagedDelivery', 0, S(verdict='maybe')),
+        ('staged_delivery_stage_not_hex', HOST, 'StagedDelivery', 0, S(stage='z' * 32)),
+        ('staged_delivery_unknown_field', HOST, 'StagedDelivery', 0, S(extra=1)),
+        ('staged_delivery_detail_with_a_file_name', HOST, 'StagedDelivery', 2, S(detail='季度 报告.docx')),
         ('host_wrong_schema_version', HOST, 'AgentRelease', 0, S(schemaVersion='idp.host.agent/v2')),
         ('host_version_zero', HOST, 'AgentRelease', 0, S(version=0)),
         ('host_bad_agent_name', HOST, 'AgentRelease', 0, S(agentName='Parcel Assistant')),

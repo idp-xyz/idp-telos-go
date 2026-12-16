@@ -101,6 +101,22 @@ class PlatformTest(unittest.TestCase):
         for want in ("out of date", "two owners", "gamma is not a catalogued", "idp.telos.zeta is not registered", "no evidence"):
             self.assertIn(want, text)
 
+    def test_the_golden_files_of_host_and_sandbox_must_be_the_same_bytes(self):
+        pairs = [(a, fa, b, fb) for a, fa, b, fb in tp.GOLDEN_PAIRS]
+        self.assertEqual(self.platform().golden_problems(), [])   # no checkouts of the two: nothing to compare (check() reports them as no checkout)
+        for repo in ("idp-sandbox", "idp-host"):
+            git_repo(self.root / repo, {"README.md": repo})
+        self.assertTrue(all("must both exist" in x for x in self.platform().golden_problems()), self.platform().golden_problems())
+        for a, fa, b, fb in pairs:
+            write(self.root / a / fa, '{"forms": []}\n')
+            write(self.root / b / fb, '{"forms": []}\n')
+        self.assertEqual(self.platform().golden_problems(), [])
+        write(self.root / "idp-host" / pairs[1][3], '{"forms": [1]}\n')
+        problems = self.platform().golden_problems()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("differ", problems[0])
+        self.assertIn("stage_results.json", problems[0])
+
     def test_a_platform_image_is_recorded_in_the_bom_with_its_source_tree(self):
         write(self.root / "catalog/images.yaml", "images:\n  - {name: demo-image, image: demo-image, path: deploy/images/demo}\n")
         write(self.root / "deploy/images/demo/Dockerfile", "FROM scratch\n")
