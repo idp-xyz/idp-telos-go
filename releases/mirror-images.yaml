@@ -72,6 +72,10 @@ images:
     tag: "1.26.11-bookworm"
     target: ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__golang__1.26.11-bookworm
     aliases: [docker.io/library/golang:1.26.11-bookworm]
+  - source: public.ecr.aws/docker/library/golang@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+    tag: "1.26.12-bookworm"
+    target: ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__golang__1.26.12-bookworm
+    aliases: [docker.io/library/golang:1.26.12-bookworm]
   # the gVisor drill of idp-sandbox (a moving tag: the digest below is the one mirrored today)
   - source: public.ecr.aws/docker/library/docker@sha256:4bbc7223f81db790097c6dea42fb93e05b8fead4f0431fbe6ccaba6e8473201c
     tag: "dind"
