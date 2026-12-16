@@ -1109,3 +1109,25 @@ idp-workspace D41-1 到 D41-11，迁移 **0010**（表 `run_files`：每个附�
 各组件改用修补过标准库安全问题的 Go：idp-mcp、idp-host、idp-cmi、idp-workspace、idp-sandbox、idp-browser、idp-eer 用 go1.26.12（idp-eer 的构建镜像是镜像库的 `golang:1.26.12-bookworm`，按 digest），idp-web 与 idp-mcp-bridge 用 go1.27.5；idp-web、idp-mcp-bridge、idp-browser、idp-eer 还把 `golang.org/x/net` 升了补丁版本。没有迁移，没有契约、配置或清单的变化，所以不跑 kind。构建要用仓库 `go.mod` 的 `toolchain` 行（`GOTOOLCHAIN=auto`），不要用别的本机 Go 覆盖。
 
 **验收：** compose，`EMBED=double`，全部路径，每个组件的镜像都从下面的提交重新构建（mcp 861ac72、host a005f81、cmi 5871ff7、workspace 18e38b5、sandbox 3f70158、browser 10d9963、eer e4188b5、web 5ff8dfa、mcp-bridge 9e53db6）：33 条路径、114 项通过，路径合计 778 秒、整个脚本 919 秒；`verify` 通过。用 `go version -m` 看最后的二进制：host、cmi、workspace、sandbox、sandbox-egress、mcp 的 gateway 与 registry、browser 与 browser-proxy、eer 的五个程序都是 go1.26.12，idp-web、idp-web-pdf、idp-mcp-bridge 是 go1.27.5。同一次提交里 compose 的 `edge` 网络固定为 `10.253.80.0/24`（见"故障排查"的第一行）。
+
+## 升级须知（安全第一批：成员文字先判后写、文件名、清扫结束超期的运行，2026-12-16）
+
+idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`SafeName` 与沙箱取同一组不显示的字符）。契约 `idp.telos.host` 不变。
+
+**部署顺序（D265、D267，沙箱 D43）：HOST（ac5d9fd 及以后）和沙箱（e67781d）在同一个时段上线，随后在网关上为沙箱的目标重新发现并批准目录。** HOST 只认 schema 里的名字标记（`format: idp-file-name` 或 `idp-pdf-name`）：工具带 `idp-delivery` 却没有标记，就拒绝它的交付。按工具名的过渡已经去掉（D267），因为网关暴露的名字总带目标前缀（`sandbox__…`），按名字永远对不上。沙箱这两个工具的 schema 变了，所以**网关的目录会漂移**：`driftAction: block` 时，重新批准之前对沙箱的所有调用都被拒绝（idp-mcp D51）。**因此从 HOST 上线到沙箱目录批准完成，交付文件一律被拒**，这几步要在一个时段里做完：重新发现、审阅、授权（工具名要精确）、编译并部署发布件。平台脚本（`deploy/compose/mcp_setup.py`）每次都从头发现，不需要改。idp-workspace 随后升级，它的 `SafeName` 用同一组属性，不比沙箱宽。`catalog/` 和 `releases/` 不需要重新生成：平台检查的是 BOM 里的提交，BOM 要等这一批合进来以后再生成。
+
+**迁移 0021（idp-host）：** `runs.wait_until`、两个部分索引（`runs_wait_sweep`、`runs_deadline_sweep`），按租户逐个回填（每条语句都带 `tenant_id`），已结束的运行清掉 11 个密封列。**没有 CHECK。** 同以往的迁移：先停 API 与 worker 再迁移，升级后启动。
+
+**之后的 CHECK 迁移（D260）：** "终态运行不持有密封列"（`runs_terminal_purged`）要等没有旧实例在跑再加。升级到带 0021 的版本后，旧版本的实例若还在跑，会让已结束的运行再带上凭据列（旧 `Finish` 终态时只清 5 个，其余 6 个仍可能写进去）。这条迁移要先清、再加约束、再校验：`UPDATE runs SET credential = NULL, credential_expires_at = NULL, credential_refresh = NULL, credential_ref = NULL, credential_renewing_until = NULL, credential_renew_token = NULL, cmi_credential = NULL, cmi_credential_ref = NULL, cmi_renewing_until = NULL, cmi_renew_token = NULL, file_tickets = NULL WHERE status IN ('COMPLETED','FAILED','CANCELED')`（按租户逐个，写法照 0017），然后 `ALTER TABLE runs ADD CONSTRAINT runs_terminal_purged CHECK (…) NOT VALID`，最后 `VALIDATE CONSTRAINT`。没有这样清就加，会在有旧实例时让它们结束运行失败。
+
+**成员会注意到的名字规则（D239、D262、D264、sandbox D41–D43）：** 文字不被改写，只拿掉不显示的字符（Unicode 属性 Cf、默认可忽略、变体选择符，三个仓库同一组）与双向控制；交付的名字经过"去不显示字符 → SafeName → NFKC → SafeName"，结果必须再走一遍不变，由 HOST 写进 schema 标了名字的那个属性，沙箱只在过滤什么也不改时接受，否则拒绝。因此：
+- 全角冒号 `：` 会被去掉，全角括号 `（）` 变成 `()`；全角斜线 `／`、`＼` 变成 `-`（`收入／支出.xlsx` → `收入-支出.xlsx`）；`document_export` 的名字要补 `.pdf` 再检查，过长的截断后以空格或点结尾的由下一遍修剪；
+- 给定的名字里的 ASCII `/` 或 `\` 是路径分隔符，**拒绝**，不取最后一段；从 `path` 派生的名字取最后一段；
+- 形状被拒（不是不动点、什么也不剩、不是文本、工具没有名字标记）时模型读到固定的原因 `file name not accepted: …; choose a plain name such as report-2024.docx`，事件 reason 是 `file_name_refused`，不是 `member_text_blocked`，所以不计入对成员文字的撤下；命中被拦的词或脱敏的名字仍是 `member_text_blocked`；
+- 有 `idp-delivery` 属性却没有名字标记的工具被拒绝（HOST 无法核对交付的名字）。
+
+**其他行为变化：** 给成员看的文字（`idp-member-text` 的参数）在写下任何东西之前先判：被拒的调用在事件、线程消息、`tool_calls`、事件 API 与 SSE 重放、确认卡里只留占位 `{"withheld":"member_text_blocked"}`，不问确认；判定不看调用后来的状态。参数严格读取（重复键、末尾多余数据、最外层不是对象都拒绝）。D41 的抢救交付先过同样的检查。**清扫**（每个进程一个 goroutine，缺省每 5 秒，读数据库的时钟）：AWAITING_INPUT、AWAITING_SUBAGENT、QUEUED，或租约已过期的 RUNNING，过了 `deadline_at` 就直接置 FAILED `RUN_TIMEOUT`（`fencing_epoch` 加一，租约清空，`started_at` 不动），同一条语句清掉 11 个密封列，未决确认置 EXPIRED，活动的子运行一并结束，子运行的截止时间不晚于父运行。新事件 `idp.host/run.swept {reason: "deadline", was: <原状态>}`；父运行先被叫醒时 `was` 可能是 QUEUED，结果相同。过期之后的确认返回 409。**监控：**`run.swept` 多，说明成员常把运行停在确认上。
+
+**残留（ADR D236–D266）：** 调用方（frontend）工具的参数宿主不判；终态运行的刷新令牌没有吊销（只清库里的密封列，不通知网关）；其他工具（不是成员文字、不交付文件的）的参数与结果原样写入，是否也要遮蔽等决定人回答；升级前已写入的被拒文字仍留在 `run_events`，不回溯清理；去掉不显示的字符会损伤交付文字里合法的 ZWJ/ZWNJ 与表情的 U+FE0F。
+
+**验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。

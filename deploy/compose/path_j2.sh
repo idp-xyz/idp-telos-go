@@ -21,10 +21,14 @@ PY
 J2_OUT="$(python3 -I deploy/compose/j2_check.py "$J2_CFG")" || j2_bad "the steps above failed"
 declare -A J2R=()
 while IFS=$'\t' read -r id what; do [[ -n "$id" ]] && J2R[$id]="$what"; done <<< "$J2_OUT"
-for id in J2a J2b J2c J2d J2e; do [[ -n "${J2R[$id]:-}" ]] || j2_bad "the steps did not report $id: $J2_OUT"; done
+for id in J2a J2b J2c J2d J2e J2f J2g J2h J2i; do [[ -n "${J2R[$id]:-}" ]] || j2_bad "the steps did not report $id: $J2_OUT"; done
 "${C[@]}" exec -T postgres psql -U postgres -d idp_web -Atc "DELETE FROM daily_usage WHERE tenant = '$TENANT'" >/dev/null
 echo "PASS: PATH J2a — ${J2R[J2a]}"
 echo "PASS: PATH J2b — ${J2R[J2b]}"
 echo "PASS: PATH J2c — ${J2R[J2c]}"
 echo "PASS: PATH J2d — ${J2R[J2d]}"
 echo "PASS: PATH J2e — ${J2R[J2e]}"
+echo "PASS: PATH J2f — ${J2R[J2f]}"
+echo "PASS: PATH J2g — ${J2R[J2g]}"
+echo "PASS: PATH J2h — ${J2R[J2h]}"
+echo "PASS: PATH J2i — ${J2R[J2i]}"
