@@ -438,6 +438,7 @@ idp-web 若要用每日配额，要先给它建库（`idp-web migrate`、`ensure
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
+| compose：所有令牌都被拒（`UNAUTHENTICATED … invalid token`），各服务取 Keycloak 的 JWKS 超时；`edge` 上别的容器连 Keycloak 的 `edge` 地址超时，经 `upstream` 却通，Keycloak 的网卡收不到任何包 | Docker 留下的 raw 表 PREROUTING 规则（"direct routing" 保护：`ip daddr <地址> iifname != "br-…" drop`）属于一个已经不存在的网桥，却还卡着这个地址（2026-12-15：`192.168.80.4`，Docker 重启也不清）；新网络碰巧分到同一个地址，发往它的包被丢 | `sudo iptables-save -t raw \| grep <Keycloak 的 edge 地址>`（`docker inspect` 看地址），**只有规则里的 `-i br-…` 网桥已经不存在时**才删（`sudo iptables -t raw -D PREROUTING …`）；别碰别的项目的规则（如 `idp-dev` 的 `172.18.x`）。预防：compose 的 `edge`（唯一有发布端口的网络）固定用 `10.253.80.0/24`（和 `ingestnet` 一样），不再用默认地址池，免得和别处留下的规则撞地址 |
 | Pod `ImagePullBackOff`，日志 `proxyconnect tcp: 127.0.0.1:45221 … refused` | 节点继承了宿主的代理 | 把镜像加载进节点；`imagePullPolicy: IfNotPresent` 或 `:dev` 标签 |
 | `check.py`：`nothing-left-behind` 失败，列出 `persistentvolumeclaim/…` | 上一次检查崩了或被中断，留下了工作区 | `kubectl -n idp-sandbox-runs delete pvc --all`，或等 30 分钟空闲回收 |
 | `kind load docker-image`：`ctr … images import … failed` | containerd 镜像存储保存了全平台 | `docker save --platform linux/amd64` 再 `kind load image-archive` |
@@ -1102,3 +1103,9 @@ idp-workspace D41-1 到 D41-11，迁移 **0010**（表 `run_files`：每个附�
 **页面上的"这个助手打不开下面这些附件：…"**：这条运行的助手没有任何工具能打开这些文件（或者模型没有看到图），它被告知这一点，也被要求直说而不是猜内容。重新打开会话之后页面用上面的列表画文件条和这条提示。**监控：**提示多，说明成员常给没有文件工具的助手附文件；给助手配接收文件的工具，或者告诉成员。删除会话和擦除成员会一起删掉这些行。
 
 **验收：** 全部受影响的路径（compose，`EMBED=double`，idp-workspace `unopenable` ce819bc、idp-host `att` 74b0d24，其余为 main，`select --changed idp-workspace`）：21 条路径通过，`verify` 通过。PATH V1j 加了：成员在会话的运行列表里看到没有工具的运行的两个附件（位置 1 的 doc.pdf、位置 2 的 internal-blocks.png）和 `unopenable: [1, 2]`，有沙箱工具的运行只有附件；管理员列同一个会话的运行得 404；删除会话之后这两个运行的四行 `run_files` 都没了。
+
+## 升级须知（Go 1.26.12 / 1.27.5 安全更新，2026-12-16）
+
+各组件改用修补过标准库安全问题的 Go：idp-mcp、idp-host、idp-cmi、idp-workspace、idp-sandbox、idp-browser、idp-eer 用 go1.26.12（idp-eer 的构建镜像是镜像库的 `golang:1.26.12-bookworm`，按 digest），idp-web 与 idp-mcp-bridge 用 go1.27.5；idp-web、idp-mcp-bridge、idp-browser、idp-eer 还把 `golang.org/x/net` 升了补丁版本。没有迁移，没有契约、配置或清单的变化，所以不跑 kind。构建要用仓库 `go.mod` 的 `toolchain` 行（`GOTOOLCHAIN=auto`），不要用别的本机 Go 覆盖。
+
+**验收：** compose，`EMBED=double`，全部路径，每个组件的镜像都从下面的提交重新构建（mcp 861ac72、host a005f81、cmi 5871ff7、workspace 18e38b5、sandbox 3f70158、browser 10d9963、eer e4188b5、web 5ff8dfa、mcp-bridge 9e53db6）：33 条路径、114 项通过，路径合计 778 秒、整个脚本 919 秒；`verify` 通过。用 `go version -m` 看最后的二进制：host、cmi、workspace、sandbox、sandbox-egress、mcp 的 gateway 与 registry、browser 与 browser-proxy、eer 的五个程序都是 go1.26.12，idp-web、idp-web-pdf、idp-mcp-bridge 是 go1.27.5。同一次提交里 compose 的 `edge` 网络固定为 `10.253.80.0/24`（见"故障排查"的第一行）。

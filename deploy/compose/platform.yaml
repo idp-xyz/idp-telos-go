@@ -36,7 +36,8 @@ x-oidc: &oidc
   IDP_DEV_MODE: 'false'
 
 networks:
-  edge: {}
+  edge:                         # the only network with published ports: a subnet of its own, so that no address the default pools hand out elsewhere
+    ipam: {config: [{subnet: 10.253.80.0/24}]}   # (or a rule Docker leaked for one: 2026-12-15, raw PREROUTING dropped 192.168.80.4) can collide with it
   upstream: {internal: true}
   data: {internal: true}
   bridgenet: {internal: true}   # the bridge's ports: the gateway, the registry, the Workspace (and Keycloak, which the bridge calls) and nothing else
