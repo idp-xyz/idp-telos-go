@@ -716,6 +716,7 @@ VECTOR_COPIES = {
     'idp-mcp': 'internal/gateway/testdata/caller-assertion-v1.json',
     'idp-sandbox': 'internal/mcp/testdata/caller-assertion-v1.json',
     'idp-web': 'internal/mcp/testdata/caller-assertion-v1.json',
+    'idp-mcp-bridge': 'internal/mcp/testdata/caller-assertion-v1.json',
 }
 vectors_bytes = (ROOT / VECTORS).read_bytes()
 try:
