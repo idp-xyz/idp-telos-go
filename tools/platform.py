@@ -275,8 +275,12 @@ class Platform:
 
 # idp-host and idp-sandbox each keep a copy of two golden files and test against their own: the sandbox's corpus of ordinary files (what HOST's check must never refuse) and its
 # staged results (what the HOST must read). The two copies being the same bytes is what makes the two repositories' tests one test (delivered-files design v2, 附二.3).
+# The third is the shared name vectors (the file-name rules and the characters that are not shown): the sandbox produces names.json, and idp-host and idp-workspace keep a
+# byte-for-byte copy and test their own rules against it (name-vectors-design.md).
 GOLDEN_PAIRS = [("idp-sandbox", "tests/corpus/forms/corpus_forms.json", "idp-host", "internal/harness/testdata/corpus_forms.json"),
-                ("idp-sandbox", "tests/corpus/stage_results.json", "idp-host", "internal/run/testdata/stage_results.json")]
+                ("idp-sandbox", "tests/corpus/stage_results.json", "idp-host", "internal/run/testdata/stage_results.json"),
+                ("idp-sandbox", "internal/files/testdata/names.json", "idp-host", "internal/harness/testdata/names.json"),
+                ("idp-sandbox", "internal/files/testdata/names.json", "idp-workspace", "internal/files/testdata/names.json")]
 
 
 HEADERS = {

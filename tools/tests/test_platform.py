@@ -104,7 +104,7 @@ class PlatformTest(unittest.TestCase):
     def test_the_golden_files_of_host_and_sandbox_must_be_the_same_bytes(self):
         pairs = [(a, fa, b, fb) for a, fa, b, fb in tp.GOLDEN_PAIRS]
         self.assertEqual(self.platform().golden_problems(), [])   # no checkouts of the two: nothing to compare (check() reports them as no checkout)
-        for repo in ("idp-sandbox", "idp-host"):
+        for repo in ("idp-sandbox", "idp-host", "idp-workspace"):
             git_repo(self.root / repo, {"README.md": repo})
         self.assertTrue(all("must both exist" in x for x in self.platform().golden_problems()), self.platform().golden_problems())
         for a, fa, b, fb in pairs:
@@ -116,6 +116,18 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("differ", problems[0])
         self.assertIn("stage_results.json", problems[0])
+        # the shared name vectors: a differing copy in either consumer is reported by name
+        write(self.root / "idp-host" / pairs[1][3], '{"forms": []}\n')
+        self.assertEqual(self.platform().golden_problems(), [])
+        for i, repo in ((2, "idp-host"), (3, "idp-workspace")):
+            write(self.root / repo / pairs[i][3], '{"notShown": [[173, 174]]}\n')
+            problems = self.platform().golden_problems()
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("names.json", problems[0])
+            self.assertIn(repo, problems[0])
+            self.assertIn("differ", problems[0])
+            write(self.root / repo / pairs[i][3], '{"forms": []}\n')
+        self.assertEqual(self.platform().golden_problems(), [])
 
     def test_a_platform_image_is_recorded_in_the_bom_with_its_source_tree(self):
         write(self.root / "catalog/images.yaml", "images:\n  - {name: demo-image, image: demo-image, path: deploy/images/demo}\n")
