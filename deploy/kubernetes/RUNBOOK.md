@@ -1132,6 +1132,25 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（第五批：等原件的版本超期自动撤回，2026-12-21）
+
+idp-cmi（D95，迁移 0025，契约不变，仍是 `idp.telos.cmi` 1.9.0）。设计 `docs/adr/cmi-pending-ttl-design.md`（本地，不入库）。
+
+**变了什么：** 带 `awaitsOriginal` 写的版本（`pending`）如果 `pendingTTL`（缺省 7 天）里没有任何活动，就由清理循环撤回（`revoked`），和成员自己撤回一样：配额释放，排队中的转换任务认领时以 "document changed" 结束，原件对象不删（D54：对象只在擦除时清除）。活动指版本创建、它的转换任务创建或结束（存原件和手动重试都会建任务）；有一个 `running` 且租约有效的任务时不撤。
+
+**配置：** `knowledge.pendingTTL`，带单位（`36h`、`7d`），1 小时到 90 天；写 `0` 关闭；越界、没单位、空串都拒绝启动。清理跟着现有的 `Sweep`（`IDP_CMI_SWEEP`，缺省 1 分钟），每轮最多 500 条，`SKIP LOCKED`。
+
+**迁移 0025：**
+- 部分索引 `knowledge_documents_pending`：建索引时会挡住对 `knowledge_documents` 的写入几秒，挑写入少的时候上。
+- `sweeper` 角色收窄：原来对 `knowledge_documents` 是 `FOR ALL` 不设限，现在只能读、只能把 `active` 改成 `expired`、`pending` 改成 `revoked`（擦除中的不动），触发器 `knowledge_documents_sweeper_guard` 保证除状态、`revision`、`revoked_*`、`in_force_since` 以外的列一个都不变。上一版的到期语句不变，滚动升级期间照常工作。
+- `sweeper` 对 `knowledge_conversions` 只读。`memory_records`、`idempotency_keys` 上的 `sweeper` 策略仍是 `FOR ALL`（不在这一批，ADR D95 记着）。
+
+**观测：** 指标 `idp_cmi_pending_expired_total`；有撤回的那一轮一行 INFO（只有条数）；审计 `knowledge.revoke`，`reason: pending_expired`，执行者 `idp-cmi/sweeper`。
+
+**成员会注意到的：** 一份上传了却一直没转成文本的文档（原件没传、转换失败没重试、转换关着），一周后在"我的知识库"里变成已撤回，占的配额回来了。要保留就在一周内重新上传原件或重试转换。
+
+**回滚：** 把 `pendingTTL` 设成 `0` 即可停掉；回到上一版二进制也行（迁移 0025 不影响它）。
+
 ## 升级须知（安全第三批：去掉直接模式，2026-12-21）
 
 idp-host（D288 起，契约不变，仍是 `idp.telos.host` 1.18.0）。设计 `docs/adr/delivered-files-design-v2.md` 附五（本地，不入库）。
