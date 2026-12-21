@@ -1132,17 +1132,32 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（安全第三批：去掉直接模式，2026-12-21）
+
+idp-host（D288 起，契约不变，仍是 `idp.telos.host` 1.18.0）。设计 `docs/adr/delivered-files-design-v2.md` 附五（本地，不入库）。
+
+**变了什么：** 写票据只交给交付服务的提交工具。网关没配 `deliveries`（或本轮的工具列表里提交、丢弃工具缺失、形状不对）时，HOST 不提供这个网关里任何带 `idp-delivery` 的工具：没有"不检查就交付"的模式了。模型如果照样调用，读到固定文字"files cannot be delivered from this run: the delivery service is not available"，不发出请求。
+
+**升级前查：** 每个列出交付工具的网关（有沙箱 target 的）都配了 `deliveries`（第二批的第 4 步做完）。没配的部署升级后交付失败（失败即拒），不会漏检。平台的 compose、kind、试用环境都已配。
+
+**观测：**
+- 启动日志：`gateway has no deliveries configured: the HOST offers none of its tools that deliver files`（没有交付工具的网关，比如联网，也会打这一行，可以忽略）。
+- 每个进程、每个网关、每个工具一次：`a delivering tool is not offered: it is not a staging tool of a delivery service that is ready in this tool list`。
+- 指标：`idp_host_delivery_unchecked_total` 删除；`idp_host_delivery_tool_dropped_total` 照旧（有数说明有交付工具没提供，查配置）；模型调了被扣下的交付工具记 `idp_host_file_withheld_total{reason="delivery_unavailable"}`。
+
+**回滚：** 回到第二批的 HOST 即可；第二批的 HOST 配了 `deliveries` 时行为相同。
+
 ## 升级须知（安全第二批：交给成员的文件分两段交付，2026-12-16）
 
 idp-host（D268 起，契约 `idp.telos.host` 1.18.0）、idp-sandbox（D44–D50，`docs/RUNBOOK.md` §8，新镜像 `idp-sandbox-filecheck`）。设计 `docs/adr/delivered-files-design-v2.md`（本地，不入库）。**这是一次要在一个窗口里做完的变更：中间任何一步停下，交付都失败（不是不检查就交付）。**
 
 **部署顺序（v2 §9；沙箱 RUNBOOK §8）：**
 1. 发布契约 1.18.0（`idp-contracts/idp.telos.host/1.18.0/`，含 `openapi.yaml`，`tools/validate.py`）。
-2. 上 HOST 1.18.0，**不配** `deliveries`：和旧沙箱照常工作（直接模式，启动 WARN，每次交付记 `idp_host_delivery_unchecked_total`）。
+2. 上 HOST 1.18.0，**不配** `deliveries`：和旧沙箱照常工作（直接模式，启动 WARN，每次交付记 `idp_host_delivery_unchecked_total`）。**第三批起没有直接模式**：从第二批之前的版本升级时，HOST 与 `deliveries` 要一起上，第 3、4 步做完之前交付失败（不会漏检）。
 3. 构建 `idp-sandbox-filecheck`（`idp-sandbox/deploy/filecheck/build.sh`，在 `umask 022` 下：脚本的自检把一个临时文件以 65534 绑定进容器，`umask 077` 下读不到，构建会失败）并让节点拿得到它；上新沙箱，**两个实例（`sandbox`、`sandbox-ingest`）都先关着开关**。目录不变。
 4. 一个窗口里做完：交互沙箱打开 `IDP_SANDBOX_STAGED_DELIVERY=1`（加 `IDP_SANDBOX_FILECHECK_IMAGE`、`IDP_SANDBOX_FILES_URL`）→ 目录漂移，`driftAction: block` 挡住这个 target → 重新发现、四眼批准 → 按确切名字把 `sandbox_delivery_commit`、`sandbox_delivery_discard` 授给 HOST 的角色（`deploy/compose/mcp_setup.py`，`EXPECT_STAGED_DELIVERY=1` 时目录里没有这两个就停下）→ 网关的 `hostOnlyTools` 加 `sandbox__sandbox_delivery_*`（任何发布件的允许列表都不写它们）→ HOST 配 `gateways[].deliveries` 与 `toolTimeoutSeconds`（不小于 55，HOST 启动时检查），滚动重启。
 5. T1 → kind → T2 → BOM。
-6. 下一个 BOM 去掉直接模式（网关列出带 `idp-delivery` 的工具却没配 `deliveries` 时 HOST 不提供它们）。
+6. 下一个 BOM 去掉直接模式（网关列出带 `idp-delivery` 的工具却没配 `deliveries` 时 HOST 不提供它们）。**已在第三批做完（D288）。**
 
 **漂移期间这个 target 的所有沙箱工具都不可用，不只是交付：** 开关一开，沙箱目录与已批准的不同，网关的漂移检查（`driftAction: block`）挡住整个 `sandbox` target，`sandbox_create`、`sandbox_run` 也一样，直到重新批准。要在没有成员用沙箱的时段做；`sandbox-ingest` 在另一个 target（系统网关）上，不受影响。
 
@@ -1153,7 +1168,7 @@ idp-host（D268 起，契约 `idp.telos.host` 1.18.0）、idp-sandbox（D44–D5
 - **`sandbox-ingest` 的开关永远关着。** 它的所有者是 `ingest`，开着开关沙箱拒绝启动；系统网关的目录从不变，CMI 不用改。PATH J3e 查它的已批准目录摘要与搭建时相同、没有交付工具。
 - **抽取器的命名空间不进日志采集。** Kubernetes 上每次检查是 `idp-sandbox-runs` 里一个角色标签为 `check` 的 Job，输入是分块的 ConfigMap（读完输出就删），节点上的 Pod 日志里短暂有抽取器的输出（成员文件的文字）。把 `idp-sandbox-runs`（与 `idp-sandbox-ingest-runs`）排除在日志采集之外；etcd 里 ConfigMap 的历史靠压缩与加密（平台负责）。Docker 后端的抽取器容器用 `LogConfig: none`。
 - **配额与限额：** 运行命名空间的 ConfigMap 配额升到 128（沙箱自己的清单；两个 25 MiB 的检查各 26 块）；每成员 2 个暂存、全局 8 个，每成员同时 1 个检查、每分钟 6 次导出（`IDP_SANDBOX_EXPORTS_PER_MINUTE`；验收把它提到 120，因为 PATH J3 一个成员几分钟里交付三十个文件）；沙箱容器内存按 8 个暂存 × 传输上限（25 MiB 时 200 MiB）加两个检查给。
-- **HOST：** `toolTimeoutSeconds` 不小于 55（一次暂存最多 50 秒）；每个 HOST 进程同时最多检查 2 个文件，检查预算 60 秒；指标 `idp_host_file_withheld_total{reason}`、`idp_host_delivery_mismatch_total`（有数就告警：文件已交出而提交结果与暂存不同）、`idp_host_delivery_unchecked_total`（直接模式，窗口之外应为 0）、`idp_host_delivery_tool_dropped_total`。
+- **HOST：** `toolTimeoutSeconds` 不小于 55（一次暂存最多 50 秒）；每个 HOST 进程同时最多检查 2 个文件，检查预算 60 秒；指标 `idp_host_file_withheld_total{reason}`、`idp_host_delivery_mismatch_total`（有数就告警：文件已交出而提交结果与暂存不同）、`idp_host_delivery_unchecked_total`（直接模式，窗口之外应为 0；第三批起删除）、`idp_host_delivery_tool_dropped_total`。
 
 **成员会注意到的：** 被拒的文件模型读到固定的原因（不带文件里的字和名字），事件是 `idp.host/file.withheld {toolCallId, reason}`；`file.delivered` 多一个 `checked`（`text`、`partial`、`image`）；PNG 与 JPEG 去掉元数据（EXIF、tEXt 等）后才算摘要，所以交付的图与工作区里的不是同一个摘要；照片的方向信息随之丢失。类型白名单：pdf、docx、xlsx、pptx、md、txt、csv、png、jpg；其余一律拒。
 
