@@ -5,8 +5,10 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+TOOLS = str(Path(__file__).resolve().parents[1])
+sys.path.insert(0, TOOLS)
 import k8s_check  # noqa: E402
+sys.path.remove(TOOLS)   # tools/platform.py would shadow the standard library's platform for the tests imported after this one
 
 GOOD = {"kind": "Deployment", "metadata": {"name": "idp-sandbox", "namespace": "idp-sandbox"}, "spec": {"replicas": 1, "strategy": {"type": "Recreate"}}}
 
