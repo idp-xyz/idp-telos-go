@@ -201,6 +201,7 @@ MEMS="$(p1_sql "SELECT id FROM memory_records WHERE scope_kind = 'subject' AND s
 # The projection events of the erased objects (idp-cmi D79): the erasure retires them in the transaction that sets its barrier (RequestErasure: processed_at = now(), processed_reason = 'erased'), and the purge
 # retires again what a writer queued after the barrier. So no wait on the projection is needed, in either embed mode: when the request has returned, none of those events is unprocessed, whatever is queued
 # for other documents. No vector exists for an erased object either (the erasure sets embedding NULL and embedding_model 'erased'; a vector written later would carry the model's name).
+T_PRE="$(p1_sql "SELECT now()")"   # the database's clock just before the count: an event of EV_PRE that the projection ends from here on is counted below, not held against the erasure
 EV_PRE="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ((kind = 'chunk' AND object_id IN ($IDS)) OR (kind = 'memory' AND object_id IN ($MEMS)))")"   # queued for the erased objects when the erasure is requested (it takes effect at the approval)
 # H6 (idp-cmi D82): an eraser requests (nothing happens yet), another approves, and the barrier is set and the queued events retired in the approval's transaction: that call is the one that must return promptly
 ER_ID="$(cmi_erasure_request '{"subject":"'"$CAROL_ID"'","reason":"P2: the member left"}')"
@@ -223,8 +224,12 @@ T_ER=$(python3 -c "print(round(($(p2_now_ms) - $t0) / 1000, 1))")
 VEC_ER="$(p1_sql "$P2_VEC")"
 EV_LEFT="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_at IS NULL AND ($P2_ERASED_EV)")"; EV_TOTAL="$(p1_sql "SELECT count(*) FROM projection_events WHERE $P2_ERASED_EV")"
 P2_RETIRED="$(p1_sql "SELECT count(*) FROM projection_events WHERE processed_reason = 'erased' AND ($P2_ERASED_EV)")"
+# an event that was queued at the count and that the projection itself ended before the erasure reached it (the count and the approval are two
+# statements apart, and with the double the projection is quick): it was not there for the erasure to retire. On a loaded machine 4 such events
+# failed this check (2026-12-22) though nothing was wrong: none was left unprocessed and no vector existed.
+P2_BYPROJ="$(p1_sql "SELECT count(*) FROM projection_events WHERE ($P2_ERASED_EV) AND processed_at >= '$T_PRE' AND processed_reason IS DISTINCT FROM 'erased'")"
 [[ "$VEC_ER" == 0 ]] || p2_bad "(g): $VEC_ER vectors of erased objects exist after the erasure (want none: no embedding, none written after it)"
-[[ "$EV_LEFT" == 0 && "$P2_RETIRED" -ge "$EV_PRE" ]] || p2_bad "(g): after the erasure was verified $EV_LEFT of the erased objects' events are unprocessed and $P2_RETIRED of $EV_TOTAL are marked erased (of which $EV_PRE were queued when the request was made)"
+[[ "$EV_LEFT" == 0 && $(( P2_RETIRED + P2_BYPROJ )) -ge "$EV_PRE" ]] || p2_bad "(g): after the erasure was verified $EV_LEFT of the erased objects' events are unprocessed, $P2_RETIRED of $EV_TOTAL are marked erased and the projection ended $P2_BYPROJ since the count (of which $EV_PRE were queued when the request was made)"
 JOBS1="$(p1_sql "SELECT count(*) FROM knowledge_conversions WHERE document_id IN ($IDS)")"; TICK1="$(p1_sql "SELECT count(*) FROM knowledge_ticket_uses WHERE document_id IN ($IDS)")"
 TEXT1="$(p1_sql "SELECT count(*) FROM knowledge_chunks WHERE document_id IN ($IDS) AND (content <> '[erased]' OR index_text <> '[erased]')")"
 LOCS1="$(p1_sql "SELECT count(*) FROM knowledge_chunks WHERE document_id IN ($IDS) AND (sheet <> '' OR cell_range <> '' OR heading_path <> '' OR table_name <> '')")"
