@@ -76,7 +76,7 @@ class DoubleTest(unittest.TestCase):
         assert "Bearer" not in out and "tpat_" not in out and "tprt_" not in out and "tpcode_" not in out and "s3cret-of-pre" not in out, "the double's log holds a secret"
 
     def setUp(self):
-        self.ctl({"wrong_iss": None, "require_scope": None, "expires_in": None, "inject": None, "rotate": True, "auth_error": None})
+        self.ctl({"wrong_iss": None, "require_scope": None, "expires_in": None, "inject": None, "rotate": True, "auth_error": None, "revoke_fail": None})
 
     # ---- helpers ----
     def req(self, method, path, body=None, headers=None, opener=PLAIN):
@@ -213,6 +213,37 @@ class DoubleTest(unittest.TestCase):
         self.req("POST", "/_test/revoke-all")
         self.assertEqual(self.mcp(other["access_token"])[0], 401)
         self.assertEqual(self.token({"grant_type": "refresh_token", "refresh_token": other["refresh_token"], "client_id": Doc.client_id, "resource": self.base + "/mcp"})[0], 400)
+
+    def test_the_revocation_failure_switch_is_off_by_default_fails_one_resource_only_and_resets(self):
+        def pre():
+            _, loc, verifier = self.authorize("bob", "pre", self.base + "/pre/mcp")
+            code = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query)["code"][0]
+            s, _, body = self.token({"grant_type": "authorization_code", "code": code, "code_verifier": verifier, "redirect_uri": self.redirect, "resource": self.base + "/pre/mcp"}, "pre:s3cret-of-pre")
+            self.assertEqual(s, 200, body)
+            return json.loads(body)
+
+        def revoke(token, basic=None):
+            h, form = {"Content-Type": "application/x-www-form-urlencoded"}, {"token": token}
+            if basic:
+                h["Authorization"] = "Basic " + base64.b64encode(basic.encode()).decode()
+            else:
+                form["client_id"] = Doc.client_id
+            status = self.req("POST", "/revoke", urllib.parse.urlencode(form).encode(), h)[0]
+            return status, next(t["revoked"] for t in self.tokens() if t["value"] == token)
+
+        basic = "pre:s3cret-of-pre"
+        self.assertNotIn("revoke_fail", json.loads(self.req("GET", "/_test/config")[2]))
+        self.assertEqual(revoke(self.connect()[0]["access_token"]), (200, True))
+        self.assertEqual(revoke(pre()["access_token"], basic), (200, True))
+        for path, mcp, prereg in (("/pre/mcp", (200, True), (503, False)), ("/mcp", (503, False), (200, True))):
+            self.ctl({"revoke_fail": path})
+            a, b = self.connect()[0], pre()
+            for kind in ("refresh_token", "access_token"):
+                self.assertEqual(revoke(a[kind]), mcp, (path, kind))
+                self.assertEqual(revoke(b[kind], basic), prereg, (path, kind))
+        self.ctl({"revoke_fail": None})
+        self.assertEqual(revoke(a["access_token"]), (200, True))   # refused a moment ago
+        self.assertNotIn("revoke_fail", json.loads(self.req("GET", "/_test/config")[2]))
 
     def test_it_records_every_request_with_headers_and_bodies(self):
         n = max([r["n"] for r in json.loads(self.req("GET", "/_test/requests")[2])] or [0])

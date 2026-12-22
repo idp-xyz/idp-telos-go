@@ -21,7 +21,8 @@ Test controls (the acceptance only; /_test/*):
                                (tools/call needs it: a token without it is answered 403 insufficient_scope), expires_in <seconds> (of the
                                access tokens issued from now on; 3600), rotate (refresh tokens rotate; true), inject "<text>" (appended to
                                the echo result: text that tries to instruct the model), auth_error "<code>" (the authorization request is
-                               answered with that error). null puts a switch back
+                               answered with that error), revoke_fail "/mcp" or "/pre/mcp" (POST /revoke of a token issued for that resource is
+                               answered 503 and revokes nothing; the other resource's are revoked). null puts a switch back
   POST /_test/expire           every access token issued so far is expired
   POST /_test/revoke-all       every token issued so far is revoked
   GET  /_test/requests?since=N the requests received after number N: [{n, method, path, query, headers, body, status}] (headers and bodies, as received)
@@ -265,9 +266,10 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(401, {'error': 'invalid_client'})
         with lock:
             t = tokens.get((form.get('token') or [''])[0])
-            if t:
+            down = bool(t) and t['resource'] == RESOURCES.get(config.get('revoke_fail'))
+            if t and not down:
                 t['revoked'] = True
-        self.send(200, b'')
+        self.send(503 if down else 200, b'')
 
     # ---- the protected resource ----
     def unauthorized(self, path, error='', status=401):

@@ -222,7 +222,7 @@ paths:
     kindBudgetSeconds: 240
     budgetSeconds: 180
     script: deploy/compose/path_o.sh
-    files: [deploy/compose/bridge_check.py, deploy/compose/bridge_setup.py, deploy/compose/thirdparty_double.py]
+    files: [deploy/compose/lib_thirdparty.sh, deploy/compose/bridge_check.py, deploy/compose/bridge_setup.py, deploy/compose/thirdparty_double.py]
   - id: P0
     pass: [P0a, P0b, P0c, P0d, P0e, P0f, P0g]
     components: [idp-cmi]
@@ -361,14 +361,14 @@ paths:
     files: [deploy/compose/kb5_check.py]
     notes: KB5 through the Workspace's routes as members. Compose only. Erases dave and erin as subjects at its end, after P3 and P4 and U1 that use them
   - id: X1
-    pass: [X1a, X1b, X1c, X1d, X1e, X1f]
-    components: [idp-host, idp-cmi, idp-workspace, idp-mcp, idp-sandbox, idp-web]
+    pass: [X1a, X1b, X1c, X1d, X1e, X1f, X1g, X1h]
+    components: [idp-host, idp-cmi, idp-workspace, idp-mcp, idp-sandbox, idp-web, idp-mcp-bridge]
     needs: [J0]
     uses: [frank, gina, eli, eva, mia]
     erases: [frank]
     budgetSeconds: 240
     script: deploy/compose/path_x1.sh
-    files: [deploy/compose/x1_check.py, tools/erase_subject.py]
+    files: [deploy/compose/x1_check.py, tools/erase_subject.py, deploy/compose/lib_thirdparty.sh, deploy/compose/bridge_check.py, deploy/compose/thirdparty_double.py]
     notes: deleting a conversation and erasing a person with two erasers (H6). Compose only. frank and gina are members of its own (P0, P2, P3, P5 and U1 erase or use bob, carol, dave and erin); needs J0 for the office agent and app; makes three web searches of the tenant's three a day and zeroes the count before and after
   - id: C
     pass: [C]

@@ -6,6 +6,7 @@ CONFIG.json is written by deploy/compose/path_x1.sh (tokens, ids, the psql comma
 line of that id) and the first failure prints `FAIL: PATH X1x ...` to stderr and exits 1. The person erased is frank; gina is a member who must be untouched; mia is an eraser of another tenant.
 The secret phrases never go to a log of this script: a hit is reported by table or service and a count, never by the line.
 """
+import hashlib
 import json
 import os
 import re
@@ -264,6 +265,51 @@ def kcall(method, path, body=None):
     return r.status, b
 
 
+# what the bridge and the third party have of frank right before his account is disabled (X1g): without it, "nothing is left" would prove nothing
+STEP[0] = 'X1g'
+FAILS, REVOKES = 'thirdparty-pre', 'thirdparty'   # the connection whose revocations the third party refuses (path_x1.sh sets revoke_fail), and the one it accepts
+RESOURCE = {REVOKES: CFG['tp_base'] + '/mcp', FAILS: CFG['tp_base'] + '/pre/mcp'}
+FRANK_HASH = hashlib.sha256(f'{CFG["tenant"]}/{FRANK}'.encode()).hexdigest()[:8]
+
+
+def third(path):
+    return want(200, call(CFG['tp'], 'GET', path, ''), 'the third party\'s ' + path.split('?')[0])
+
+
+def newest(user, resource):
+    """The newest access and refresh token the third party issued to the user for the resource: what the bridge holds."""
+    mine = [t for t in third('/_test/tokens') if t['user'] == user and t['resource'] == resource]
+    out = [[t for t in mine if t['kind'] == k][-1:] for k in ('access', 'refresh')]
+    need(all(out), f'the third party issued no access and refresh token to {user} for {resource}')
+    return [x[0] for x in out]
+
+
+def bridge_rows(member):
+    return tuple(count('bridge', f"SELECT count(*) FROM {t} WHERE member = '{member}'") for t in ('grants', 'pending_states', 'unconfirmed_revocations'))
+
+
+def offboard_lines():
+    r = subprocess.run(CFG['bridge_logs'], capture_output=True, text=True, timeout=60)
+    need(r.returncode == 0, f'the bridge\'s log could not be read: {r.stderr[:200]}')
+    out = []
+    for line in r.stdout.splitlines():
+        if line.startswith('{') and '"offboard"' in line:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get('event') == 'offboard' and d.get('member') == FRANK_HASH:
+                out.append(d)
+    return out
+
+
+need(bridge_rows(FRANK) == (2, 1, 1), f'the bridge has {bridge_rows(FRANK)} rows of frank in grants, pending_states and unconfirmed_revocations, want (2, 1, 1): the check would prove nothing')
+need(bridge_rows(GINA) == (1, 0, 0), f'the bridge has {bridge_rows(GINA)} rows of gina, want (1, 0, 0)')
+HELD = {c: newest('frank', r) for c, r in RESOURCE.items()}
+need(not any(t['revoked'] for ts in HELD.values() for t in ts), 'a token of frank\'s was revoked at the third party before his account was disabled')
+OFF0 = len(offboard_lines())
+TP0 = max([r['n'] for r in third('/_test/requests')] or [0])
+STEP[0] = 'X1d'
 # offboarding (RUNBOOK step 0): the Workspace memberships go through the Workspace's admin route (the Workspace names its members by preferred_username)
 need(call(WS, 'DELETE', '/api/v1/workspaces/us-ops/members/frank', T['alice'])[0] in (200, 204), 'frank\'s membership of us-ops was not removed through the Workspace admin route')
 st, b = kcall('GET', '/admin/realms/idp/users?username=frank&exact=true')
@@ -329,6 +375,32 @@ for c, base in (('host', HOST), ('cmi', CMI), ('workspace', WS), ('mcp', REG)):
 ok('X1d', f'the account of frank was deactivated in Keycloak first (his sessions revoked, a new sign-in refused); tools/erase_subject.py, fed the subject on its standard input, requested the erasure in the HOST, the CMI, the Workspace and idp-mcp '
           f'with eli\'s tokens (state file without the subject, nothing took effect), eli\'s own approval was refused, eva approved and all four reached verified; the eraser of another tenant (mia) is answered the same non-2xx for a real erasure id and a random one at every component ({other}: no existence oracle); an eraser\'s token reads no content (403 at the HOST, the CMI, the Workspace and the registry)')
 
+# ---------------------------------------------------------------------------------------------------------------------------------- the third-party authorizations: the bridge's reconciliation found the disabled account by itself
+STEP[0] = 'X1g'
+# the state it ends in, not what one call answered: nobody called the bridge, its reconciliation (every 5 s here) runs beside the steps above
+t0 = time.time()
+while True:
+    left, lines = bridge_rows(FRANK), offboard_lines()[OFF0:]
+    if left == (0, 0, 0) and lines:
+        break
+    need(time.time() - t0 < 30, f'30 s after the erasure the bridge still has {left} rows of frank (grants, pending_states, unconfirmed_revocations) and wrote {len(lines)} audit line(s) of his offboarding')
+    time.sleep(1)
+said = {k: sorted({c for d in lines for c in d.get(k) or []}) for k in ('failedConnections', 'notRevocableConnections', 'previouslyUnconfirmedConnections')}
+need(said == {'failedConnections': [FAILS], 'notRevocableConnections': [], 'previouslyUnconfirmedConnections': ['x1-earlier']}, f'the bridge\'s audit of frank\'s offboarding names {said}')
+need(all(d.get('reason') == 'user_disabled' for d in lines), f'the reasons of the offboarding: {[d.get("reason") for d in lines]}')
+answers = {}
+for q in third(f'/_test/requests?since={TP0}'):
+    if q['path'] == '/revoke':
+        answers.setdefault((urllib.parse.parse_qs(q['body']).get('token') or [''])[0], []).append(q['status'])
+for c, status in ((REVOKES, 200), (FAILS, 503)):
+    got = [answers.get(t['value'], []) for t in HELD[c]]
+    need(all(status in g for g in got), f'the revocations of frank\'s access and refresh token of {c} were answered {got} by the third party (want {status} for each)')
+    need(all(t['revoked'] == (status == 200) for t in newest('frank', RESOURCE[c])), f'at the third party frank\'s tokens of {c} are {"live" if status == 200 else "revoked"}')
+need(bridge_rows(GINA) == (1, 0, 0) and not any(t['revoked'] for t in newest('gina', RESOURCE[REVOKES])), f'gina\'s authorization was touched: rows {bridge_rows(GINA)}')
+ok('X1g', f'frank held authorizations of {REVOKES} and {FAILS} at the third party, one he had not finished and an earlier revocation never confirmed (that row was seeded in SQL); after his account was disabled the bridge offboarded him by itself '
+          f'({lines[0].get("source")}, user_disabled): no row of his in grants, pending_states or unconfirmed_revocations; the third party revoked his access and refresh token of {REVOKES} and refused those of {FAILS} (503), and the bridge\'s audit line for the '
+          f'hashed member {FRANK_HASH} says so: failedConnections {said["failedConnections"]}, previouslyUnconfirmedConnections {said["previouslyUnconfirmedConnections"]}; gina\'s grant is still there and her tokens are live')
+
 # ---------------------------------------------------------------------------------------------------------------------------------- scans
 STEP[0] = 'X1e'
 RUN_IDS = TREE + [R_FILE, R3]
@@ -336,14 +408,21 @@ NEEDLES = [FRANK, S1, S2, S3]
 # the declared exclusions per component (the RUNBOOK lists them): the erasure records are retained processing records that hold the subject only as a keyed HMAC; (the workspace membership is removed in step 0 and is no longer excluded)
 # the HOST's accountability records (releases, policies, evaluations, the audit of administrators' decisions) are retained by decision and hold no free text of his
 EXCLUDE = {'host': {'erasures', 'schema_migrations'}, 'cmi': {'erasures', 'schema_migrations'}, 'workspace': {'erasures', 'schema_migrations'}, 'mcp': {'erasures', 'schema_migrations'}}
+
+
+def scan(db, exclude, needles):
+    """(the tables looked at, {table: rows that hold a needle}) of a database."""
+    tables = [t for t in sql(db, "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1").split('\n') if t and t not in exclude]
+    pat = ' OR '.join(f"x::text LIKE '%{n}%'" for n in needles)
+    found = {t: count(db, f'SELECT count(*) FROM "{t}" AS x WHERE {pat}') for t in tables}
+    return tables, {t: n for t, n in found.items() if n}
+
+
 hits = {}
 for db in ('host', 'cmi', 'workspace', 'mcp'):
-    tables = [t for t in sql(db, "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1").split('\n') if t and t not in EXCLUDE[db]]
-    pat = ' OR '.join(f"x::text LIKE '%{n}%'" for n in NEEDLES + (['frank'] if db == 'workspace' else []))   # the Workspace's subject is the username
-    for t in tables:
-        n = count(db, f'SELECT count(*) FROM "{t}" AS x WHERE {pat}')
-        if n:
-            hits.setdefault(db, {})[t] = n
+    _, in_db = scan(db, EXCLUDE[db], NEEDLES + (['frank'] if db == 'workspace' else []))   # the Workspace's subject is the username
+    if in_db:
+        hits[db] = in_db
 need(not hits, f'the subject id or a secret phrase is still in a table (database: table: rows): {hits}')
 need(count('mcp', f"SELECT count(*) FROM invocations WHERE id IN ({ids_in(INV_IDS)}) AND args_digest IS NOT NULL") == 0, 'args_digest is not NULL on frank\'s call records of the gateway')
 # the tombstones keep ids by design; what must not remain is content under them
@@ -360,9 +439,18 @@ for svc_line in (logs.stdout + logs.stderr).splitlines():
         if n in svc_line:
             found[name] = found.get(name, 0) + 1
 need(not found, f'a secret phrase is in the logs of HOST, Workspace, CMI, gateway or registry: {found} lines (the lines are not printed)')
-ok('X1e', f'after the erasure none of the {len(CFG["dbs"])} databases (every table of idp_host, idp_cmi, idp_workspace, idp_mcp; excluded: the erasure records and the migrations table; the Workspace membership was removed in step 0) holds frank\'s subject id or any of his '
+ok('X1e', f'after the erasure none of the {len(EXCLUDE)} databases (every table of idp_host, idp_cmi, idp_workspace, idp_mcp; excluded: the erasure records and the migrations table; the Workspace membership was removed in step 0) holds frank\'s subject id or any of his '
           f'three secret phrases, the HOST has no message, event, tool call or source of his runs, the CMI no memory of them, the HOST\'s outbox is drained, and the logs of the HOST (API and worker), the Workspace, the CMI, the gateway and '
           f'the registry hold none of the phrases (compose has no trace collector; subject ids in logs are allowed by design, with the logs\' retention)')
+
+# ---------------------------------------------------------------------------------------------------------------------------------- the bridge's database, nothing excluded
+STEP[0] = 'X1h'
+tables, left = scan('bridge', set(), NEEDLES + ['frank'])
+need({'grants', 'pending_states', 'unconfirmed_revocations', 'client_registrations'} <= set(tables), f'the tables of idp_bridge are {tables}: the scan did not see what it is for')
+need(not left, f'frank\'s subject id, his name or a secret phrase is still in idp_bridge (table: rows): {left}')
+_, others = scan('bridge', set(), [GINA])
+need(others.get('grants') == 1, f'the same scan does not find gina, who still has a grant: {others}')
+ok('X1h', f'no table of idp_bridge ({len(tables)}, none excluded) holds frank\'s subject id, his name or any of his three secret phrases; the same scan finds gina\'s grant')
 
 # ---------------------------------------------------------------------------------------------------------------------------------- the others
 STEP[0] = 'X1f'

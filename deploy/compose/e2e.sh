@@ -183,7 +183,7 @@ export IDP_SANDBOX_EXPORTS_PER_MINUTE=120
 set -a; source "$ENVF"; set +a
 
 for repo in idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-web idp-mcp-bridge idp-browser; do
-  [[ -d "$repo/.git" ]] || { echo "BLOCKED: $repo is not checked out next to this repository" >&2; exit 2; }
+  [[ -e "$repo/.git" ]] || { echo "BLOCKED: $repo is not checked out next to this repository" >&2; exit 2; }
 done
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
   bash idp-cmi/deploy/build.sh idp-cmi:dev
@@ -754,6 +754,7 @@ call() { # call EXPECTED METHOD URL TOKEN [BODY]
   cat "$out"; rm -f "$out"
 }
 field() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
+bridge_sql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_bridge -tAc "$1"; }   # PATH O and PATH X1
 # idp-mcp: registry, a gateway that verifies Keycloak tokens, and the sandbox as its upstream
 "${C[@]}" run --rm -T mcp-admin migrate >/dev/null
 "${C[@]}" run --rm -T mcp-admin ensure-login idp_mcp_svc >/dev/null
@@ -1741,7 +1742,6 @@ idp_cut() { docker network disconnect idp-telos-platform_bridgenet "$("${C[@]}" 
 idp_restore() { docker network connect --alias keycloak idp-telos-platform_bridgenet "$("${C[@]}" ps -q keycloak)"; }
 o_bridge_log() { "${C[@]}" logs --no-color --no-log-prefix bridge 2>/dev/null; }
 o_diag() { "${C[@]}" logs --tail 30 bridge thirdparty mcp-registry mcp-gateway host host-worker workspace; }
-bridge_sql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_bridge -tAc "$1"; }
 o_dump() { "${C[@]}" exec -T postgres pg_dump -U postgres -a -d "$1" 2>/dev/null; }
 o_collect() {
   local svc db
