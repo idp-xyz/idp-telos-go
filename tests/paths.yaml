@@ -69,6 +69,15 @@ paths:
     budgetSeconds: 90
     script: deploy/compose/path_r1.sh
     notes: the inbox item of a run whose follower was lost (idp-workspace D71 to D75). Restarts the workspace while a run of PATH I's app waits for bob, lets the run end, and reads his inbox once, more than 30 s later (most of the path's time is that wait). Compose only
+  - id: Q1
+    pass: [Q1a, Q1b, Q1c, Q1d]
+    components: [idp-host, idp-workspace]
+    needs: [I]
+    uses: [carol, erin, gina]
+    kind: false
+    budgetSeconds: 35
+    script: deploy/compose/path_q1.sh
+    notes: an owner's share of the tenant's concurrent runs (idp-host D320 to D322; IDP_HOST_OWNER_RUN_SHARE=60 in platform.yaml, 6 of 10), with runs of PATH I's app that wait for a confirmation. Cancels every run it starts; the members are ones who have no run before it and few sandbox workspaces after it. Compose only
   - id: J0
     pass: [J0]
     components: [idp-host, idp-mcp, idp-sandbox, idp-workspace]

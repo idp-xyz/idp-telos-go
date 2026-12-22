@@ -620,6 +620,9 @@ services:
       IDP_HOST_ERASURE_KEY: ${IDP_HOST_ERASURE_KEY:?run deploy/compose/e2e.sh}
       IDP_HOST_MEMBER_ROLES: ws-member,ws-admin   # KB8 (idp-host D68, D69-1): only people who hold one of these roles have their CMI token kept and the knowledge tools offered; unset, nobody does (fail closed)
       IDP_HOST_CONFIG: /etc/idp/host.yaml
+      # idp-host D320: one owner may hold 60% of the tenant's concurrent runs (6 of the default 10), so that one member, or a framed app in a member's
+      # session, cannot take them all (PATH Q1). The worker inherits it: it creates the runs of sub-agents. Off (0) where one identity stands for many people
+      IDP_HOST_OWNER_RUN_SHARE: '60'
       IDP_HOST_WORKERS: '0'
     volumes: ['../../.local/platform/host.yaml:/etc/idp/host.yaml:ro', '../../.local/platform/cmi-client.secret:/etc/idp/cmi-client.secret:ro', '../../.local/platform/host.key:/etc/idp/host.key:ro', '../../.local/platform/live-model.key:/etc/idp/live-model.key:ro']
     extra_hosts: ['host.docker.internal:host-gateway']   # MODEL=live: the model forwarder on the Docker host
