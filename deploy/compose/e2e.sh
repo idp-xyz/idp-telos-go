@@ -1907,6 +1907,16 @@ else
 fi
 path_end U1; else path_skip U1; fi
 
+if want U2; then path_start U2
+# ---- PATH U2: a surface in the member's conversation (idp-workspace D43 to D49, idp-host D312, contract 1.20.0): Chromium signs dave in, he asks the surface agent, the shell draws what the HOST bound from the data tool double
+# (deploy/compose/path_u2.sh, browser_surface.mjs); uses the model double's json: flow and the service datatool; with MODEL=live it is NOT_RUN. Compose only ----
+if [[ "$MODEL" == live ]]; then
+  for id in U2a U2b U2c U2d U2e U2f; do echo "NOT_RUN: PATH $id uses the model double's json: flow (MODEL=fake)"; done
+else
+  source deploy/compose/path_u2.sh
+fi
+path_end U2; else path_skip U2; fi
+
 if want P5; then path_start P5
 # ---- PATH P5: the knowledge base as members use it (KB5; idp-cmi D81, idp-workspace D35 and D36, idp-host 1.14.0): uploads, duplicates, zip imports and their limits, metadata, outline and download, a member outside the department,
 # reports, an orphaned alias, a citation's locator, the erasure of the importer and the reporter; through the Workspace's routes as members (deploy/compose/path_p5.sh, kb5_check.py). Erases dave and erin: nothing after it uses them ----

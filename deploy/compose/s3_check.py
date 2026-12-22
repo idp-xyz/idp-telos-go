@@ -1,4 +1,4 @@
-"""PATH S3 (HOST's surface result handler; idp-host ADR-0001 D297-D310, contract idp.telos.host 1.19.0; docs/adr/host-surface-handler-design.md section 4).
+"""PATH S3 (HOST's surface result handler; idp-host ADR-0001 D297-D310, contract idp.telos.host 1.20.0; docs/adr/host-surface-handler-design.md section 4).
 
     python3 -I deploy/compose/s3_check.py CONFIG.json
 
@@ -21,6 +21,7 @@ import urllib.parse
 
 CFG = json.load(open(sys.argv[1], encoding='utf-8'))
 HOST, R, T, CATALOG = CFG['host'], CFG['r'], CFG['tokens'], CFG['catalog']
+MINOR_DIGITS = json.load(open(CFG['currencies'], encoding='utf-8'))['minorDigits']   # EII's table (the copy in idp-host)
 STEP = ['S3']
 TOOL, UNLISTED = 'fin__shipment_profit', 'fin__shipment_profit_unlisted'
 ENDPOINT = 'http://datatool:8591/mcp'
@@ -205,6 +206,7 @@ def dump(x):
 # ----------------------------------------------------------------------------------------------------------------------- (a) compile
 STEP[0] = 'S3a'
 need(re.match(r'^https://', CATALOG), f'the catalog id of the EII copy is {CATALOG!r}')
+need('CNY' in MINOR_DIGITS and 'HUF' not in MINOR_DIGITS, 'EII\'s currency table has changed: this path uses CNY as a currency in it and HUF as one outside it')
 switch(None)
 AGENT = f's3-{R}'
 rel = publish(AGENT, definition(surface()))
@@ -215,10 +217,11 @@ for name, d in (('activitytype', definition(surface(activityType='example/plan')
                 ('schema', definition(surface(schema={'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}))),
                 ('allow', definition(surface(), allow=[TOOL])),
                 ('nosource', definition(surface(surface={'catalog': CATALOG, 'spec': 'profit-lab', 'currency': 'CNY', 'sources': {}}))),
-                ('catalog', definition(surface(surface={'catalog': CATALOG + '-other', 'spec': 'profit-lab', 'currency': 'CNY', 'sources': {'shipment_profit': {'tool': TOOL}}})))):
+                ('catalog', definition(surface(surface={'catalog': CATALOG + '-other', 'spec': 'profit-lab', 'currency': 'CNY', 'sources': {'shipment_profit': {'tool': TOOL}}}))),
+                ('currency', definition(surface(surface={'catalog': CATALOG, 'spec': 'profit-lab', 'currency': 'HUF', 'sources': {'shipment_profit': {'tool': TOOL}}})))):
     refusals.append(f'{name} ({refused(f"s3-bad-{name}-{R}", d)})')
 ok('S3a', f'a surface release compiled and was approved (catalog {CATALOG} of the EII copy, spec profit-lab, currency CNY, shipment_profit -> {TOOL}, session legalEntity); refused with 422: '
-          f'activityType written, schema written, tools.allow not empty, the source missing, another catalog id: {", ".join(refusals)}')
+          f'activityType written, schema written, tools.allow not empty, the source missing, another catalog id, a currency outside EII\'s table (HUF): {", ".join(refusals)}')
 
 # ----------------------------------------------------------------------------------------------------------------------- (b) the surface
 STEP[0] = 'S3b'
@@ -237,7 +240,11 @@ need(len(acts) == 1, f'{len(acts)} ACTIVITY_SNAPSHOT events (want the surface al
 a = acts[0]
 surface_id = 'eii_' + hashlib.sha256((ME['tenant_id'] + '\x00' + run_b).encode()).hexdigest()[:32]
 need(a.get('activityType') == 'a2ui-surface' and a.get('messageId') == surface_id and a.get('replace') is True, f'the snapshot is {dump(a)[:300]} (want messageId {surface_id})')
-ops = a['content']['a2ui_operations']
+content = a['content']
+need(set(content) == {'a2ui_operations', 'currency', 'minorDigits'}, f'the snapshot\'s content has the keys {sorted(content)} (want a2ui_operations, currency, minorDigits and no other)')
+need(content['currency'] == 'CNY' and type(content['minorDigits']) is int and content['minorDigits'] == MINOR_DIGITS['CNY'],
+     f'the snapshot names {content["currency"]!r} with minorDigits {content["minorDigits"]!r} (want CNY with {MINOR_DIGITS["CNY"]}, as EII\'s table says)')
+content_digits, ops = content['minorDigits'], content['a2ui_operations']
 need(len(ops) == 3 and ops[0]['createSurface'] == {'surfaceId': surface_id, 'catalogId': CATALOG}, f'createSurface: {dump(ops)[:300]}')
 model = ops[1]['updateDataModel']
 need(model['path'] == '/' and model['value'] == DATA, f'the data model is {dump(model)} (want {dump(DATA)})')
@@ -249,7 +256,7 @@ need(set(v) == {'sources', 'ms'} and v['sources'] == [{'source': 'shipment_profi
      'params': {'target': 'default', 'limit': 'model', 'order': 'model', 'lossOnly': 'model', 'legalEntity': 'session'}}], f'surface.bound is {dump(v)}')
 said = dump({'name': bound[0]['name'], 'sources': v['sources']})
 need(not leaked(said) and not [p for p in ('profit_asc', LEGAL_ENTITY, 'true') if p in said], f'surface.bound carries a data or parameter value: {said}')
-ok('S3b', f'dave\'s run (lossOnly true, order profit_asc, limit 3) completed with exactly one ACTIVITY_SNAPSHOT a2ui-surface ({surface_id}, no generic snapshot, no text) whose data model equals the data tool\'s rows '
+ok('S3b', f'dave\'s run (lossOnly true, order profit_asc, limit 3) completed with exactly one ACTIVITY_SNAPSHOT a2ui-surface ({surface_id}, no generic snapshot, no text; content exactly a2ui_operations, currency CNY, minorDigits {content_digits}) whose data model equals the data tool\'s rows '
           f'S3Q-1003, -1001, -1004 and their totals (revenue {DATA["revenueCents"]}, cost {DATA["costCents"]}, profit {DATA["profitCents"]}, margin {DATA["marginPct"]}, gap {DATA["gapCents"]}), one surface.bound with '
           f'names, origins and a row count only')
 

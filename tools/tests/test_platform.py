@@ -203,6 +203,70 @@ class PlatformTest(unittest.TestCase):
         doc["components"][0]["vendored"] = {"idp-eii": "1" * 40}
         self.assertTrue([x for x in p.check(doc, p.matrix())[0] if "another idp-eii commit" in x])
 
+    def second_copy(self, commit_files):
+        """idp-workspace with a copy of idp-eii as it is now; returns the commit it was made from."""
+        commit = subprocess.run(["git", "-C", str(self.root / "idp-eii"), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        source = f"commit {commit}\n" + "".join(f"{hashlib.sha256(t.encode()).hexdigest()}  {n}\n" for n, t in sorted(commit_files.items()))
+        top = "apps/web/src/surface/vendor"
+        for n, t in commit_files.items():
+            write(self.root / "idp-workspace" / top / n, t)
+        write(self.root / "idp-workspace" / top / "SOURCE", source)
+        return commit
+
+    def two_components(self):
+        write(self.root / "catalog/components.yaml", "components:\n  - {name: idp-host, repository: x/h, contracts: {produces: null, consumes: []}}\n"
+                                                    "  - {name: idp-workspace, repository: x/w, contracts: {produces: null, consumes: []}}\n")
+
+    def test_a_component_without_its_copy_directory_is_skipped_until_it_has_one(self):
+        commit, _, _ = self.vendored()
+        self.two_components()
+        git_repo(self.root / "idp-workspace", {"README.md": "w"})
+        self.assertEqual(self.platform().vendored_problems(), ([], []))
+        entries = {e["name"]: e for e in self.platform().bom(docker=False)["components"]}
+        self.assertNotIn("vendored", entries["idp-workspace"])
+        self.second_copy({"catalog/currencies.json": "not in the commit\n"})   # once it exists, it is verified
+        problems, _ = self.platform().vendored_problems()
+        self.assertTrue(any("idp-workspace/apps/web/src/surface/vendor/catalog/currencies.json is not a file of idp-eii" in p for p in problems), problems)
+        entries = {e["name"]: e for e in self.platform().bom(docker=False)["components"]}
+        self.assertEqual(entries["idp-workspace"]["vendored"], {"idp-eii": commit})
+
+    def test_two_copies_of_one_origin_are_each_verified_and_must_name_one_commit(self):
+        first, host_copy, _ = self.vendored()
+        self.two_components()
+        git_repo(self.root / "idp-workspace", {"README.md": "w"})
+        self.second_copy({"go.mod": "module eii\n"})
+        p = self.platform()
+        doc = p.bom(docker=False)
+        self.assertEqual([e["vendored"] for e in doc["components"]], [{"idp-eii": first}, {"idp-eii": first}])
+        self.assertEqual(p.vendored_problems(), ([], []))
+        self.assertFalse([x for x in p.check(doc, p.matrix())[0] if "different commits" in x])
+        # idp-eii moves and only Workspace copies it again: each copy still holds by itself, together they do not
+        write(self.root / "idp-eii/go.mod", "module eii2\n")
+        run = lambda *a: subprocess.run(["git", "-C", str(self.root / "idp-eii"), "-c", "user.email=t@t", "-c", "user.name=t", *a], check=True, capture_output=True)
+        run("commit", "-qam", "second")
+        second = self.second_copy({"go.mod": "module eii2\n"})
+        problems, not_run = p.vendored_problems()
+        self.assertEqual(not_run, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("different commits", problems[0])
+        self.assertIn(f"idp-host {first[:12]}", problems[0])
+        self.assertIn(f"idp-workspace {second[:12]}", problems[0])
+        doc = p.bom(docker=False)
+        found = [x for x in p.check(doc, p.matrix())[0] if "different commits" in x]
+        self.assertTrue(any(x.startswith("platform-bom.yaml") for x in found), found)
+        # each copy is reported on its own
+        write(host_copy / "go.mod", "module edited\n")
+        write(self.root / "idp-workspace/apps/web/src/surface/vendor/go.mod", "module edited too\n")
+        text = "\n".join(p.vendored_problems()[0])
+        self.assertIn("idp-host/third_party/idp-eii/go.mod differs", text)
+        self.assertIn("idp-workspace/apps/web/src/surface/vendor/go.mod differs", text)
+
+    def test_the_bom_alone_shows_two_commits_when_no_copy_can_be_read(self):
+        doc = {"contracts": {"idp.telos.alpha": "1.1.0"}, "components": [{"name": "idp-host", "vendored": {"idp-eii": "1" * 40}},
+                                                                       {"name": "idp-workspace", "vendored": {"idp-eii": "2" * 40}}]}
+        p = self.platform()
+        self.assertTrue(any("different commits" in x for x in p.check(doc, p.matrix())[0]))
+
     def test_a_platform_image_is_recorded_in_the_bom_with_its_source_tree(self):
         write(self.root / "catalog/images.yaml", "images:\n  - {name: demo-image, image: demo-image, path: deploy/images/demo}\n")
         write(self.root / "deploy/images/demo/Dockerfile", "FROM scratch\n")

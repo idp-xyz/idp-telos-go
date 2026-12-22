@@ -81,6 +81,8 @@ class Platform:
         holds the named commit, it must also be byte for byte what that commit holds, read from git objects so that the origin's working tree does not
         matter. Without one, a not_run line says that only the manifest was verified."""
         problems, not_run = [], []
+        problems += commit_disagreements("vendored copy", [(component, origin, commit) for component, origin, copy in VENDORED
+                                                           for commit in [self.vendored_commit(component, copy)] if commit])
         for component, origin, copy in VENDORED:
             repo = self.checkout(component)
             if repo is None or not (repo / copy).exists():
@@ -154,7 +156,7 @@ class Platform:
             entry["clean"] = self.git(repo, "status", "--porcelain", "--untracked-files=no") == ""
             vendored = {origin: commit for component, origin, copy in VENDORED if component == c["name"]
                         for commit in [self.vendored_commit(component, copy)] if commit}
-            if vendored:   # a build's SBOM cannot name these commits (the module is a directory replacement)
+            if vendored:   # a build's SBOM cannot name these commits (the copies are not packages)
                 entry["vendored"] = vendored
             produced = c["contracts"]["produces"]
             if produced:
@@ -301,6 +303,9 @@ class Platform:
         for i in self.images:   # an image this repository builds, which the BOM does not record, would be published without a source
             if i["name"] not in in_images:
                 problems.append(f"platform-bom.yaml: the image {i['name']} is in catalog/images.yaml but not in the BOM (run tools/platform.py bom)")
+        # also from the BOM alone, where a component's checkout is missing
+        problems += commit_disagreements("platform-bom.yaml", [(entry["name"], origin, commit) for entry in bom_doc.get("components", [])
+                                                               for origin, commit in sorted((entry.get("vendored") or {}).items())])
         for entry in bom_doc.get("components", []):
             repo = self.checkout(entry["name"])
             if repo is None:
@@ -345,8 +350,20 @@ class Platform:
 
 
 # A component that carries a copy of another repository's sources: (component, origin, directory). idp-host compiles idp-eii from third_party/idp-eii
-# (ADR-0001 D298): the copy names its commit in SOURCE, and the BOM records that commit beside the component's own.
-VENDORED = [("idp-host", "idp-eii", "third_party/idp-eii")]
+# (ADR-0001 D298) and idp-workspace builds idp-eii's validator and tables from apps/web/src/surface/vendor (ADR-0001 D44): each copy names its commit in
+# SOURCE, and the BOM records that commit beside the component's own. Copies of one origin must name one commit: HOST's Go validator and Workspace's
+# TypeScript validator judge the same surfaces.
+VENDORED = [("idp-host", "idp-eii", "third_party/idp-eii"),
+            ("idp-workspace", "idp-eii", "apps/web/src/surface/vendor")]
+
+
+def commit_disagreements(what, claims):
+    """claims: (component, origin, commit). One line for each origin whose copies name more than one commit."""
+    by_origin = {}
+    for component, origin, commit in claims:
+        by_origin.setdefault(origin, {})[component] = commit
+    return [f"{what}: the copies of {origin} are of different commits (" + ", ".join(f"{c} {str(h)[:12]}" for c, h in sorted(copies.items())) + "): they must come from one commit"
+            for origin, copies in sorted(by_origin.items()) if len(set(copies.values())) > 1]
 SOURCE_COMMIT = re.compile(r"^commit ([0-9a-f]{40})$", re.M)
 SOURCE_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
 

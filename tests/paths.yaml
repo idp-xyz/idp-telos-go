@@ -303,7 +303,7 @@ paths:
     budgetSeconds: 60
     script: deploy/compose/path_s3.sh
     files: [deploy/compose/s3_check.py, deploy/compose/datatool_double.py]
-    notes: HOST's surface result handler (idp-host D297 to D310, contract 1.19.0) with the data tool double (service datatool; the HOST's gateways[].dataTools) behind the gateway and the model double's json flow and request-body log. Compose only (no manifest change; kind is not run for it)
+    notes: HOST's surface result handler (idp-host D297 to D312, contract 1.20.0, with the currency and minor digits of the snapshot from the currency table of EII) with the data tool double (service datatool; the HOST's gateways[].dataTools) behind the gateway and the model double's json flow and request-body log. Compose only (no manifest change; kind is not run for it)
   - id: V1
     pass: [V1a, V1b, V1c, V1d, V1e, V1f, V1g, V1h, V1i, V1j]
     components: [idp-host, idp-workspace, idp-sandbox, idp-mcp]
@@ -320,8 +320,17 @@ paths:
     uses: [dave, erin]
     budgetSeconds: 120
     script: deploy/compose/path_u1.sh
-    files: [deploy/compose/browser_kb.mjs]
+    files: [deploy/compose/browser_kb.mjs, deploy/compose/browser_lib.mjs]
     notes: the first browser path (Chromium through playwright-core, Keycloak sign-in). Needs node and idp-workspace's node_modules; BLOCKED without them. Compose only
+  - id: U2
+    pass: [U2a, U2b, U2c, U2d, U2e, U2f]
+    components: [idp-workspace, idp-host, idp-mcp]
+    needs: []
+    uses: [dave]
+    budgetSeconds: 60
+    script: deploy/compose/path_u2.sh
+    files: [deploy/compose/browser_surface.mjs, deploy/compose/browser_lib.mjs, deploy/compose/datatool_double.py]
+    notes: a surface in the member's conversation (idp-workspace D43 to D49, idp-host D312, contract 1.20.0), with Chromium as dave, the surface agent, the data tool double and the model double's json flow. Needs node and idp-workspace's node_modules; BLOCKED without them. Compose only (no manifest change; kind is not run for it)
   - id: P5
     pass: [P5a, P5b, P5c, P5d, P5e, P5f, P5g, P5h, P5i, P5j, P5k]
     components: [idp-cmi, idp-workspace, idp-host]

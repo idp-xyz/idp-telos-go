@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs PATH P0, P2, P3 and/or S3 (not the others) against a compose platform that is already up, to try a path's script on its own:
+# Runs PATH P0, P2, P3, S3, U1 and/or U2 (not the others) against a compose platform that is already up, to try a path's script on its own:
 #   KEEP=1 STOP_AFTER_SETUP=1 bash deploy/compose/e2e.sh     build, start and configure the platform, run nothing, leave it up
 #   bash deploy/compose/p_only.sh p0 p2 p3                   the paths, in that order, with the adapters e2e.sh gives them
 #   docker compose ... down -v                                (the project's own compose command, as e2e.sh's cleanup does)
@@ -10,7 +10,7 @@ L=.local/platform; ENVF=$L/compose.env
 source deploy/compose/lib_acceptance.sh   # path_needs_real and EMBED (double by default: set EMBED=real when the platform was started with the real embedding image)
 C=(docker compose -f deploy/compose/platform.yaml --env-file "$ENVF" --profile tools --profile egress-test --profile web-test --profile bridge-test --profile embedding-query)
 set -a; source "$ENVF"; set +a
-ISSUER=https://127.0.0.1:7443/realms/idp CMI=http://127.0.0.1:8550 HOST=http://127.0.0.1:8450 MODEL=fake
+ISSUER=https://127.0.0.1:7443/realms/idp CMI=http://127.0.0.1:8550 HOST=http://127.0.0.1:8450 WS=http://127.0.0.1:8560 MODEL=fake
 SYSGW_URL=http://mcp-gateway-system:3320/mcp
 SYSTEM_TENANT="$(python3 -c "import re;print(re.search(r'workloadTenant: (\S+)',open('$L/cmi.yaml').read()).group(1))")"
 secret_of() { python3 -c "import json,sys; d=json.load(open('$L/clients.json')); print(d['users'].get(sys.argv[1]) or d[sys.argv[1]])" "$1"; }
@@ -33,6 +33,8 @@ for p in "$@"; do
     p2) eval "$(sed -n '/^P2_SYS_AUD=/,/^P2_NET_WHAT=/p' deploy/compose/e2e.sh)"; source deploy/compose/path_p2.sh;;
     p3) source deploy/compose/path_p3.sh;;
     s3) source deploy/compose/path_s3.sh;;
+    u1) source deploy/compose/path_u1.sh;;
+    u2) source deploy/compose/path_u2.sh;;
     *) echo "unknown path $p" >&2; exit 2;;
   esac
 done
