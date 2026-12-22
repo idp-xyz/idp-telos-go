@@ -37,14 +37,14 @@ components:
     id: sha256:de65017ca573039ed7cff3c015f0dbd06d5bab7a271deed91300a9eaf08004b1
 - name: idp-cmi
   repository: idp-xyz/idp-cmi
-  commit: 6c493e25954fca8653756ff2871d7a977e71ffec
+  commit: f6b05031438f14ecba166407cc83b6c2455ab27a
   clean: true
   contract:
     namespace: idp.telos.cmi
     version: 1.9.0
   image:
     reference: idp-cmi:dev
-    id: sha256:20dc12c3b845c7be4eeee360d02bafa1e82c9bbd025c0133dd9eb62d0e23d500
+    id: sha256:40225441aeb7e1ebe6d4e6c1f6a2d3ec6ea7872cbafb5c63abfe5e3304e993a4
 - name: idp-workspace
   repository: idp-xyz/idp-workspace
   commit: 27c02e1df68530e3d572fb90ec26bdf746aa3a91
