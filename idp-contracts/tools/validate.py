@@ -562,6 +562,9 @@ if WS in schemas:
         ('ws_run_item_knowledge_locator', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'locator': {'page': 2}, 'cited': True}])),
         # 1.4.0 (D30): a connection that is not connected has no reason, and a result for a reviewer account says so
         ('ws_connection_list_empty', WS, 'ConnectionList', 0, S(connections=[])),
+        # 1.9.0 (D95): the codes the Workspace sends and passes on
+        ('ws_problem_code_with_a_dot', WS, 'Problem', 0, S(code='surface.set_invalid')),
+        ('ws_problem_code_of_another_system', WS, 'Problem', 0, S(code='approval_state_conflict')),
         # 1.8.0 (D54): what the page sends (examples 0 to 2: an empty set, a value, a null)
         ('ws_surface_refresh_two_paths', WS, 'SurfaceRefresh', 1, S(set={'/targetPct': 41, '/other': None})),
         ('ws_connection_authorization_http_for_a_test_origin', WS, 'ConnectionAuthorization', 0, S(url='http://thirdparty:8590/authorize?state=abcdefghijklmnop')),
@@ -632,6 +635,10 @@ if WS in schemas:
         ('ws_surface_refresh_beyond_a_safe_integer', WS, 'SurfaceRefresh', 1, S(set={'/targetPct': 2 ** 53})),
         ('ws_surface_refresh_17_paths', WS, 'SurfaceRefresh', 1, S(set={f'/p{i}': 1 for i in range(17)})),
         ('ws_connection_result_id_with_a_slash', WS, 'ConnectionResult', 0, S(connection='a/b')),
+        # 1.9.0 (D95): a sentence or an address is no code
+        ('ws_problem_code_with_a_space', WS, 'Problem', 0, S(code='not found')),
+        ('ws_problem_code_that_is_an_address', WS, 'Problem', 0, S(code='http://db.internal:5432')),
+        ('ws_problem_code_of_65_characters', WS, 'Problem', 0, S(code='A' * 65)),
     ]
 
 for expect, cases in ((True, POSITIVE), (False, NEGATIVE)):
