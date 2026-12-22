@@ -107,8 +107,9 @@ class PlatformTest(unittest.TestCase):
     def test_the_golden_files_of_host_and_sandbox_must_be_the_same_bytes(self):
         pairs = [(a, fa, b, fb) for a, fa, b, fb in tp.GOLDEN_PAIRS]
         self.assertEqual(self.platform().golden_problems(), [])   # no checkouts of the two: nothing to compare (check() reports them as no checkout)
-        for repo in ("idp-sandbox", "idp-host", "idp-workspace"):
+        for repo in ("idp-sandbox", "idp-host", "idp-workspace", "idp-eer"):
             git_repo(self.root / repo, {"README.md": repo})
+        self.assertEqual(len(self.platform().golden_problems()), len(pairs))
         self.assertTrue(all("must both exist" in x for x in self.platform().golden_problems()), self.platform().golden_problems())
         for a, fa, b, fb in pairs:
             write(self.root / a / fa, '{"forms": []}\n')
@@ -130,6 +131,20 @@ class PlatformTest(unittest.TestCase):
             self.assertIn(repo, problems[0])
             self.assertIn("differ", problems[0])
             write(self.root / repo / pairs[i][3], '{"forms": []}\n')
+        self.assertEqual(self.platform().golden_problems(), [])
+        # idp-eer's approval schemas, which idp-workspace keeps copies of: a change in idp-eer names both files
+        eer = [p for p in pairs if p[0] == "idp-eer"]
+        self.assertEqual([Path(p[1]).name for p in eer], ["tenant-id.schema.json", "execution-approval-request.schema.json", "execution-approval-ack.schema.json"])
+        for a, fa, b, fb in eer:
+            write(self.root / a / fa, '{"required": []}\n')
+            problems = self.platform().golden_problems()
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"{a}/{fa} and {b}/{fb} differ", problems[0])
+            write(self.root / a / fa, '{"forms": []}\n')
+        # without a checkout of idp-eer (a private repository in CI) these pairs say nothing, even when a copy differs
+        write(self.root / "idp-workspace" / eer[0][3], '{"edited": true}\n')
+        self.assertEqual(len(self.platform().golden_problems()), 1)
+        shutil.rmtree(self.root / "idp-eer")
         self.assertEqual(self.platform().golden_problems(), [])
 
     def vendored(self, files=None):

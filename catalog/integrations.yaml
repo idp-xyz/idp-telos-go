@@ -17,7 +17,7 @@ integrations:
     from: idp-workspace
     to: idp-eer
     interface: POST /v1/executions/{id}/approval
-    contract: null
+    contract: null  # eer/v1 is not registered; this operation's request and acknowledgement are pinned by byte copies of idp-eer contracts/schemas/eer/v1 in idp-workspace internal/dispatch/testdata/eer-v1 (tools/platform.py GOLDEN_PAIRS; docs/adr/eer-contract-registration-design.md §5)
     auth: [forward, static, exchange]
     evidence: [idp-workspace internal/dispatch tests, this repository deploy/compose/e2e.sh (PATH B: a member's exchanged token decides a real T2 execution)]
   - id: eer-workspace-inbox

@@ -37,7 +37,7 @@ components:
     ports: {api: 8080}
     adr: docs/eer/adr/README.md
     contracts: {produces: null, consumes: [idp.telos.host, idp.telos.cmi]}
-    note: EER's own public API contract (eer/v1) lives in its repository and is not registered here yet.
+    note: EER's own public API contract (eer/v1) lives in its repository and is not registered here yet (that waits for a second consumer, docs/adr/eer-contract-registration-design.md §5). The one operation idp-workspace calls, the approval of an execution, is pinned by byte copies of its three schemas in idp-workspace internal/dispatch/testdata/eer-v1, which `tools/platform.py check` compares (GOLDEN_PAIRS).
   - name: idp-cmi
     platform: true   # part of deploy/compose/platform.yaml (ADR-0001 T5/T6)
     title: Context, Memory & Knowledge Infrastructure

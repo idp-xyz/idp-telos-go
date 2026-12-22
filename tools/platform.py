@@ -372,10 +372,17 @@ SOURCE_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
 # staged results (what the HOST must read). The two copies being the same bytes is what makes the two repositories' tests one test (delivered-files design v2, 附二.3).
 # The third is the shared name vectors (the file-name rules and the characters that are not shown): the sandbox produces names.json, and idp-host and idp-workspace keep a
 # byte-for-byte copy and test their own rules against it (name-vectors-design.md).
+# The fourth group is the one operation of idp-eer's own API (eer/v1) that idp-workspace calls, POST /v1/executions/{id}/approval: its request, its acknowledgement and the
+# tenant id both refer to. idp-workspace keeps a byte-for-byte copy and holds what it sends and reads against it, so a change of these schemas in idp-eer is red here, as a
+# registered contract's would be. The full registration of eer/v1 waits for a second consumer (docs/adr/eer-contract-registration-design.md, section 5).
+# Append only: tools/tests/test_platform.py names the earlier pairs by their index.
 GOLDEN_PAIRS = [("idp-sandbox", "tests/corpus/forms/corpus_forms.json", "idp-host", "internal/harness/testdata/corpus_forms.json"),
                 ("idp-sandbox", "tests/corpus/stage_results.json", "idp-host", "internal/run/testdata/stage_results.json"),
                 ("idp-sandbox", "internal/files/testdata/names.json", "idp-host", "internal/harness/testdata/names.json"),
-                ("idp-sandbox", "internal/files/testdata/names.json", "idp-workspace", "internal/files/testdata/names.json")]
+                ("idp-sandbox", "internal/files/testdata/names.json", "idp-workspace", "internal/files/testdata/names.json"),
+                ("idp-eer", "contracts/schemas/eer/v1/tenant-id.schema.json", "idp-workspace", "internal/dispatch/testdata/eer-v1/tenant-id.schema.json"),
+                ("idp-eer", "contracts/schemas/eer/v1/execution-approval-request.schema.json", "idp-workspace", "internal/dispatch/testdata/eer-v1/execution-approval-request.schema.json"),
+                ("idp-eer", "contracts/schemas/eer/v1/execution-approval-ack.schema.json", "idp-workspace", "internal/dispatch/testdata/eer-v1/execution-approval-ack.schema.json")]
 
 
 HEADERS = {
