@@ -11,7 +11,7 @@
 //   U2j  the app is uninstalled: the refresh is refused before the HOST, the surface stays; installed again, 预览目标 applies the slider
 //   U2k  after a reload the refreshed surface comes from GET surface and from no replay; the one of the first conversation still comes from its events
 //   U2e  the data tool fails in a run: the turn says the fixed words and has no surface
-//   U2f  the inbox says the fixed words for the runs and holds nothing of the graph or the data
+//   U2f  the inbox says the fixed words for the runs, tells the failed one in the conversation's words and not by its code, and holds nothing of the graph or the data
 // Every request of the page while a surface is worked on is counted, and those about a surface are listed in the line of U2k.
 // Over the whole path, the reload included: no Content-Security-Policy violation (collected on the Node side as it happens, and shown to work by one made on purpose at the end); no data value in
 // localStorage, sessionStorage, IndexedDB or any console message. Each step prints `ID<TAB>what it proved` (path_u2.sh makes the PASS lines).
@@ -435,10 +435,14 @@ try {
     await done.first().waitFor({ timeout: 30000 });
     await mine.nth(2).waitFor({ timeout: 30000 });   // the failed run's item: the follower writes it when the run has ended
     need((await done.count()) === 2 && (await mine.count()) === 3, `inbox items of this action: ${await mine.count()}, with 生成了一个界面: ${await done.count()} (want 3 and 2: a refresh leaves none)`);
+    // the failed run's item is told in the member's words, those of the conversation (idp-workspace D68): the follower's summary is the code and English
+    const failed = mine.filter({ hasText: FAILURE });
+    await failed.first().waitFor({ timeout: 30000 });
+    need((await failed.count()) === 1 && (await failed.first().locator('.state').innerText()) === '失败', `inbox items of this action that say "${FAILURE}": ${await failed.count()} (want 1, marked 失败)`);
     const inbox = await page.locator('ul.inbox').innerText();
-    const found = [...S.secrets, '"components"', '@path', 'dataRequests'].filter((v) => inbox.includes(v));
+    const found = [...S.secrets, '"components"', '@path', 'dataRequests', 'surface.fetch_failed', 'could not be loaded'].filter((v) => inbox.includes(v));
     need(found.length === 0, `the inbox holds ${found.join(', ')}`);
-    ok('U2f', 'the inbox items of the two surface runs say 生成了一个界面, the refreshes left none, and the inbox holds no data value and nothing of the graph');
+    ok('U2f', `the inbox items of the two surface runs say 生成了一个界面, the failed run's says "${FAILURE}" and neither its code nor the follower's English, the refreshes left none, and the inbox holds no data value and nothing of the graph`);
 
     // ------------------------------------------------------------------------------------------------ the whole path
     STEP.id = 'U2';
