@@ -365,7 +365,7 @@ idp-web 若要用每日配额，要先给它建库（`idp-web migrate`、`ensure
 | Keycloak | 桥要一个客户端代表它、Workspace 要能为成员换出以桥为受众的令牌、评审账号要一个角色（做法以 `deploy/keycloak/realm.py` 为例） | Workspace 的"已连接的服务"页面 502；桥拒绝 Workspace 的调用（401） | ① **一个客户端 `idp-mcp-bridge`（bearer-only）**，它的 client id 就是桥的 `IDP_BRIDGE_API_AUDIENCE`；② **Workspace 的令牌交换客户端（`IDP_BRIDGE_WORKSPACE_CLIENT`，平台里是 `idp-workspace`）加一个指向它的受众映射**，并且换出的令牌**保留 `roles` 与 `tenant_id`**（那个客户端上已有的用户角色映射、租户属性映射；桥从令牌取成员、租户与评审角色，不取别处）；③ **评审角色**（realm 角色，名字 = `IDP_BRIDGE_REVIEWER_ROLE`，没有缺省，不设就没有人能）给负责目录的运维，他还要是 Workspace 的成员（`ws-member` 或 `ws-admin`）才用得上它的页面；④ 桥的 `IDP_BRIDGE_OIDC_ISSUER`、`IDP_BRIDGE_OIDC_JWKS_URL`（缺省 `<issuer>/protocol/openid-connect/certs`，必须 https；集群内只有 http 时设 `IDP_BRIDGE_OIDC_ALLOW_HTTP=true`，启动日志会警告） |
 | idp-workspace（D30，契约 1.4.0，迁移 0007） | 新增"已连接的服务"：成员在壳的页面给自己连接第三方服务（每个服务一次，在对方的页面上用 OAuth 授权，令牌由桥保管，Workspace 与智能体都看不到）；**OAuth 回调落在 Workspace 自己的 `/oauth/callback`**，只有这位成员自己发起的、没用过、10 分钟内的授权才会交给桥；`/oauth/client/<id>.json` 公开托管 CIMD 客户端元数据文档；对话里工具因没授权失败时显示"需要先连接 <服务>"。迁移 0007 建 `connection_pending`（只有 state 的哈希）。契约 `idp.telos.workspace` 1.4.0 只有新增，`idp.telos.host`、`idp.telos.mcp`、`idp.telos.cmi` 不变 | `/v1/me` 的 `connections` 是 true；页面 | 配置 `targets.connections`：`endpoint`（桥的 **8681** 端口）、`auth: exchange`、`exchange.audience`（= 桥的 `IDP_BRIDGE_API_AUDIENCE`）、`exchange.clientId`（= 桥的 `IDP_BRIDGE_WORKSPACE_CLIENT`）、`publicUrl`（Workspace 的公网地址，只有协议与主机，https；桥的 `IDP_BRIDGE_REDIRECT_URI` = `<publicUrl>/oauth/callback`，两边必须逐字一致）。**授权服务器上登记的重定向地址（预注册客户端）或客户端元数据文档里的 `redirect_uris` 就是它。** Workspace 发布的出口策略已有到桥 8681 的一条（只放桥的 API 端口，不放 MCP 端口）。`testOrigins` 只给验收，**部署里不要设**（桥的 `IDP_BRIDGE_TEST_ORIGINS` 同样永远不要设） |
 | 连接与评审账号 | 很多第三方连列出工具都要令牌，网关的登记、评审、漂移探测没有成员：每条连接要有一个**运维授权的评审账号**（第三方那里专门为此建的账号，权限是能列出工具的最小），只用于 `tools/list`，从不用于成员的调用 | 登记后 `discover` 得到 502 | 有评审角色的运维在 Workspace 的"已连接的服务"里对这条连接点"授权评审账号"，**用那个专门的账号**登录并同意；然后在注册服务里 `POST /api/v1/servers`（`class: external`，端点逐字等于桥的 `check-config` 列出的受众）、`discover`、读目录、`approve`（带评审过的目录摘要）、授工具给 `host-user` 一类经 HOST 调用的角色、发 Release。做法见 `deploy/compose/bridge_setup.py` 与验收的 O0 |
-| 成员离开租户 | **没有自动触发。** 身份提供方不会通知桥，桥也不扫描；管理员撤销某个成员的授权也只有这条命令 | 离职成员的授权还在库里，令牌在第三方那边还有效 | **离职流程里调用 `idp-mcp-bridge revoke --tenant T --member M [--connection C]`**（逐条向授权服务器撤销，再删除）；`revoke --connection C` 清一条被撤下的连接的所有授权。用一次性的 Job 跑（同一个镜像，同样的数据库、密钥与连接文件设置） |
+| 成员离开租户 | （这是当时的状态；后来有了下线接口与对账，见"擦除一个人的步骤"第 0 步）**没有自动触发。** 身份提供方不会通知桥，桥也不扫描；管理员撤销某个成员的授权也只有这条命令 | 离职成员的授权还在库里，令牌在第三方那边还有效 | **离职流程里调用 `idp-mcp-bridge revoke --tenant T --member M [--connection C]`**（逐条向授权服务器撤销，再删除）；`revoke --connection C` 清一条被撤下的连接的所有授权。用一次性的 Job 跑（同一个镜像，同样的数据库、密钥与连接文件设置） |
 | 平台（镜像与发布） | 新的镜像 `ghcr.io/idp-xyz/idp-mcp-bridge:<提交>`，和其他组件的镜像一起由 `platform.yml` 在验收通过后发布、签名、附 SBOM | 工作流汇总里多一行 | **第一次发布之后，把 `idp-mcp-bridge` 这个 ghcr 包设为公开，只需一次**（新包缺省是私有的，集群拉不到）。BOM 里多了 `idp-mcp-bridge` 一项；`checkout_components.py` 因此也克隆它 |
 
 **已知缺口**（验收发现）：
@@ -653,7 +653,12 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 **第 0 步（人工，必须先做）**
 
 1. **在身份系统里停用这个账号，并撤销他的会话与刷新令牌。** 开发环境用 Keycloak 的管理 API：`PUT /admin/realms/<realm>/users/<id> {"enabled": false}`，再 `POST /admin/realms/<realm>/users/<id>/logout`；正式环境照身份系统的同样标准做法（SCIM 停用、共享信号）。不先停用，他的新会话和新记忆会在擦除之后继续写进来（CMI 在擦除进行中按主体拒绝写入，但擦除结束之后不拦）。
-2. **调外联桥的下线接口**，撤销他接入的第三方连接（`idp-mcp-bridge` 的下线计划）。第一期没有自动化。
+2. **外联桥：撤销他接入的第三方连接。**
+   - **配了目录适配器的部署**（`IDP_BRIDGE_DIRECTORY`；现在唯一的适配器是开发用的 `keycloak-dev`）：账号停用后，外联桥的对账自己会把他下线（缺省 15 分钟一轮）。去看外联桥的审计行：`event=offboard`，`member` 是 SHA-256(`租户/sub`) 的前 8 个十六进制字符。
+   - **没配的部署（出厂缺省 `none`）**：手动调下线接口 `POST /internal/v1/members/offboard {tenant, member, reason}`（端口 8681，服务令牌），或 `idp-mcp-bridge revoke --tenant T --member M`。
+   - 两种情况都要读回答或审计行里的**三张连接名的表**：`failed_connections`（向提供方撤销失败）、`not_revocable_connections`（提供方没有撤销端点、连接已不在配置里、或连接的签发方已经换了）、`previously_unconfirmed_connections`（他以前就没确认的撤销）。**表里点到名的每个提供方，都要去它那边手动作废他的令牌。** `revocations_failed: 0` 不是"都撤销了"的证明。审计行里是 camelCase（`failedConnections` 等）。
+   - 重复调用返回空表；第一次的结果在审计行里。答 500 时：读那条 `stopped: true` 的审计行（里面有已经查到的），再调一次。
+   - 不要拿人名给连接起名：连接名会进回答和审计行。
 3. 记下此人的主体 id（令牌的 `sub`）。多租户的同一个 `sub` 要对每个租户各做一次（协调器按租户逐个处理）。
 4. **移除工作空间成员资格**：对每个工作空间调 Workspace 的管理接口 `DELETE /api/v1/workspaces/{ws}/members/{subject}`（`subject` 是 Workspace 对这个人的称呼，见下），再做擦除；成员资格不属于擦除的域，留着它，验证扫描就会在成员表里找到此人（平台验收 X1 在擦除前移除它，并且不再把成员表排除在扫描之外）。
 5. **数据面 API 密钥**（idp-mcp）：先**吊销**此人的每个密钥（`POST /api/v1/api-keys/{id}/revoke`，管理员，有审计），再通过普通的四眼发布流程**发布并部署一个不含这些密钥的 Release**，**然后**才请求擦除：只要任何网关当前或期望的 Release 里还有他未吊销的密钥，idp-mcp 对请求与批准都回 409 `SUBJECT_HAS_ACTIVE_KEY`。 此后 `SUBJECT_HAS_ACTIVE_KEY` 只在**批准**时检查（请求时不拦）；已经被擦除的密钥还留在某个 Release 里时，Release 的批准、部署、回滚、重试一律回 409 `RELEASE_HOLDS_ERASED_KEY`，要先发一个不含它的新 Release。**已经不存在的网关**（实例已停、不会再部署）要用 `POST /api/v1/gateways/{id}/retire`（管理员，审计）退役，**先确认它的实例确实停了，并且它们的心跳已经过期**（`IDP_INSTANCE_STALE_AFTER`，缺省 30 秒）：只要有实例的心跳还在期限之内，退役回 409 `GATEWAY_LIVE`。退役的网关不再算"当前或期望的 Release 里还有密钥"。
@@ -691,6 +696,12 @@ printf '%s\n' "$SUBJECT" | tools/erase_subject.py --config erase-eli.json --stat
 ### 不在承诺范围内的副本
 
 备份、WAL 归档、副本与时间点恢复（PITR），以及 VACUUM 之前的死元组；日志与追踪在它们的保留期内；模型提供方与本地模型（llama.cpp 的提示缓存）的缓存；A2A 对端保存的内容（对端经 A2A 发起的运行属于对端的服务主体，不能按"此人"选中）；已经发出的 webhook 到应用后端的副本；**被网络分区隔开的网关**（它还在运行，只是心跳到不了注册服务，所以会变成"心跳过期"，退役检查拦不住它：确认它真的停了是运维的责任）；**已密封的 Release 文档里数据面密钥的主体名**（要靠新的 Release 让旧密钥失效）；HOST 管理问责记录里的作者（发布件、技能、策略的创建与批准人，评测，管理审计：按决策作为问责记录保留，只清其中的自由文字）；外联桥里的成员连接（第 0 步手工下线）；EER 决策记录里的行动人、idp-web 的用量（第二期）。
+
+### 擦除管不到、但要知道的两个组件（第二十三批）
+
+- **EER**：执行、审批、人工任务的记录**不在擦除之内**。"谁、何时、对哪条业务命令做了什么"按问责记录保留（表只能追加，有触发器）。**给当事人的答复里要如实说明这一点。** 保留期、以及人写的内容字段（理由、任务的载荷与结果）清不清，等决策人定——EER 现在没有任何保留期的实现，"保留"实际上是"永久"。名字对不上：Workspace 发给 EER 的 `actor_id` 是成员名，EER 自己记的 `principal_ref` 是 `签发方#sub`；在 EER 里按人查，两个都要给。离职成员**已经认领**的人工任务，在认领到期之前只有他能决定。
+- **idp-web**：没有可擦的存储。用量按租户记；来源编号按调用方的哈希记，最后一次使用之后约 70 分钟消失（1 小时过期，10 分钟清扫一轮）。进程内存里有明文的 `租户/sub`（限流器的键、没有数据库时的编号表），到 10,000 条或重启为止。审计日志行里的调用方哈希没有密钥、只有 4 字节，知道租户和 sub 的人对得上——日志按部署的保留期清。
+- 两期都没有管到的：idp-eii 的表按主体分键（它上线之前要先有擦除）；身份系统里**删除**账号本身（第 0 步只是停用）。
 
 ### 保留期
 
@@ -1131,6 +1142,157 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 **残留（ADR D236–D266）：** 调用方（frontend）工具的参数宿主不判；终态运行的刷新令牌没有吊销（只清库里的密封列，不通知网关）；其他工具（不是成员文字、不交付文件的）的参数与结果原样写入，是否也要遮蔽等决定人回答；升级前已写入的被拒文字仍留在 `run_events`，不回溯清理；去掉不显示的字符会损伤交付文字里合法的 ZWJ/ZWNJ 与表情的 U+FE0F。
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
+
+## 升级须知（第二十三批：成员离职擦除第 2 阶段里不等身份系统的部分，2026-12-22）
+
+idp-mcp-bridge（D44；改了 D38、D41）、idp-web（D35，只加测试与说明）、平台的 PATH X1。没有迁移。回滚退回上一版镜像即可。EER 不改代码。
+
+**外联桥：下线的结果说真话。**
+
+- 下线的回答与审计行以前只有数目，不说是哪个连接——运维不知道该去哪个提供方手动作废。现在多了三张连接名的表（见"擦除一个人的步骤"第 0 步）。`revocations_failed: 0` 以前并不等于都撤销了：提供方没有撤销端点的、连接已不在配置里的，都是直接删、不计失败。
+- **连接的签发方配置改过之后，旧令牌不再发给新的服务器**（它没有签发过这些令牌，它答 200 证明不了什么，还把令牌平白给了它）。下线时这种授权记为"撤销不了"；成员自己断开连接时，在他的连接列表里提示"撤销未确认"。
+- 下线时删掉这个成员以前留下的"撤销未确认"的行（先把连接名放进回答）。
+- 对账以前只看现存的授权：只剩"撤销未确认"行的离职成员永远不会被下线。现在也算上。
+- 下线中途遇到存储错误时，审计行照写（带已经查到的，`stopped: true`）。
+
+**升级后第一轮对账可能"刹车"**：它会一次找到很多以前的离职者（那些只剩未确认行的），超过刹车的门槛（至少 5 人且超过 20%）就停下不动。先核对目录确实说这些人已经停用，再 `idp-mcp-bridge reconcile --now --force`。
+
+**解析下线回答的脚本**：原来的三个计数字段都在，多了三个数组字段；断言"恰好三个键"的要改。`revoke` 命令的第一行输出不变，后面多了三张表。
+
+**idp-web**：行为不变。结论与数字见"擦除管不到、但要知道的两个组件"。
+
+**PATH X1** 现在覆盖外联桥：停用账号之后外联桥自己下线、一个连接撤销成功一个失败、审计行点名、库里没有残留；库扫描加上了外联桥的库，没有排除项。
+
+## 升级须知（第二十二批：Workspace 的收尾，2026-12-22）
+
+idp-workspace（D91–D95），Workspace 的契约 **1.9.0**。没有迁移。回滚退回上一版镜像即可。
+
+**契约里写的上限，现在写入时都执行。** 以前有一部分只写在契约里、服务端没查，超过的值原样入库（个别情况答 500）。现在一律答 422：
+
+- 收件箱条目：`ref.kind`、`ref.url`、动作的 `label`、assignee 的 subject、动作的 `input` 为 null。
+- 应用清单：`description`、动作的个数（至多 50）、动作的 `title` 与 `description`、角色的个数（至多 20）与重复、`entry.url` 与 `target.url` 的长度和形状（路径里的空格、结尾单独一个 `#`、大写的 `HTTPS://` 以前能过）、`version` 超过 64（以前是 500）。
+- 任何要存下来的文字里的 NUL 字符（以前是 500）。
+
+**升级前要查的：**
+
+- **重新登记一个带超限字段的应用清单会被拒绝**，即使名字和版本都没变。已经发布、已经安装的应用照常工作——只在写入时拒绝，已有的数据不动。
+- 往收件箱写条目的生产方：先确认它们发的值都在契约的上限之内。平台自己的脚本、compose 与 kind 的清单都查过，远在上限之内。
+
+**故意比契约宽的几处（照收，不拒绝）：** 撤回条目时空的 `outcome`（EER 就是这么发的；现在存成 `withdrawn`）；可选的 `app`、`itemId`、`priority` 给了空值等于没给；列表给 null 等于空列表；大写的 `itemId` 存成小写。理由都一样：一个发"零值"的生产方不该被卡住。
+
+**转给调用方的下游报错（4xx）清得更干净：** 以前只去掉 `http(s)://…`。现在还去掉别的协议的地址（`postgres://…`、大写的 `HTTP://`）、`IP:端口`、`localhost:端口`、带点的主机名加端口、JWT、`Bearer` 后面的令牌；`kb://…`（知识库的标识符）保留。下游给的错误代码只接受字母、数字、`_`、`.`、`-`，至多 64 个字符，不符合的换成 `HTTP_<状态码>`。
+
+**知道并接受的：** 带点的标识符后面跟冒号和数字（`doc.2:10`）会被当成地址删掉；别的系统的单标签主机名加端口（`postgres:5432`）删不掉——与 `order:1001` 分不开。
+
+**契约 1.9.0：** `Problem.code` 的形状放宽成允许 `.` 和 `-`（服务端一直在发 `surface.set_invalid` 这样的代码，契约原来写错了）——**按契约校验 `Problem.code` 的消费方要跟着放宽**。另外更正了一个过时的示例和文件名的说明。1.8.0 留在登记处，标为已被取代。
+
+## 升级须知（第二十一批：创建运行时的等待，2026-12-22）
+
+idp-host（D328–D330）、idp-workspace（D87–D90）。没有迁移，契约不变。回滚退回上一版即可。
+
+**问题：** 创建一次运行时，idp-host 在请求里要同步做几件对外的事（换令牌、读工具目录、换 CMI 的令牌、问题改写、向 CMI 解析上下文），各有各的上限，加起来可以超过 46 秒；而 Workspace 等 idp-host 的超时是 10 秒。改写一慢（它是一次模型调用，上限 8 秒），成员就看到"目标系统暂时不可用"。
+
+**现在三层上限是套好的，由内到外：**
+
+| 层 | 设置 | 缺省 |
+|---|---|---|
+| idp-host：创建请求里所有对外调用合计 | `IDP_HOST_CREATE_BUDGET` | 20 秒（另有最多 5 秒等租户的创建名额） |
+| Workspace：等 idp-host 创建运行 | `targets.host.createTimeout` | 30 秒（最多 40 秒） |
+| Workspace：自己的服务端写超时 | — | 60 秒 |
+
+- **要调就一起调**：`createTimeout` 要大于 `IDP_HOST_CREATE_BUDGET` 加 5 秒。
+- **前面的代理**：Workspace 前面的代理对 `POST …/actions/invoke` 至少要允许 60 秒；idp-host 前面的代理要允许 30 秒以上。
+- 预算用尽时：发布件的 `onError: skip` 照常建运行、不带上下文（事件 `context.skipped` 的原因写明是时间用完）；`onError: fail` 答 502；换网关令牌用尽答 403；读工具目录用尽按"有对外的工具"处理（超过上限的文件不交给模型）。入库不算在预算里。
+- Workspace 调 idp-host 的其他请求仍是 10 秒；连接的拨号超时固定 5 秒（以前没有：对端丢包时要等满整个超时）。
+
+**超时之后不再留下没人管的运行：** 创建的请求发出去了却没有得到回答、或者得到 5xx 时，Workspace 会再问 idp-host 一次那个运行在不在（运行号由调用号决定）。在，就按成功处理——收件箱里有条目、对话里能看到；不在，才报失败。这种情况日志里有一行 `idp-host made a run and did not say so`。以前这样的运行会照常执行、占着并发名额，而成员打不开也取消不了它。
+
+**顺带修掉的：**
+- 浏览器在 idp-host 回答之后立刻离开（关页面、断网）时，这次运行的收件箱条目和调用记录以前会丢；现在这两步不随浏览器的离开而取消。
+- 对话里上一次运行还没结束就再发一条，以前页面说"这条对话可能属于另一个智能体"；现在说"这条对话里上一次运行还没有结束，请等它结束或先停止它"。
+- idp-host 等待 actor 令牌、等待自己的服务令牌时，以前不理会请求已经取消。
+
+**没有做的（记在 idp-host 的 ADR 里）：** 把问题改写和上下文解析挪进 worker。委派模式下解析要用成员的 CMI 令牌，而它只在带知识工具的运行上才被封存留下；创建时取不到上下文可以当场拒绝，挪走之后只能让已经建好的运行失败。让改写与别的步骤并行是可行的，量过延迟之后再定。
+
+## 升级须知（第二十批下半：Kubernetes 上 idp-cmi 分成 API 与后台两个 Deployment，2026-12-22）
+
+idp-cmi（D98）与平台的清单、检查工具、kind 脚本。没有迁移。compose 在第二十批上半已经分开了；这一批是 Kubernetes。
+
+**变了什么：**
+
+- Deployment `idp-cmi` 现在只跑 API（`idp-cmi api`）；新的 Deployment `idp-cmi-worker` 跑全部后台工作（`idp-cmi worker`：转换、导入、连接器、擦除的清理、投影、过期）。**两个必须一起部署**：只有 API 时，东西只排队、没人做。
+- 新的 NetworkPolicy `cmi-worker`。转换原件要用的三条通路——接收转换结果的端口（8551）、去系统网关、去令牌端点——**从 API 的 Pod 挪到了后台的 Pod**；API 的 Pod 不再有这三条。
+- Service `idp-cmi-ingest`（转换沙箱回传文件用）现在指向后台的 Pod。
+- 两个 Deployment 共用一个 ConfigMap（免得两边在必须一致的地方不一致）；后台的 Pod 不挂 TLS 证书和身份 CA（它不对外服务、不验令牌）。
+
+**升级的顺序（在一个运行着的平台上排练过：全程持续上传 PDF，68 次转换都是第一次就成功）：**
+
+"先上后台"是不够的——旧的 Pod 在换掉之前还要用系统网关和文件端口，而新的策略把这两条通路给了后台的 Pod。所以要先加一组**临时策略**，让旧 Pod 在过渡期间保住通路：
+
+1. 应用下面的临时策略（三个命名空间各一条，都叫 `transition-serve`），然后应用全部最终的策略：`cmi-worker`、`cmi-embedding`、`cmi-originals`、`keycloak-cmi`、`embedding-ingress`、`cmi-ingest-files`、`cmi-system-gateway`、`sandbox-ingest`、`gateway-system`。
+2. 应用 ConfigMap `idp-cmi-config` 与 Deployment `idp-cmi-worker`；`kubectl -n idp-cmi rollout status deploy/idp-cmi-worker`。
+3. 应用 Service `idp-cmi-ingest`。
+4. 应用 Deployment `idp-cmi`；等它滚动完。
+5. 删掉三条 `transition-serve`（`idp-cmi`、`idp-mcp`、`idp-sandbox-ingest`）。
+6. **最后**再装告警规则：旧版本不导出 `idp_cmi_run_form`，早装会误报。
+
+```yaml
+# while pods of the old form (serve, component=cmi) still run: they keep the system gateway and the file endpoint. Deleted when the API has been rolled out
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: transition-serve, namespace: idp-cmi}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-sandbox-ingest}}, podSelector: {matchLabels: {app.kubernetes.io/component: sandbox-ingest}}}]
+      ports: [{protocol: TCP, port: 8551}]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-mcp}}, podSelector: {matchLabels: {app.kubernetes.io/component: gateway-system}}}]
+      ports: [{protocol: TCP, port: 3221}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: transition-serve, namespace: idp-mcp}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: gateway-system}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-cmi}}, podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}}]
+      ports: [{protocol: TCP, port: 3221}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: transition-serve, namespace: idp-sandbox-ingest}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: sandbox-ingest}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-cmi}}, podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}}]
+      ports: [{protocol: TCP, port: 8551}]
+```
+
+**回滚**：反过来做。旧的 Deployment（`serve`）要把文件端口、两把密钥和客户端密钥拿回去。没有迁移，不用恢复数据库。
+
+**自己写覆盖层的部署要改：**
+
+- 原件的密钥与嵌入的密钥：两个 Deployment 都要。
+- 文件端口、票据密钥、客户端密钥：只给后台的。
+- 后台的 Pod 上不要打"改成 https"的补丁；`tokenCaFile` 如果用身份 CA，要给后台的 Pod 挂上那个 CA。
+- `conversion.concurrency` 是**每个后台 Pod** 的并发数。
+
+**告警：**
+
+- 新的 `IdpCmiWorkerMissing`（严重，10 分钟）：没有后台在跑。
+- `IdpCmiMetricsMissing` 现在的意思是"没有 API"。
+- `IdpCmiProjectionBacklog` 以前每个副本各报一次，现在只报一次。
+- `IdpCmiResolveSlow` 以前永远不会响（见下），现在会。
+
+**顺带修掉的：**
+
+- idp-cmi 的指标里，需要登录的路由全被记成 `route="unmatched"`（认证那一层把请求拷贝了一份，路由器记下的匹配结果留在拷贝上）。按路由的延迟和告警以前都是瞎的。
+- `tools/k8s_check.py --full` 多了针对两种形态的规则（API 的 Pod 不得有去系统网关、文件端口的通路；后台的 Pod 必须有 `/readyz` 探针；等等），每条规则都有一条"弄坏一处就红"的测试。
+- kind 的全量脚本：开跑之前先查 inotify 的上限（不够时以前是跑到一半才莫名其妙失败）；kubectl 一律带 `--request-timeout=10s`；模型替身记下请求体，PATH P3 因此能数出"改写开着时多了 1 次改写请求"，并验证"等待确认 `knowledge__read` 期间运行还握着 CMI 的凭据、结束后没有"。
 
 ## 升级须知（第二十批上半：idp-cmi 的两种运行形态，2026-12-22）
 
