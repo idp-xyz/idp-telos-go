@@ -12,8 +12,8 @@
       "definitions": 12
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.19.0",
-      "version": "1.19.0",
+      "id": "urn:idp:telos:host:1.20.0",
+      "version": "1.20.0",
       "definitions": 39
     },
     "idp.telos.cmi": {
@@ -31,8 +31,8 @@
   "negative_cases": 291,
   "passed": 500,
   "total": 500,
-  "invariants_passed": 65,
-  "invariants_total": 65,
+  "invariants_passed": 66,
+  "invariants_total": 66,
   "producer_sync": "PASSED",
   "caller_assertion_vectors_sync": {
     "idp-mcp": "IDENTICAL",
@@ -86,61 +86,64 @@
     "idp_telos_mcp_1_5_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_18_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_19_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_17_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_18_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_16_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_17_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_15_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_16_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_14_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_15_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_13_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_14_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_12_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_13_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_11_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_12_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_10_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_11_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_9_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_10_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_8_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_9_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_5_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_4_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_3_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_2_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_1_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_host_1_19_0_is_additive_over_1_0_0": {
+    "idp_telos_host_1_20_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_host_1_20_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "idp_telos_cmi_1_9_0_is_additive_over_1_8_0": {
