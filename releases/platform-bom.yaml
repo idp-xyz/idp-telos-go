@@ -49,7 +49,7 @@ components:
     id: sha256:c5df843b33397a137059263857f618d790cda7c368d1708fea762534731d005d
 - name: idp-workspace
   repository: idp-xyz/idp-workspace
-  commit: 47206a3f8050b5cd37ef4ba8f084a72635822c61
+  commit: 631ad92b93a1cf765e3069d4b4caf69edf4a015c
   clean: true
   vendored:
     idp-eii: 4896d8bbeb0740c3a549948af1d0f01ce0eaa19c
@@ -58,7 +58,7 @@ components:
     version: 1.8.0
   image:
     reference: idp-workspace:dev
-    id: sha256:95c1940472d838691dc15df3663cdb9ef0c84e6555cf56f2b3fbf0c687febe65
+    id: sha256:7728080955bf9433089bc482cbe657ca34231a26ffcd2fd596b32acdd00587c2
 - name: idp-sandbox
   repository: idp-xyz/idp-sandbox
   commit: 3f69d743ddf4123648d3c95a70661547301d7939
