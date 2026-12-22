@@ -27,6 +27,7 @@ docker image inspect "$NODE_IMG" >/dev/null 2>&1 || { echo "BLOCKED: $NODE_IMG i
 # five kind nodes on one host share its inotify limits (128 instances by default): with them exhausted kube-proxy dies with "too many
 # open files" on every node of both clusters, as after a restart of the machine. Raised through a node container (privileged; no sudo)
 docker exec kind-control-plane sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576 >/dev/null 2>&1 || true
+bash tests/kind/inotify-check.sh || exit 2   # after the line above, which may have raised it, and before a cluster is made that would not work
 kind get clusters 2>/dev/null | grep -qx "$NAME" || {
   bash tools/pull_image.sh "$NODE_IMG"   # with retries, so that kind does not pull
   kind create cluster --name "$NAME" --config tests/kind/multinode.yaml --image "$NODE_IMG" --wait 0s

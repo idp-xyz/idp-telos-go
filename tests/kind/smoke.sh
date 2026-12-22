@@ -110,9 +110,9 @@ diagnose() {
   probe idp-workspace workspace http://idp-host.idp-host.svc.cluster.local:8450/healthz
   probe idp-host host http://fakemodel.idp-host.svc.cluster.local:18080/v1/models
   kubectl -n idp-host get networkpolicy host -o yaml | sed -n '/^spec:/,$p'
-  kubectl -n idp-cmi get networkpolicy cmi -o yaml | sed -n '/^spec:/,$p'
+  for p in cmi cmi-worker; do echo "-- networkpolicy $p"; kubectl -n idp-cmi get networkpolicy "$p" -o yaml | sed -n '/^spec:/,$p'; done
   kubectl get ns --show-labels
-  kubectl -n idp-cmi logs deploy/idp-cmi --tail=15 || true
+  for d in idp-cmi idp-cmi-worker; do echo "-- $d"; kubectl -n idp-cmi logs "deploy/$d" --tail=15 || true; done
   kubectl -n idp-host logs deploy/idp-host --tail=15 || true
 }
 trap 'status=$?; [[ $status -ne 0 ]] && diagnose; exit $status' EXIT

@@ -173,5 +173,36 @@ class Render(unittest.TestCase):
         self.assertEqual(c["spec"]["postgresql"]["parameters"]["password_encryption"], "scram-sha-256")   # merged, not replaced
 
 
+class InotifyCheck(unittest.TestCase):
+    """tests/kind/inotify-check.sh, which full.sh and multinode-cluster.sh run before they do anything: a host with the default limit is refused with what to do"""
+    KIND = TOOLS.parent / "tests" / "kind"
+
+    def check(self, limit):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "limit"
+            if limit is not None:
+                f.write_text(f"{limit}\n")
+            return subprocess.run(["bash", str(self.KIND / "inotify-check.sh")], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "INOTIFY_LIMIT_FILE": str(f)})
+
+    def test_too_few_are_refused(self):
+        for n in (128, 511):
+            r = self.check(n)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn(f"BLOCKED: fs.inotify.max_user_instances is {n}", r.stderr)
+            self.assertIn("sysctl -w fs.inotify.max_user_instances=", r.stderr)
+
+    def test_enough_or_unknown_passes(self):
+        for n in (512, 8192, None):
+            r = self.check(n)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_both_scripts_ask_before_they_make_anything(self):
+        for script, before in (("full.sh", "kubectl delete ns"), ("multinode-cluster.sh", "kind create cluster")):
+            text = (self.KIND / script).read_text()
+            code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+            asks = next(i for i, line in enumerate(code) if "inotify-check.sh || exit 2" in line)
+            self.assertLess(asks, next(i for i, line in enumerate(code) if before in line), script)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -259,7 +259,7 @@ paths:
     realBudgetSeconds: 1800
     script: deploy/compose/path_p2.sh
     files: [deploy/compose/kb3_docs.py, deploy/compose/ingest_check.py, deploy/compose/p2_probe.py, deploy/compose/p2_forms.py, deploy/compose/mcp_setup_ingest.py]
-    notes: no similarity is asked, but its end waits for the projection queue to drain, which on the real image is the CPU embedding of every chunk it made (17 minutes on the shared machine)
+    notes: no similarity is asked, but its end waits for the projection queue to drain, which on the real image is the CPU embedding of every chunk it made (17 minutes on the shared machine). P2f reads the logs of idp-cmi's two run forms (p2_forms.py) and probes who reaches what, by network in compose and by pod label on kind
   - id: P3
     pass: [P3a, P3b, P3c, P3d, P3e, P3f, P3g]
     components: [idp-host, idp-cmi]
@@ -268,6 +268,7 @@ paths:
     kindBudgetSeconds: 90
     budgetSeconds: 90
     script: deploy/compose/path_p3.sh
+    notes: P3d counts the requests in the model double's log (FAKEMODEL_LOG_BODIES=1 in compose and in both kind overlays), P3e has a run that waits for the member's confirmation of knowledge__read
   - id: P4
     pass: [P4a, P4b, P4c, P4d]
     components: [idp-host, idp-web, idp-cmi, idp-mcp, idp-workspace]

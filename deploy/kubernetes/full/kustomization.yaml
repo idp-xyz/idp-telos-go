@@ -63,6 +63,8 @@ images:
   - {name: idp-mcp-bridge, newTag: dev}
 patches:
   # ================= idp-cmi: Keycloak tokens (keys over http inside the cluster), plain http, no model endpoints =================
+  # Two Deployments (idp-cmi D97, D98): idp-cmi is the API, idp-cmi-worker the background work with the file endpoint of the conversion. They share the two ConfigMaps. kustomize says nothing when a
+  # patch's target matches nothing: tools/k8s_check.py --full checks what each of the two ends up with
   - target: {kind: ConfigMap, name: idp-cmi-env}
     patch: |-
       - op: replace
@@ -118,22 +120,27 @@ patches:
                 workloadTenant: __SYSTEM_TENANT__
                 workloadSubject: __SYSTEM_SUBJECT__   # the `sub` of the client's tokens, which is the subject the gateway asserts to the sandbox (deploy/keycloak/realm.py: a fixed id; tests/kind/full.sh)
                 endpointUrl: http://idp-cmi-ingest.idp-cmi.svc.cluster.local:8551   # IDP_SANDBOX_FILES_URL of the ingest sandbox, exactly
-                concurrency: 4          # per replica: two replicas make 8, the ingest sandbox's IDP_SANDBOX_MAX_CONCURRENT (a ninth run is refused, not queued)
+                concurrency: 8          # per worker process, and there is one (idp-cmi-worker, replicas 1): the ingest sandbox's IDP_SANDBOX_MAX_CONCURRENT (a ninth run is refused, not queued). With more workers divide it
                 sandboxConcurrency: 8
                 runSeconds: 300         # IDP_SANDBOX_TIMEOUT_S of the ingest sandbox
                 callTimeout: 390s       # above the system gateway's IDP_CALL_TIMEOUT (330 s)
                 interval: 2s            # the acceptance does not wait for the default 5 s poll
+  # the API's probes only: the worker's are on its metrics port, plain http, without the field this replaces
   - target: {kind: Deployment, name: idp-cmi}
     patch: &http-probes |-
       - {op: replace, path: /spec/template/spec/containers/0/readinessProbe/httpGet/scheme, value: HTTP}
       - {op: replace, path: /spec/template/spec/containers/0/livenessProbe/httpGet/scheme, value: HTTP}
-  - target: {kind: Deployment, name: idp-cmi}
+  # both forms: the originals' keys, and the embedding key (both read the whole of cmi.yaml, with every key file it names)
+  - target: {kind: Deployment, name: "idp-cmi(-worker)?"}
     patch: |-
       # added, never replaced: idp-cmi's own emptyDir "scratch" (/var/cache/idp-cmi, 512Mi, IDP_CMI_TEMP_DIR) must survive for the downloads of originals
       - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: originals, mountPath: /etc/idp/originals, readOnly: true}}
       - {op: add, path: /spec/template/spec/volumes/-, value: {name: originals, secret: {secretName: idp-cmi-originals}}}
       - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: embedding-key, mountPath: /etc/idp/embedding, readOnly: true}}
       - {op: add, path: /spec/template/spec/volumes/-, value: {name: embedding-key, secret: {secretName: idp-embedding-key}}}
+  # the worker only
+  - target: {kind: Deployment, name: idp-cmi-worker}
+    patch: |-
       # KB3: the file endpoint's port (the Service idp-cmi-ingest), the ticket key and the secret of the CMI's workload client (idp-cmi-ingest), each a Secret that tests/kind/full.sh creates
       - {op: add, path: /spec/template/spec/containers/0/ports/-, value: {name: ingest, containerPort: 8551}}
       # the CMI refuses a ticket key that group or others can read (mode 0600 or 0400): a Secret volume is root-owned and 0644 or group-readable under fsGroup, so an init container (the pod's own user,
@@ -232,8 +239,8 @@ patches:
                 # page address of their own
                 externalTools: ["web__*"]
                 confirmTools: ["web__web_open_url"]
-                # two-stage delivery (idp-host D268 to D278): a file is staged by one of these tools, checked by the HOST segment by segment, then committed with the write ticket or discarded; without
-                # this entry the gateway delivers unchecked (the direct mode that stays only for the window of the change). The sandbox's catalogue must list the commit tool, or the HOST offers no delivery tool
+                # two-stage delivery (idp-host D268 to D278): a file is staged by one of these tools, checked by the HOST segment by segment, then committed with the write ticket or discarded. Without
+                # this entry idp-host offers no delivery tool at all (a file is never handed over unchecked), and so it does when the sandbox's catalogue does not list the commit tool
                 deliveries:
                   - stage: [sandbox__sandbox_export_file, sandbox__document_export]
                     commit: sandbox__sandbox_delivery_commit

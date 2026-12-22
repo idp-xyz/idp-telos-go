@@ -8,7 +8,7 @@
 # audience and URL and the member-side gateway's (P2_SYS_AUD, P2_SYS_URL, P2_EDGE_AUD, P2_EDGE_URL), and the adapters
 #   p2_sandbox_stop / p2_sandbox_start   the ingest sandbox stopped; started and answering
 #   p2_forged_post                       a forged write ticket posted to the file endpoint from where the ingest sandbox stands: prints the HTTP status
-#   p2_reach FROM TARGET                 0 when a TCP connection from FROM (host, workspace, web, eer, ingest-sandbox, cmi, runs) to TARGET (file-endpoint, system-gateway) is made
+#   p2_reach FROM TARGET                 0 when a TCP connection from FROM (host, workspace, web, eer, ingest-sandbox, cmi (its API), cmi-worker, runs) to TARGET (file-endpoint, system-gateway) is made
 #   P2_MORE_REACH                        (optional) an array of further "FROM TARGET yes|no" that p2_reach knows
 #   p2_forms                             (optional, where idp-cmi runs as api and worker) prints what the logs of the two processes say each of them started, or fails
 #   P2_SYSGW_ISOLATED                    1 where the system gateway is unreachable from the member side by the network (kind); compose cannot narrow that and says so
@@ -185,7 +185,7 @@ reach() { # reach FROM TARGET yes|no
 }
 reach ingest-sandbox file-endpoint yes
 for m in host workspace web eer; do reach "$m" file-endpoint no; done
-if [[ "${P2_SYSGW_ISOLATED:-0}" == 1 ]]; then reach cmi system-gateway yes; for m in host workspace web eer; do reach "$m" system-gateway no; done; reach runs file-endpoint no; reach runs system-gateway no; fi
+if [[ "${P2_SYSGW_ISOLATED:-0}" == 1 ]]; then reach cmi-worker system-gateway yes; reach cmi system-gateway no; for m in host workspace web eer; do reach "$m" system-gateway no; done; reach runs file-endpoint no; reach runs system-gateway no; fi
 for r in ${P2_MORE_REACH[@]+"${P2_MORE_REACH[@]}"}; do read -r from to yn <<<"$r"; reach "$from" "$to" "$yn"; done
 [[ -z "$P2_NETBAD" ]] || p2_bad "(f): the network is not as the policies say:$P2_NETBAD"
 FORGED="$(p2_forged_post)"

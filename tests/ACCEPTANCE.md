@@ -56,7 +56,8 @@ nightly. `PATHS` and `EMBED` work as in compose (kind has its own order, `kindOr
 another one is in use (`KIND_CLUSTER`, `KIND_BACKUP_TARGET`, `KIND_BACKUP_PORT`, `KIND_KB_S3_NAME`, `KIND_KB_S3_PORT`), and never run compose and kind at the same time on one machine.
 
 A second kind cluster on one machine needs higher inotify limits. Every kind node (systemd, kubelet, containerd and each pod's processes) opens inotify instances against the host's
-per-user limit, and the default `fs.inotify.max_user_instances=128` is used up by one running cluster: the second one then fails at "Preparing nodes". Raise it once, as root,
+per-user limit, and the default `fs.inotify.max_user_instances=128` is used up by one running cluster: the second one then fails at "Preparing nodes". `tests/kind/full.sh` and
+`tests/kind/multinode-cluster.sh` refuse to start below 512 (`tests/kind/inotify-check.sh`). Raise it once, as root,
 and keep it across restarts (a WSL host with systemd applies `/etc/sysctl.d/` at boot; from Windows, `wsl -u root sh -c '…'` needs no password):
 `printf 'fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n' > /etc/sysctl.d/60-inotify.conf && sysctl --system`.
 Never raise it from inside another cluster's node container, and never with a privileged container an agent starts on its own.
@@ -126,8 +127,8 @@ the path fails on one. The path's PASS line is printed by `path_u1.sh` (the mani
 ## CMI memory (KB5)
 
 The zip import holds its archive in memory, so the CMI runs with a 1.5 GiB limit and `GOMEMLIMIT=1300MiB`, and the two import budgets written out (`IDP_CMI_IMPORT_MEMORY_BYTES`, `IDP_CMI_IMPORT_UPLOAD_BYTES`):
-compose runs the CMI as two services (`cmi`: the API, which receives the archives; `cmi-worker`: the background work, which expands them; idp-cmi D97), both with `mem_limit: 1536m` in `platform.yaml`, the kind overlay takes idp-cmi's own manifest (`requests.memory: 512Mi`, `limits.memory: 1.5Gi`), and `tools/k8s_check.py --full` fails if the rendered overlay has a lower limit or
-no `GOMEMLIMIT`. The kind node numbers above (3.50 GiB `docker stats`, 6.29 GiB `memory.peak`) were measured before this: a limit is not a request, so the scheduler still places the pod by 512Mi and the node needs up to
+compose runs the CMI as two services (`cmi`: the API, which receives the archives; `cmi-worker`: the background work, which expands them; idp-cmi D97), both with `mem_limit: 1536m` in `platform.yaml`; on Kubernetes they are the Deployments `idp-cmi` (two replicas) and `idp-cmi-worker` (one) of idp-cmi's own manifests (`requests.memory: 512Mi`,
+`limits.memory: 1.5Gi` each), and `tools/k8s_check.py --full` fails if the worker in the rendered overlay has a lower limit or no `GOMEMLIMIT`, or a budget is missing from the form it belongs to. The kind node numbers above (3.50 GiB `docker stats`, 6.29 GiB `memory.peak`) were measured before this: a limit is not a request, so the scheduler still places the pod by 512Mi and the node needs up to
 1 GiB more headroom only while an archive is imported (PATH P5 imports archives of a few hundred small entries, which do not come near it).
 
 ## Not done yet

@@ -3,11 +3,11 @@
 # gateway of its own, the SYSTEM gateway (one gateway per tenant, idp-mcp D6; the tenant is the platform's own workload's). What is here:
 #   idp-sandbox-ingest (service) and idp-sandbox-ingest-runs (what it runs): the same image and code as the interactive sandbox, its own owner label, namespaces, RBAC,
 #       quota (configmaps 128: a 50 MiB file is cut into 53 ConfigMaps, the default 48 cannot hold one) and limits (transfer 50 MiB, workspace 160 MiB, a run of 300 s and 512 MiB, 8 at once,
-#       16 workspaces for the one caller, idle 5 minutes); runs have no network; IDP_SANDBOX_FILES_URL is the CMI's internal file endpoint (Service idp-cmi-ingest, ClusterIP only)
+#       16 workspaces for the one caller, idle 5 minutes); runs have no network; IDP_SANDBOX_FILES_URL is the CMI's internal file endpoint (Service idp-cmi-ingest, ClusterIP only), which its worker serves
 #   idp-mcp-gateway-system (in idp-mcp): the system gateway: one target (`ingest`, granted to the role cmi-ingest), one client (the CMI), the call timeout above a run
 # Its pods carry the component label gateway-system, NOT gateway, so that none of the shipped policies for the member-side gateway (who may call it, where it may go) applies to
 # it: it has its own, below. The NetworkPolicies are the whole point: the ingest sandbox reaches the CMI's file endpoint and nothing else of the cluster but the API server; the
-# CMI reaches the system gateway; the system gateway reaches the registry, Keycloak and the ingest sandbox; run pods have no network; nothing on the member side
+# CMI's worker (component=cmi-worker) reaches the system gateway and its API (component=cmi) does not; the system gateway reaches the registry, Keycloak and the ingest sandbox; run pods have no network; nothing on the member side
 # (HOST, Workspace, idp-web, EER, ...) reaches the file endpoint or the system gateway. tools/k8s_check.py --full checks the namespace-level flows (catalog/integrations.yaml).
 # DEV and reference: Keycloak's keys over plain http inside the cluster, as everywhere in this overlay. tests/kind/full.sh creates the Secrets and ConfigMaps this file names.
 apiVersion: v1
@@ -161,16 +161,16 @@ spec:
   selector: {app.kubernetes.io/component: sandbox-ingest}
   ports: [{name: mcp, port: 8570, targetPort: mcp}]
 ---
-# the CMI's internal file endpoint (idp-cmi D62): a Service of its own, ClusterIP, for the ingest sandbox only (the policies below); never an Ingress, never a port-forward in the acceptance
+# the CMI's internal file endpoint (idp-cmi D62), served by its worker (idp-cmi D97): a Service of its own, ClusterIP, for the ingest sandbox only (the policies below); never an Ingress, never a port-forward in the acceptance
 apiVersion: v1
 kind: Service
 metadata:
   name: idp-cmi-ingest
   namespace: idp-cmi
-  labels: {app.kubernetes.io/component: cmi}
+  labels: {app.kubernetes.io/component: cmi-worker}
 spec:
   type: ClusterIP
-  selector: {app.kubernetes.io/component: cmi}
+  selector: {app.kubernetes.io/component: cmi-worker}
   ports: [{name: ingest, port: 8551, targetPort: ingest}]
 ---
 # ---- the system gateway ----
@@ -295,7 +295,7 @@ spec:
       ports: [{protocol: TCP, port: 6443}, {protocol: TCP, port: 443}]
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-cmi}}
-          podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}
+          podSelector: {matchLabels: {app.kubernetes.io/component: cmi-worker}}
       ports: [{protocol: TCP, port: 8551}]
 ---
 apiVersion: networking.k8s.io/v1
@@ -315,12 +315,12 @@ spec:
   ingress: []
   egress: []
 ---
-# the CMI's file endpoint: in on 8551 from the ingest sandbox's pods only (nothing else in the cluster, whatever its namespace admits)
+# the CMI's file endpoint (its worker's pods; the API's have no such port and no such rule): in on 8551 from the ingest sandbox's pods only (nothing else in the cluster, whatever its namespace admits)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: cmi-ingest-files, namespace: idp-cmi}
 spec:
-  podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}
+  podSelector: {matchLabels: {app.kubernetes.io/component: cmi-worker}}
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -328,12 +328,12 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/component: sandbox-ingest}}
       ports: [{protocol: TCP, port: 8551}]
 ---
-# the CMI -> the system gateway (and the token endpoint, which keycloak-cmi already opens): its pods, port 3221, nothing else of that namespace
+# the CMI's worker -> the system gateway (and the token endpoint, which keycloak-cmi already opens): the gateway's pods, port 3221, nothing else of that namespace
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: cmi-system-gateway, namespace: idp-cmi}
 spec:
-  podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}
+  podSelector: {matchLabels: {app.kubernetes.io/component: cmi-worker}}
   policyTypes: [Egress]
   egress:
     - to:
@@ -341,7 +341,7 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/component: gateway-system}}
       ports: [{protocol: TCP, port: 3221}]
 ---
-# the system gateway: in on 3221 from the CMI's pods only; out to the registry (its release), Keycloak (the keys of the tokens) and the ingest sandbox, nothing else
+# the system gateway: in on 3221 from the pods of the CMI's worker only (not its API's); out to the registry (its release), Keycloak (the keys of the tokens) and the ingest sandbox, nothing else
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: gateway-system, namespace: idp-mcp}
@@ -351,7 +351,7 @@ spec:
   ingress:
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-cmi}}
-          podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}
+          podSelector: {matchLabels: {app.kubernetes.io/component: cmi-worker}}
       ports: [{protocol: TCP, port: 3221}]
   egress:
     - to:

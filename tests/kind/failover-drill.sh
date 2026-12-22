@@ -60,12 +60,17 @@ cmi() { # cmi WANT METHOD PATH TOKEN [BODY]
 }
 psql_cmi() { kubectl -n databases exec -c postgres deploy/postgresql -- psql -U postgres -d "${2:-idp_cmi}" -tAc "$1"; }
 wait_pg() { kubectl -n databases rollout status deploy/postgresql --timeout=300s >/dev/null; for _ in $(seq 1 120); do kubectl -n databases exec -c postgres deploy/postgresql -- pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && return 0; sleep 1; done; echo "FAIL: PostgreSQL did not come back" >&2; exit 1; }
+cmi_whole() { # all replicas of both forms are ready (idp-cmi D97): the API and the worker, which has no port-forward to ask
+  local got; got="$(kubectl -n idp-cmi get deploy idp-cmi idp-cmi-worker -o jsonpath='{range .items[*]}{.status.readyReplicas}/{.spec.replicas} {end}' 2>/dev/null)" || return 1
+  python3 -c "import sys; p=[x.split('/') for x in sys.argv[1].split()]; sys.exit(not (len(p)==2 and all(a==b for a,b in p)))" "$got"
+}
 wait_cmi() { # right after a node restart the Deployment still reports the old readiness: ask the CMI itself, with a time limit on every try
   for _ in $(seq 1 180); do
-    [[ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -m 3 "$CMI/readyz")" == 200 ]] && [[ "$(kubectl -n idp-cmi get deploy idp-cmi -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" == "$(kubectl -n idp-cmi get deploy idp-cmi -o jsonpath='{.spec.replicas}' 2>/dev/null)" ]] && return 0
+    [[ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -m 3 "$CMI/readyz")" == 200 ]] && cmi_whole && return 0
     sleep 1
   done
-  echo "FAIL: the CMI did not become ready" >&2; exit 1
+  kubectl -n idp-cmi get pods >&2 || true; kubectl -n idp-cmi logs deploy/idp-cmi-worker --tail=10 >&2 || true
+  echo "FAIL: the CMI (its API and its worker) did not become ready" >&2; exit 1
 }
 
 kubectl -n databases get cluster postgresql >/dev/null 2>&1 || { echo "BLOCKED: no PostgreSQL cluster: run PG_HA=1 bash tests/kind/full.sh" >&2; exit 2; }

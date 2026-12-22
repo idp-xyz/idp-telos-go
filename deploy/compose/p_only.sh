@@ -27,6 +27,7 @@ p1_metrics() {   # as e2e.sh's: of the process P1_FORM names, or of both
 }
 p1_sql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_cmi -Atc "$1"; }
 p3_hostsql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_host -Atc "$1"; }
+p3_double_log() { "${C[@]}" logs --no-log-prefix --no-color fakemodel; }
 source deploy/compose/lib_p1_helpers.sh
 ALICE="$(user_token alice)"; BOB="$(user_token bob)"; CAROL="$(user_token carol)"
 BOB_ID="$(python3 -c "import json; print(json.load(open('$L/clients.json'))['ids']['bob'])")"

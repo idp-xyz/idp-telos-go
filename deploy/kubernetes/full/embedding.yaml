@@ -1,5 +1,5 @@
 # The embedding service of the platform (knowledge-base plan KB2; image deploy/images/embedding): text-embeddings-inference with Qwen3-Embedding-0.6B at a pinned
-# revision in the image. DEV and reference. Its own namespace, restricted, default-deny both ways: only idp-cmi (its pods) reaches port 8700, the observability
+# revision in the image. DEV and reference. Its own namespace, restricted, default-deny both ways: only idp-cmi (the pods of its API and of its worker) reaches port 8700, the observability
 # namespace reaches 9700, and the pod reaches nothing (not even DNS: the weights are in the image, nothing is fetched). The API key is the Secret
 # idp-embedding-key (the key `api-key`), which tests/kind/full.sh creates here and in idp-cmi (the CMI's embedding.apiKeyFile).
 apiVersion: v1
@@ -84,9 +84,9 @@ spec:
   podSelector: {matchLabels: {app.kubernetes.io/component: embedding}}
   policyTypes: [Ingress]
   ingress:
-    - from:   # the CMI, and nothing else
+    - from:   # the CMI, both of its forms (the API embeds questions and the memories it writes, the worker the rest), and nothing else
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-cmi}}
-          podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}
+          podSelector: {matchExpressions: [{key: app.kubernetes.io/component, operator: In, values: [cmi, cmi-worker]}]}
       ports: [{protocol: TCP, port: 8700}]
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
@@ -99,7 +99,7 @@ metadata:
   name: cmi-embedding
   namespace: idp-cmi
 spec:
-  podSelector: {matchLabels: {app.kubernetes.io/component: cmi}}
+  podSelector: {matchExpressions: [{key: app.kubernetes.io/component, operator: In, values: [cmi, cmi-worker]}]}
   policyTypes: [Egress]
   egress:
     - to:

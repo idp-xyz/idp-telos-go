@@ -18,7 +18,9 @@ spec:
       containers:
         - name: fakemodel
           image: idp-host-fakemodel:dev
-          env: [{name: IDP_FAKEMODEL_LISTEN, value: "0.0.0.0:18080"}]
+          env:
+            - {name: IDP_FAKEMODEL_LISTEN, value: "0.0.0.0:18080"}
+            - {name: FAKEMODEL_LOG_BODIES, value: "1"}   # each request body on one line of the log, as in compose: PATH P3 counts the calls. TESTS ONLY: a body is a whole conversation
           ports: [{name: http, containerPort: 18080}]
           resources: {limits: {cpu: 500m, memory: 128Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

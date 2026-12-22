@@ -1,7 +1,8 @@
 # PATH P3 (platform plan knowledge-base-plan.md, KB8: the HOST's knowledge tools and the question rewrite; idp-host ADR-0001 D65 to D69, idp-cmi ADR-0001 D71 to D78; docs/adr/kb8-cmi-api.md), shared by deploy/compose/e2e.sh and
 # tests/kind/full.sh, which `source` it after PATH P2. Real Keycloak tokens, the real HOST and CMI, the HOST's model double (its knowledge flows `know:`, `know-dig:`, `know-read:`, its `call:` flow, and its question rewrite: a
 # deterministic model, no model call to anything else). The members are dave and erin (ws-member, host-user, cmi-reader: nothing else uses them, because P0 and P2 erase bob and carol) and alice (ws-admin, cmi-admin).
-# What the caller supplies: CMI, HOST, `user_token NAME`, `call EXPECTED METHOD URL TOKEN [BODY]`, `field`, `p1_sql SQL` (psql on the CMI's database), `p3_hostsql SQL` (psql on the HOST's), L, and for the HOST's agents the
+# What the caller supplies: CMI, HOST, `user_token NAME`, `call EXPECTED METHOD URL TOKEN [BODY]`, `field`, `p1_sql SQL` (psql on the CMI's database), `p3_hostsql SQL` (psql on the HOST's), `p3_double_log` (the log of the model double, which FAKEMODEL_LOG_BODIES=1
+# makes write one line `request-body <json>` per request), L, and for the HOST's agents the
 # tokens hostadmin and hostapprover (four eyes). Names carry a random suffix; the words searched for are made of it.
 # The HOST keeps a member's CMI token in `runs.cmi_credential` only while a run that has the tools is running and only for the roles IDP_HOST_MEMBER_ROLES names (ws-member, ws-admin); the tools never use HOST's own credential.
 set -u
@@ -29,32 +30,59 @@ DOC_C="$(p3_doc "$ALICE3" /api/v1 '{"source":"'"$P3_SRC"'","knowledgeBase":"'"$P
 DOC_DAVE="$(p3_doc "$DAVE" /v1 '{"source":"'"$P3_USER_SRC"'","uri":"kb://me/dave-'"$R3"'.md","title":"Dave note","text":"Dave keeps the '"$W_DAVE"' note in his own base."}')"
 DOC_ERIN="$(p3_doc "$ERIN" /v1 '{"source":"'"$P3_USER_SRC"'","uri":"kb://me/erin-'"$R3"'.md","title":"Erin note","text":"Erin keeps the '"$W_ERIN"' note in her own base."}')"
 # the HOST's agents (four eyes): the model is the double (`local`, the enterprise's own) or its twin `local-ext` (not declared the enterprise's own: an external model); every one has the three tools except where said
-p3_agent() { # p3_agent NAME PROVIDER CONTEXT-JSON-EXTRAS
+p3_agent() { # p3_agent NAME PROVIDER CONTEXT-JSON-EXTRAS [CONFIRMATION-JSON-EXTRAS]
   local def rel
-  def='{"name":"'"$1"'","displayName":"'"$1"'","definition":{"instructions":"Answer from the passages you are given and cite them as [n].","model":{"provider":"'"$2"'","model":"fake-1"},"tools":{},"confirmation":{"default":"auto"},"context":{"cmi":true,"purpose":"assist","maxItems":5,"kinds":["knowledge"]'"$3"'}}}'
+  def='{"name":"'"$1"'","displayName":"'"$1"'","definition":{"instructions":"Answer from the passages you are given and cite them as [n].","model":{"provider":"'"$2"'","model":"fake-1"},"tools":{},"confirmation":{"default":"auto"'"${4:-}"'},"context":{"cmi":true,"purpose":"assist","maxItems":5,"kinds":["knowledge"]'"$3"'}}}'
   call 201 POST "$HOST/api/v1/agents" "$HADMIN3" "$def" >/dev/null
   rel="$(call 201 POST "$HOST/api/v1/agents/$1/releases" "$HADMIN3" | field "['releaseId']")"
   call 200 POST "$HOST/api/v1/releases/$rel/approve" "$HAPPROVER3" >/dev/null
 }
 TOOLS3='"tools":["knowledge__search","knowledge__read","knowledge__find"]'
-A_KNOW="p3-know-$R3"; A_OFF="p3-know-off-$R3"; A_SRC="p3-know-src-$R3"; A_EXT="p3-know-ext-$R3"; A_PLAIN="p3-plain-$R3"
+A_KNOW="p3-know-$R3"; A_OFF="p3-know-off-$R3"; A_SRC="p3-know-src-$R3"; A_EXT="p3-know-ext-$R3"; A_PLAIN="p3-plain-$R3"; A_ASK="p3-know-ask-$R3"
 p3_agent "$A_KNOW" local ",$TOOLS3,\"rewrite\":\"model\""
 p3_agent "$A_OFF" local ",$TOOLS3"
 p3_agent "$A_SRC" local ",$TOOLS3,\"sources\":[\"$P3_SRC\"]"
 p3_agent "$A_EXT" local-ext ",$TOOLS3"
 p3_agent "$A_PLAIN" local ""   # no tools: an agent as before KB8
-# p3_run AGENT TOKEN MESSAGES-JSON: a run; waits (bounded, from the clock) until it has ended; prints its id; the events of the run are in $L/p3-<id>.json as a page of the member's own
-p3_run() {
-  local id="r3-$R3-$(openssl rand -hex 3)" t0 st body
+p3_agent "$A_ASK" local ",$TOOLS3" ',"tools":{"knowledge__read":"confirm"}'   # the member confirms a page before it is read
+p3_start() { # p3_start AGENT TOKEN MESSAGES-JSON: starts a run and prints its id
+  local id="r3-$R3-$(openssl rand -hex 3)" body
   body="$(python3 -c "import json,sys; print(json.dumps({'threadId':'t'+sys.argv[1],'runId':sys.argv[1],'messages':json.loads(sys.argv[2]),'tools':[],'context':[]}))" "$id" "$3")"
-  call 202 POST "$HOST/v1/agents/$1/runs" "$2" "$body" >/dev/null; echo "$id" >> "$L/p3-runs.txt"; t0=$(date +%s)
+  call 202 POST "$HOST/v1/agents/$1/runs" "$2" "$body" >/dev/null; echo "$id" >> "$L/p3-runs.txt"; echo "$id"
+}
+p3_until() { # p3_until RUN TOKEN STATUS: waits (bounded, from the clock) until the run has that status; one that ends otherwise fails at once
+  local t0 st; t0=$(date +%s)
   while :; do
-    st="$(call 200 GET "$HOST/v1/runs/$id" "$2" | field "['status']")"
-    [[ "$st" == COMPLETED || "$st" == FAILED || "$st" == CANCELLED ]] && break
-    (( $(date +%s) - t0 > 120 )) && p3_bad "the run $id is '$st' after 120 s"; sleep 1
+    st="$(call 200 GET "$HOST/v1/runs/$1" "$2" | field "['status']")"
+    [[ "$st" == "$3" ]] && return 0
+    [[ "$st" != COMPLETED && "$st" != FAILED && "$st" != CANCELLED ]] || p3_bad "the run $1 ended '$st' (waited for $3)"
+    (( $(date +%s) - t0 > 120 )) && p3_bad "the run $1 is '$st' after 120 s (waited for $3)"; sleep 1
   done
-  [[ "$st" == COMPLETED ]] || p3_bad "the run $id ended '$st'"
-  call 200 GET "$HOST/v1/runs/$id/events?limit=500" "$2" > "$L/p3-$id.json"; echo "$id"
+}
+p3_save() { call 200 GET "$HOST/v1/runs/$1/events?limit=500" "$2" > "$L/p3-$1.json"; }   # p3_save RUN TOKEN: the run's events, as a page of the member's own
+# p3_run AGENT TOKEN MESSAGES-JSON: a run from its start to its end; prints its id; its events are in $L/p3-<id>.json
+p3_run() { local id; id="$(p3_start "$@")" || exit 1; p3_until "$id" "$2" COMPLETED; p3_save "$id" "$2"; echo "$id"; }
+# p3_sent QUESTION EARLIER: what the model double's log has: "R M", R the requests that are a question rewrite (the system message starts with the rewrite's marker), M the requests of a run's own
+# model call for that question with that earlier message before it
+p3_sent() { p3_double_log | python3 -c "
+import json,sys
+q,earlier=sys.argv[1:]; r=m=0
+def text(c): return c if isinstance(c,str) else ''.join(p.get('text') or '' for p in c or [] if isinstance(p,dict))
+for l in sys.stdin:
+    _,sep,body=l.partition('request-body ')
+    if not sep: continue
+    try: ms=[(x.get('role'),text(x.get('content'))) for x in json.loads(body).get('messages',[])]
+    except ValueError: continue
+    if ms and ms[0][0]=='system' and ms[0][1].startswith('idp.host/context.rewrite'): r+=1
+    elif ('user',earlier) in ms and [t for a,t in ms if a=='user'][-1]==q: m+=1
+print(r,m)" "$@"; }
+# p3_reached WHAT RUNS-BEFORE: waits (the log is written by another process) until the double's log has a further model call for (d)'s question; sets P3_R and P3_M
+p3_reached() { local t0; t0=$(date +%s)
+  while :; do
+    read -r P3_R P3_M <<<"$(p3_sent "know: $W_P1" "$P3_EARLIER")"
+    (( P3_M > $2 )) && return 0
+    (( $(date +%s) - t0 > 20 )) && p3_bad "(d): $1: the model double's log has $P3_M model calls for the question, $2 before the run (no request-body lines: FAKEMODEL_LOG_BODIES is not 1; fewer than before: the log was rotated)"; sleep 1
+  done
 }
 p3_msgs() { python3 -c "import json,sys; print(json.dumps([{'id':'m%d'%i,'role':r,'content':c} for i,(r,c) in enumerate(zip(sys.argv[1::2], sys.argv[2::2]))]))" "$@"; }
 # p3_ev RUN: the run's events, normalised: {customs: [{name, value}], results: [text of each tool result, in order], text: the assistant's answer}
@@ -161,10 +189,14 @@ PY
 echo "PASS: PATH P3c — the same question about the confidential ledger: with the external model ($A_EXT, the double's twin local-ext) the passage is withheld (idp.host/context.withheld, byLevel confidential; the model is told the count and the level, not the text), with the enterprise's own model ($A_KNOW) it is given (the tenant's readerCeiling was raised to confidential for the step and put back)"
 
 p3_fresh
-# (d) a follow-up turn is rewritten before the first retrieval and the CMI is asked the rewritten question; with the rewrite off nothing is rewritten and no model call is made for it (the run's step 0 holds the rewrite's tokens)
-HIST="$(p3_msgs user "what is on the dock rota" assistant "The rota has three pages." user "know: $W_P1")"
-RD1="$(p3_run "$A_KNOW" "$DAVE" "$HIST")"; ED1="$(p3_ev "$RD1")"
-RD2="$(p3_run "$A_OFF" "$DAVE" "$HIST")"; ED2="$(p3_ev "$RD2")"
+# (d) a follow-up turn is rewritten before the first retrieval and the CMI is asked the rewritten question; with the rewrite off nothing is rewritten and no model call is made for it (the run's step 0 holds the rewrite's tokens,
+# and the model double's log is counted around each run: the two runs send the same messages. The run's own call has to be in the log both times, so that "no rewrite" is not the silence of a log that is not there)
+P3_EARLIER="what is on the dock rota"
+HIST="$(p3_msgs user "$P3_EARLIER" assistant "The rota has three pages." user "know: $W_P1")"
+read -r P3_R0 P3_M0 <<<"$(p3_sent "know: $W_P1" "$P3_EARLIER")"
+RD1="$(p3_run "$A_KNOW" "$DAVE" "$HIST")"; ED1="$(p3_ev "$RD1")"; p3_reached "with the rewrite on ($RD1)" "$P3_M0"; P3_R1=$P3_R P3_M1=$P3_M
+RD2="$(p3_run "$A_OFF" "$DAVE" "$HIST")"; ED2="$(p3_ev "$RD2")"; p3_reached "with the rewrite off ($RD2)" "$P3_M1"; P3_R2=$P3_R P3_M2=$P3_M
+[[ $(( P3_R1 - P3_R0 )) == 1 && $(( P3_R2 - P3_R1 )) == 0 ]] || p3_bad "(d): the model double was asked for $(( P3_R1 - P3_R0 )) rewrite(s) by the run with the rewrite on and $(( P3_R2 - P3_R1 )) by the one with it off (want 1 and 0)"
 RD3="$(p3_run "$A_KNOW" "$DAVE" "$(p3_msgs user "know: $W_P1")")"; ED3="$(p3_ev "$RD3")"   # nothing earlier: nothing to rewrite
 python3 - "$ED1" "$ED2" "$ED3" "$W_P1" <<'PY' || p3_bad "(d): the rewrite is not as D66 says (above)"
 import json,sys
@@ -185,17 +217,29 @@ Q_AT_CMI="$(p3_cmi_package "$Q_RESOLVED" "$DAVE" | field "['package']['query']")
 [[ "$Q_AT_CMI" == "$(p3_x "$ED1" "[c['value']['query'] for c in d['customs'] if c['name']=='idp.host/context.rewrite'][0]")" ]] || p3_bad "(d): the CMI was asked '$Q_AT_CMI', not the rewritten question"
 STEP0_ON="$(p3_hostsql "SELECT count(*) FROM run_steps WHERE run_id = '$RD1' AND step = 0")"; STEP0_OFF="$(p3_hostsql "SELECT count(*) FROM run_steps WHERE run_id = '$RD2' AND step = 0")"
 [[ "$STEP0_ON" == 1 && "$STEP0_OFF" == 0 ]] || p3_bad "(d): the run's step 0 (the rewrite's model call) is there $STEP0_ON time(s) with the rewrite on and $STEP0_OFF with it off (want 1 and 0)"
-echo "PASS: PATH P3d — a follow-up turn is rewritten ('$Q_AT_CMI'): the idp.host/context.rewrite event (outcome rewritten, the original and the query) comes before context.resolved, the CMI's package has that query; with the rewrite off ($A_OFF) the same request has no rewrite event, the CMI is asked the user's words, and the run has no step 0 (the rewrite's model call: 1 with the rewrite on, 0 off); a first question with nothing earlier is not rewritten"
+echo "PASS: PATH P3d — a follow-up turn is rewritten ('$Q_AT_CMI'): the idp.host/context.rewrite event (outcome rewritten, the original and the query) comes before context.resolved, the CMI's package has that query; with the rewrite off ($A_OFF) the same request has no rewrite event, the CMI is asked the user's words, and the run has no step 0 (the rewrite's model call: 1 with the rewrite on, 0 off); the model double's log says the same: with the rewrite on it got $(( P3_R1 - P3_R0 )) rewrite request and $(( P3_M1 - P3_M0 )) model call(s) of the run, with it off $(( P3_R2 - P3_R1 )) and $(( P3_M2 - P3_M1 )); a first question with nothing earlier is not rewritten"
 
 p3_fresh
 # (e) the member's CMI token is kept only while a run that has the tools is running: after the runs have ended none of this path's runs holds one (a run of an agent without the tools never held one)
 RE1="$(p3_run "$A_PLAIN" "$DAVE" "$(p3_msgs user "know: $W_P1")")"
+# while a run waits for the member's confirmation of knowledge__read it still needs the token, and the HOST still has it (sealed); when the run has ended after the decision it is gone
+p3_held() { p3_hostsql "SELECT CASE WHEN cmi_credential IS NOT NULL AND octet_length(cmi_credential) > 0 THEN 'held' ELSE 'none' END FROM runs WHERE id = '$1'"; }
+RE2="$(p3_start "$A_ASK" "$DAVE" "$(p3_call knowledge__read '{"documentId":"'"$DOC_A"'","locator":{"page":2}}')")"
+p3_until "$RE2" "$DAVE" AWAITING_INPUT
+E_CALLS="$(call 200 GET "$HOST/v1/runs/$RE2/tool-calls" "$DAVE")"
+E_CALL="$(echo "$E_CALLS" | python3 -c "import json,sys; c=[x for x in json.load(sys.stdin)['toolCalls'] if x['state']=='PENDING_CONFIRMATION']; print(c[0]['toolCallId'] if len(c)==1 and 'knowledge__read' in json.dumps(c[0]) else '')")"
+[[ -n "$E_CALL" ]] || p3_bad "(e): the run $RE2 waits, but not for one confirmation of knowledge__read: $(echo "$E_CALLS" | head -c 500)"
+E_WAITING="$(p3_held "$RE2")"; [[ "$E_WAITING" == held ]] || p3_bad "(e): while the run $RE2 waits for the confirmation runs.cmi_credential is '$E_WAITING', not held"
+call 200 POST "$HOST/v1/runs/$RE2/tool-calls/$E_CALL/decide" "$DAVE" '{"decision":"confirm"}' >/dev/null
+p3_until "$RE2" "$DAVE" COMPLETED; p3_save "$RE2" "$DAVE"; EE2="$(p3_ev "$RE2")"
+[[ "$(p3_x "$EE2" "'$W_P2' in ' '.join(d['results'])")" == True ]] || p3_bad "(e): after the confirmation the page was not read: $(echo "$EE2" | head -c 600)"
+E_ENDED="$(p3_held "$RE2")"; [[ "$E_ENDED" == none ]] || p3_bad "(e): after the run $RE2 has ended runs.cmi_credential is '$E_ENDED'"
 mapfile -t P3_RUNS < "$L/p3-runs.txt"; IDS="$(printf "'%s'," "${P3_RUNS[@]}")"; IDS="${IDS%,}"
 HELD="$(p3_hostsql "SELECT count(*) FROM runs WHERE id IN ($IDS) AND cmi_credential IS NOT NULL AND octet_length(cmi_credential) > 0")"
 NRUNS="$(p3_hostsql "SELECT count(*) FROM runs WHERE id IN ($IDS)")"
 [[ "$HELD" == 0 && "$NRUNS" == "${#P3_RUNS[@]}" ]] || p3_bad "(e): $HELD of this path's $NRUNS runs (of ${#P3_RUNS[@]}) still hold a member's CMI token after they ended"
 EE1="$(p3_ev "$RE1")"; [[ "$(p3_x "$EE1" "[c for c in d['customs'] if c['name']=='idp.host/context.package']")" == "[]" && "$(p3_x "$EE1" "'knowledge__' in json.dumps(d)")" == False ]] || p3_bad "(e): the agent without tools used a knowledge tool: $(echo "$EE1" | head -c 500)"
-echo "PASS: PATH P3e — after the runs ended none of the $NRUNS runs of this path holds runs.cmi_credential (the member's CMI token is cleared when a run ends); the agent without the tools ($A_PLAIN) offered none and made no package of its own"
+echo "PASS: PATH P3e — after the runs ended none of the $NRUNS runs of this path holds runs.cmi_credential (the member's CMI token is cleared when a run ends); run $RE2 of $A_ASK, which confirms knowledge__read, held it while it waited (AWAITING_INPUT, the call PENDING_CONFIRMATION: runs.cmi_credential $E_WAITING) and, confirmed, read the page with it and ended without it ($E_ENDED); the agent without the tools ($A_PLAIN) offered none and made no package of its own"
 
 p3_fresh
 # (f) read and find honour the release's context.sources: a document of another source is 'not found or not visible' through the agent that names one source, whatever its id

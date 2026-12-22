@@ -1833,9 +1833,9 @@ p2_reach() {   # FROM TARGET: compose narrows the CMI's file endpoint (the worke
   return 1
 }
 p2_forged_post() { p2_probe ingestnet forged http://cmi-worker:8551 write; }
-# the reaches only compose has while idp-cmi is two services here and one in kind (until batch 20b): own-api is the control of own-8551 (the probe does stand inside the api's container)
+# the reaches as compose can make them (tests/kind/full.sh has its own): own-api is the control of own-8551 (the probe does stand inside the api's container)
 P2_MORE_REACH=("cmi-worker system-gateway yes" "cmi file-endpoint no" "cmi own-api yes" "cmi own-8551 no")
-p2_forms() { python3 -I deploy/compose/p2_forms.py "${C[@]}"; }   # each of the two processes started its own half and no more (its log), and did only that work
+p2_forms() { python3 -I deploy/compose/p2_forms.py compose "${C[@]}"; }   # each of the two processes started its own half and no more (its log), and did only that work
 P2_NET_WHAT="probe containers (on the compose networks: the ingest sandbox's network ingestnet; edge, upstream and data, where HOST, the Workspace, idp-web and EER are; and in the network namespaces of cmi and cmi-worker; the file endpoint is the worker's and listens on 10.253.77.3 only; the system gateway is published and on edge in compose, which compose cannot narrow: PATH P2e's audience check and tests/kind/full.sh's NetworkPolicies cover it)"
 source deploy/compose/path_p2.sh
 path_end P2; else path_skip P2; fi
@@ -1844,6 +1844,7 @@ if want P3; then path_start P3
 # ---- PATH P3: the HOST's knowledge tools and the question rewrite (KB8; idp-host D65 to D69, idp-cmi D71 to D78); the steps are in deploy/compose/path_p3.sh, which tests/kind/full.sh sources too. It uses the model double's
 # knowledge flows (know:, know-dig:, know-read:, call:) and its rewrite; with MODEL=live it is NOT_RUN ----
 p3_hostsql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_host -Atc "$1"; }
+p3_double_log() { "${C[@]}" logs --no-log-prefix --no-color fakemodel; }   # its request bodies (FAKEMODEL_LOG_BODIES in platform.yaml); both providers of the path are this one double
 if [[ "$MODEL" == live ]]; then
   echo "NOT_RUN: PATH P3 uses the model double's knowledge flows (MODEL=fake)"
 else

@@ -14,7 +14,9 @@ an instance of idp-sandbox in the namespace idp-sandbox-ingest).
   python tools/k8s_check.py --full              the same for the full kind overlay (deploy/kubernetes/full), where the
                                                 policies are those of the composed platform, every namespace (also PostgreSQL,
                                                 Keycloak, Temporal) is restricted and default-deny, and the flows to that
-                                                infrastructure (catalog/infrastructure.yaml) are checked too
+                                                infrastructure (catalog/infrastructure.yaml) are checked too. idp-cmi runs in two forms there
+                                                (its ADR-0001 D97): one Deployment idp-cmi (api) and one idp-cmi-worker (worker), each with its
+                                                own budgets, and which of their PODS reaches what is checked, not only their namespace
 Rendering uses kustomize through `go run sigs.k8s.io/kustomize/kustomize/v5@KUSTOMIZE` (no binary needed).
 """
 import re
@@ -93,6 +95,130 @@ def sandbox_single_instance_problems(docs, where):
     return problems
 
 
+def selects(selector, labels):
+    """whether a label selector (matchLabels and matchExpressions; {} is everything) matches these labels"""
+    if any(labels.get(k) != v for k, v in (selector.get("matchLabels") or {}).items()):
+        return False
+    for e in selector.get("matchExpressions") or []:
+        value, values = labels.get(e["key"]), e.get("values") or []
+        if not {"In": value in values, "NotIn": value not in values, "Exists": e["key"] in labels, "DoesNotExist": e["key"] not in labels}[e["operator"]]:
+            return False
+    return True
+
+
+class Pods:
+    """The NetworkPolicies of rendered documents, asked about pods. A pod is (namespace, labels): the ones of a Deployment's template."""
+
+    def __init__(self, docs):
+        self.docs = docs
+        self.namespaces = {d["metadata"]["name"]: {**(d["metadata"].get("labels") or {}), "kubernetes.io/metadata.name": d["metadata"]["name"]} for d in docs if d["kind"] == "Namespace"}
+
+    def of(self, namespace, deployment):
+        for d in self.docs:
+            if d["kind"] == "Deployment" and d["metadata"]["name"] == deployment and d["metadata"].get("namespace") == namespace:
+                return namespace, d["spec"]["template"]["metadata"].get("labels") or {}
+        return None
+
+    def rules(self, direction, pod):
+        """(policy name, rule) of every rule that applies to the pod in that direction; they add up"""
+        for p in self.docs:
+            if p["kind"] == "NetworkPolicy" and p["metadata"].get("namespace") == pod[0] and selects(p["spec"].get("podSelector") or {}, pod[1]):
+                for rule in p["spec"].get(direction) or []:
+                    yield p["metadata"]["name"], rule
+
+    def allowed_by(self, direction, pod, peer, port):
+        """the policies that let the pod exchange with the peer on the port. An ipBlock of more than one address counts as reaching any pod: it may hold the pods' addresses"""
+        out = []
+        for name, rule in self.rules(direction, pod):
+            if not opens(rule, port):
+                continue
+            peers = rule.get("from" if direction == "ingress" else "to")
+            for e in [{"podSelector": {}, "namespaceSelector": {}}] if peers is None else peers:
+                if "ipBlock" in e:
+                    hit = not e["ipBlock"]["cidr"].endswith(("/32", "/128"))
+                else:
+                    near = selects(e["namespaceSelector"] or {}, self.namespaces.get(peer[0], {})) if "namespaceSelector" in e else peer[0] == pod[0]
+                    hit = near and selects(e.get("podSelector") or {}, peer[1])
+                if hit:
+                    out.append(name)
+                    break
+        return out
+
+
+CMI, CMI_WORKER = ("idp-cmi", "idp-cmi"), ("idp-cmi", "idp-cmi-worker")
+SYSTEM_GATEWAY, INGEST_SANDBOX = ("idp-mcp", "idp-mcp-gateway-system"), ("idp-sandbox-ingest", "idp-sandbox-ingest")
+# (from, to, port, open): what each form of idp-cmi reaches and who reaches it, by pod. A flow that must be open is open at both ends, one that must not be is closed at both; "refused": the
+# target does not admit it (the source's own policy, a component's, opens the whole namespace idp-cmi)
+CMI_FLOWS = [
+    (CMI_WORKER, SYSTEM_GATEWAY, 3221, True), (CMI, SYSTEM_GATEWAY, 3221, False),
+    (INGEST_SANDBOX, CMI_WORKER, 8551, True), (INGEST_SANDBOX, CMI, 8551, False),
+    (CMI, ("idp-embedding", "idp-embedding"), 8700, True), (CMI_WORKER, ("idp-embedding", "idp-embedding"), 8700, True), (CMI, ("idp-embedding", "idp-embedding-query"), 8700, True),
+    (CMI, ("keycloak", "keycloak"), 7080, True), (CMI_WORKER, ("keycloak", "keycloak"), 7080, True),
+    (CMI, ("databases", "postgresql"), 5432, True), (CMI_WORKER, ("databases", "postgresql"), 5432, True),
+    (("idp-host", "idp-host"), CMI, 8550, True), (("idp-host", "idp-host"), CMI_WORKER, 8550, "refused"), (("idp-host", "idp-host"), CMI_WORKER, 8551, "refused"),
+]
+ORIGINALS_PORT = 19510   # the object store of the originals, outside the cluster: an ipBlock
+
+
+def cmi_forms_problems(docs):
+    """idp-cmi in its two run forms (its ADR-0001 D97, D98; docs/adr/cmi-two-run-forms-design.md section 6): a kustomize patch or a policy that names the wrong one of the two is accepted by everything and
+    leaves a loop that nobody runs, or a pod that cannot reach what it needs."""
+    problems, container = [], {}
+    for (ns, name), form in ((CMI, "api"), (CMI_WORKER, "worker")):
+        found = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == name and d["metadata"].get("namespace") == ns]
+        if len(found) != 1:
+            problems.append(f"{len(found)} Deployments {name}, want exactly one, which runs `idp-cmi {form}`")
+            continue
+        c = container[name] = found[0]["spec"]["template"]["spec"]["containers"][0]
+        if (c.get("command") or []) + (c.get("args") or []) != ["/usr/local/bin/idp-cmi", form]:
+            problems.append(f"Deployment {name} runs {(c.get('command') or []) + (c.get('args') or [])}, want `idp-cmi {form}`")
+    env = {name: {e["name"]: e.get("value") for e in c.get("env", [])} for name, c in container.items()}
+    # KB5 (idp-cmi D81): the zip import, which the worker does, is sized for a pod of 1.5 GiB with the Go runtime held to 1300 MiB; a pod limit below that is the failure the RUNBOOK warns of (an OOM kill in
+    # the middle of an import). The API receives the archives and has its own budget for that
+    if "idp-cmi-worker" in container:
+        text = ((container["idp-cmi-worker"].get("resources") or {}).get("limits") or {}).get("memory")
+        limit, gomem = _bytes(text or "0"), env["idp-cmi-worker"].get("GOMEMLIMIT")
+        if limit < 1536 * 2**20:
+            problems.append(f"idp-cmi-worker's memory limit is {text}: the import needs at least 1.5Gi")
+        if not 0 < _bytes(gomem or "0") < limit:
+            problems.append(f"idp-cmi-worker's GOMEMLIMIT is {gomem!r}: it must be set and below the pod limit (1300MiB)")
+    for name, budget in (("idp-cmi-worker", "IDP_CMI_IMPORT_MEMORY_BYTES"), ("idp-cmi", "IDP_CMI_IMPORT_UPLOAD_BYTES")):
+        if name in env and not env[name].get(budget):
+            problems.append(f"{name} does not set {budget} (the import budgets are written out in the manifests)")
+    if len(container) != 2:
+        return problems
+    pods = Pods(docs)
+    labels = {name: pods.of("idp-cmi", name)[1] for name in container}
+    for service, owner, other in (("idp-cmi", "idp-cmi", "idp-cmi-worker"), ("idp-cmi-ingest", "idp-cmi-worker", "idp-cmi")):
+        found = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == service and d["metadata"].get("namespace") == "idp-cmi"]
+        if len(found) != 1:
+            problems.append(f"{len(found)} Services {service}, want exactly one")
+            continue
+        selector = {"matchLabels": found[0]["spec"].get("selector") or {}}
+        if not selects(selector, labels[owner]):
+            problems.append(f"the Service {service} does not select the pods of {owner}")
+        if not selector["matchLabels"] or selects(selector, labels[other]):
+            problems.append(f"the Service {service} selects the pods of {other}: it is {owner}'s")
+        ports = {p.get("name") for p in container[owner].get("ports") or []} | {p.get("containerPort") for p in container[owner].get("ports") or []}
+        for p in found[0]["spec"].get("ports") or []:
+            if p.get("targetPort", p.get("port")) not in ports:
+                problems.append(f"the Service {service} sends to the port {p.get('targetPort')!r}, which {owner} does not have")
+    for a, b, port, want in CMI_FLOWS:
+        source, target = pods.of(*a), pods.of(*b)
+        if source is None or target is None:
+            problems.append(f"no Deployment {(a if source is None else b)[1]} in {(a if source is None else b)[0]}: whether {a[1]} reaches {b[1]} cannot be checked")
+            continue
+        for end, by in (("egress", pods.allowed_by("egress", source, target, port)), ("ingress", pods.allowed_by("ingress", target, source, port))):
+            if want is True and not by:
+                problems.append(f"the pods of {a[1]} do not reach those of {b[1]} on {port}: no {end} rule allows it")
+            if by and (want is False or want == "refused" and end == "ingress"):
+                problems.append(f"the pods of {a[1]} must not reach those of {b[1]} on {port}: the {end} policy {', '.join(by)} allows it")
+    for name in container:
+        if not any("ipBlock" in e for _, rule in pods.rules("egress", ("idp-cmi", labels[name])) if rule.get("ports") and opens(rule, ORIGINALS_PORT) for e in rule.get("to") or []):
+            problems.append(f"the pods of {name} have no egress to the originals' store ({ORIGINALS_PORT})")
+    return problems
+
+
 def check_full(root):
     """the composed platform of deploy/kubernetes/full: every namespace restricted and default-deny, every integration of
     the catalog (between components) and every flow to the in-cluster infrastructure open at both ends"""
@@ -119,22 +245,7 @@ def check_full(root):
         if not allows(policies[b], "ingress", namespaces[a], port):
             problems.append(f"{fid}: {b} admits no ingress from {a} on {port}")
     problems += sandbox_single_instance_problems(docs, "the full overlay")
-    # KB5 (idp-cmi D81): the zip import is sized for a pod of 1.5 GiB with the Go runtime held to 1300 MiB; a pod limit below that is the failure the RUNBOOK warns of (an OOM kill in the middle of an import)
-    cmi = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "idp-cmi"]
-    if len(cmi) != 1:
-        problems.append("the full overlay has no single Deployment idp-cmi")
-    else:
-        c = cmi[0]["spec"]["template"]["spec"]["containers"][0]
-        limit = _bytes((c.get("resources", {}).get("limits") or {}).get("memory", "0"))
-        env = {e["name"]: e.get("value") for e in c.get("env", [])}
-        if limit < 1536 * 2**20:
-            problems.append(f"idp-cmi's memory limit is {c.get('resources', {}).get('limits', {}).get('memory')}: the import needs at least 1.5Gi")
-        gomem = _bytes(env.get("GOMEMLIMIT", "0"))
-        if not 0 < gomem < limit:
-            problems.append(f"idp-cmi's GOMEMLIMIT is {env.get('GOMEMLIMIT')!r}: it must be set and below the pod limit (1300MiB)")
-        for name in ("IDP_CMI_IMPORT_MEMORY_BYTES", "IDP_CMI_IMPORT_UPLOAD_BYTES"):
-            if not env.get(name):
-                problems.append(f"idp-cmi does not set {name} (the import budgets are written out in the manifest)")
+    problems += cmi_forms_problems(docs)
     for line in problems:
         print("FAIL:", line)
     if problems:

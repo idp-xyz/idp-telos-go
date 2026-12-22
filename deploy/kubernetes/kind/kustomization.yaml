@@ -21,7 +21,7 @@ images:
   - {name: idp-host, newTag: dev}
   - {name: idp-workspace, newTag: dev}
 patches:
-  # ---- idp-cmi: development tokens, plain HTTP, no model endpoints ----
+  # ---- idp-cmi: development tokens, plain HTTP, no model endpoints; the API and the worker (idp-cmi D97), which share the ConfigMaps ----
   - target: {kind: ConfigMap, name: idp-cmi-env}
     patch: |-
       - op: replace
@@ -34,11 +34,11 @@ patches:
       - op: replace
         path: /data
         value: {cmi.yaml: ""}
-  - target: {kind: Deployment, name: idp-cmi}
+  - target: {kind: Deployment, name: idp-cmi}   # not the worker: its probes are plain http already and have no scheme field
     patch: &http-probes |-
       - {op: replace, path: /spec/template/spec/containers/0/readinessProbe/httpGet/scheme, value: HTTP}
       - {op: replace, path: /spec/template/spec/containers/0/livenessProbe/httpGet/scheme, value: HTTP}
-  - target: {kind: Deployment, name: idp-cmi}
+  - target: {kind: Deployment, name: "idp-cmi(-worker)?"}   # both read and write originals
     patch: |-
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts/-

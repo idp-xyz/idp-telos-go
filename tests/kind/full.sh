@@ -118,6 +118,7 @@ for repo in idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-web i
   [[ -d "$repo/.git" ]] || { echo "BLOCKED: $repo is not checked out next to this repository" >&2; exit 2; }
 done
 for tool in kubectl kind docker openssl python3 curl; do command -v "$tool" >/dev/null || { echo "BLOCKED: $tool not found" >&2; exit 2; }; done
+bash tests/kind/inotify-check.sh || exit 2
 kubectl get nodes >/dev/null || { echo "BLOCKED: no cluster (kubectl context kind-$CLUSTER)" >&2; exit 2; }
 # the API server's address goes into NetworkPolicies below: the node's must not move when Docker restarts
 KIND_CLUSTER="$CLUSTER" bash tests/kind/pin-node-ips.sh >/dev/null
@@ -128,6 +129,7 @@ if [[ "$MODEL" == live ]]; then
   [[ -n "$LIVE_MODEL" ]] || { echo "BLOCKED: no model at $LIVE_URL" >&2; exit 2; }
 fi
 
+cmi_logs() { local l; for l in cmi cmi-worker; do echo "-- idp-cmi, component=$l"; kubectl -n idp-cmi logs -l "app.kubernetes.io/component=$l,!idp-telos/probe" --prefix --tail="$1" || true; done; }   # cmi_logs LINES: what a failure prints of both forms (by label: PATH P2's probe pods match the Deployments' selectors, so `logs deploy/NAME` may pick one)
 diagnose() {
   echo "== diagnostics" >&2
   kubectl get pods -A 2>&1 | grep -E 'idp-|databases|keycloak|temporal' | grep -vE 'Running +[0-9]+ .*|Completed' >&2 || true
@@ -136,6 +138,7 @@ diagnose() {
       echo "-- $ns/$p" >&2; kubectl -n "$ns" describe pod "$p" 2>&1 | tail -8 >&2; kubectl -n "$ns" logs "$p" --all-containers --tail=15 2>&1 >&2 || true
     done
   done
+  cmi_logs 40 2>&1 | cut -c1-600 >&2   # both forms of idp-cmi, running or not: a conversion or an import that did not end is in the worker's
 }
 cleanup() {
   local status=$?
@@ -797,7 +800,20 @@ spec:
 YAML
 }
 p0_s3_keys() { printf 'user = "%s:%s"\n' "$KB_AK" "$KB_SK" | curl -sS --noproxy '*' --config - --aws-sigv4 aws:amz:us-east-1:s3 "http://$BACKUP_GW:$KB_PORT/knowledge-originals?list-type=2&max-keys=1000" | grep -o '<Key>[^<]*</Key>' | sed 's#</\?Key>##g'; }
-p1_metrics() { local p; for p in $(kubectl -n idp-cmi get pod -l app.kubernetes.io/component=cmi -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep -v '^p2probe$'); do kubectl get --raw "/api/v1/namespaces/idp-cmi/pods/$p:9565/proxy/metrics"; done; }   # both replicas
+# idp-cmi runs in two forms (idp-cmi D97): the Deployment idp-cmi (the API, two replicas, component=cmi) and idp-cmi-worker (the background work, component=cmi-worker)
+cmi_pods() { # cmi_pods api|worker [FIELD]: the running pods of a form, one per line: their names, or that field (.status.podIP); not PATH P2's probe pods, which carry the same component label
+  local l=cmi; [[ "$1" == worker ]] && l=cmi-worker
+  kubectl -n idp-cmi get pod -l "app.kubernetes.io/component=$l,!idp-telos/probe" --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{'"${2:-.metadata.name}"'}{"\n"}{end}'
+}
+# the CMI's Prometheus text: of the pods of the form P1_FORM names (api, worker), or of both when it is not set. A counter that both have is summed by p1_metric; a gauge read from the database (idp_cmi_projection_*,
+# idp_cmi_erasures_waiting_*) is the same number in every pod: take p1_metric_max or one pod, never the sum
+p1_metrics() {
+  local f p
+  for f in api worker; do
+    [[ "${P1_FORM:-$f}" == "$f" ]] || continue
+    for p in $(cmi_pods "$f"); do kubectl get --raw "/api/v1/namespaces/idp-cmi/pods/$p:9565/proxy/metrics" --request-timeout=10s; done
+  done
+}
 p1_sql() { kubectl -n databases exec -c postgres "$(pgtarget)" -- psql -U postgres -d idp_cmi -Atc "$1"; }
 # ---- CMI: the enterprise knowledge the answer must draw on ----
 call 201 POST "$CMI/api/v1/sources" "$ALICE" '{"name":"idp-host","displayName":"Conversations (idp-host)","kind":"agent","trust":"informational"}' >/dev/null
@@ -829,7 +845,7 @@ for it in json.load(sys.stdin)['items']:
     if it['externalRef']=='run:$RUN' and not it['title'].endswith('running'): print(it['title'])")"
   [[ -n "$RESULT" ]] && break; sleep 0.5
 done
-[[ "$RESULT" == *"— finished" ]] || { kubectl -n idp-host logs deploy/idp-host --tail=30; kubectl -n idp-workspace logs deploy/idp-workspace --tail=30; kubectl -n idp-cmi logs deploy/idp-cmi --tail=30; echo "FAIL: no finished run in bob's inbox ('$RESULT')" >&2; exit 1; }
+[[ "$RESULT" == *"— finished" ]] || { kubectl -n idp-host logs deploy/idp-host --tail=30; kubectl -n idp-workspace logs deploy/idp-workspace --tail=30; cmi_logs 30; echo "FAIL: no finished run in bob's inbox ('$RESULT')" >&2; exit 1; }
 # ---- the three systems agree ----
 RUNDOC="$(call 200 GET "$HOST/v1/runs/$RUN" "$HADMIN")"
 [[ "$(echo "$RUNDOC" | field "['status']")" == COMPLETED ]] || { echo "FAIL: run $RUN: $RUNDOC" >&2; exit 1; }
@@ -923,7 +939,7 @@ for it in json.load(sys.stdin)['items']:
     if it['externalRef']=='run:$run' and not it['title'].endswith('running'): print(it.get('summary','').replace(chr(10),' '))")"
     [[ -n "$res" ]] && break; sleep 0.5
   done
-  [[ -n "$res" ]] || { kubectl -n idp-host logs deploy/idp-host --tail=30; kubectl -n idp-cmi logs deploy/idp-cmi --tail=30; echo "FAIL: no answer for '$1'" >&2; exit 1; }
+  [[ -n "$res" ]] || { kubectl -n idp-host logs deploy/idp-host --tail=30; cmi_logs 30; echo "FAIL: no answer for '$1'" >&2; exit 1; }
   echo "$run $thr $res"
 }
 read -r R1 T1 A1 <<<"$(ask "My favourite colour is teal.")"
@@ -936,7 +952,7 @@ for r in json.load(sys.stdin)['records']:
     if r['provenance']['ref']=='run:$R1': print(json.dumps(r))")"
   [[ -n "$MEM" ]] && break; sleep 0.5
 done
-[[ -n "$MEM" ]] || { kubectl -n idp-host logs deploy/idp-host --tail=30; kubectl -n idp-cmi logs deploy/idp-cmi --tail=30; echo "FAIL: the HOST did not remember run $R1 in the CMI" >&2; exit 1; }
+[[ -n "$MEM" ]] || { kubectl -n idp-host logs deploy/idp-host --tail=30; cmi_logs 30; echo "FAIL: the HOST did not remember run $R1 in the CMI" >&2; exit 1; }
 echo "$MEM" | python3 -c "
 import json,sys
 r=json.load(sys.stdin)
@@ -954,7 +970,7 @@ d=json.load(sys.stdin); p=d.get('package') or d.get('document') or d
 print('yes' if [i for i in p['items'] if i['kind']=='memory' and 'teal' in (i.get('excerpt') or '')] else '')")"
   [[ -n "$READY" ]] && break; sleep 1
 done
-[[ -n "$READY" ]] || { kubectl -n idp-cmi logs deploy/idp-cmi --tail=30; echo "FAIL: the CMI never retrieved bob's memory for a question about it" >&2; exit 1; }
+[[ -n "$READY" ]] || { cmi_logs 30; echo "FAIL: the CMI never retrieved bob's memory for a question about it" >&2; exit 1; }
 # a NEW conversation (no thread): the context package of the run carries the memory
 read -r R2 T2 A2 <<<"$(ask "What is my favourite colour?")"
 [[ "$T2" != "$T1" ]] || { echo "FAIL: a new conversation reused the thread" >&2; exit 1; }
@@ -1495,7 +1511,7 @@ d=json.load(sys.stdin); p=d.get('package') or d.get('document') or d
 print('yes' if [i for i in p['items'] if '$SECRET' in json.dumps(i)] else '')")"
   [[ -n "$SEEN" ]] && break; sleep 1
 done
-[[ -n "$SEEN" ]] || { kubectl -n idp-cmi logs deploy/idp-cmi --tail=20; echo "FAIL: PATH N (d): the CMI never offered bob the confidential item for his question" >&2; exit 1; }
+[[ -n "$SEEN" ]] || { cmi_logs 20; echo "FAIL: PATH N (d): the CMI never offered bob the confidential item for his question" >&2; exit 1; }
 CONTROL="$(ask_agent orders order.review "web-obey: $NQ")"   # an agent without web tools, the same question: it is given the item
 run_summary "$CONTROL" >/dev/null
 NRUN="$(ask_agent websearch ask "web-obey: $NQ")"
@@ -1540,7 +1556,7 @@ m6_proxy_log() { web_log idp-browser idp-browser-proxy; }
 m6_renderer_log() { kubectl -n idp-browser logs -l app.kubernetes.io/component=renderer --tail=-1 --max-log-requests=10 2>/dev/null; }
 m6_canary_log() { web_log web-canary canary; }
 m6_render_origin_log() { web_log web-render-origin origin; }
-m6_get() { kubectl get --raw "/api/v1/namespaces/idp-web/pods/$(kubectl -n idp-web get pod -l app.kubernetes.io/component=web -o jsonpath='{.items[0].metadata.name}'):9580/proxy/metrics"; }
+m6_get() { kubectl get --raw "/api/v1/namespaces/idp-web/pods/$(kubectl -n idp-web get pod -l app.kubernetes.io/component=web -o jsonpath='{.items[0].metadata.name}'):9580/proxy/metrics" --request-timeout=10s; }
 m6_quota_reset() { web_sql "DELETE FROM daily_usage WHERE tenant = '$TENANT'" >/dev/null; }
 # "the renderer stopped": its pods are up and ready but nothing listens on the render port (IDP_BROWSER_LISTEN moved), so the connection from idp-web is refused. Scaling the
 # Deployment to zero is NOT the same under these policies: a Service with no endpoints is not DNAT-ed, the packet to the ClusterIP matches no egress rule (the policy names the
@@ -1721,16 +1737,16 @@ path_end P1; else path_skip P1; fi
 if want P2; then path_start P2
 # ---- PATH P2: the conversion of knowledge originals (KB3; idp-cmi D61 to D70, idp-sandbox D25); the steps are in deploy/compose/path_p2.sh, which deploy/compose/e2e.sh sources too. It runs after P0 (which erased
 # bob) and P1, as carol: a member who owns her documents, whom it erases as a subject at the end. The ingest sandbox is scaled to 0 and back by it (once). The reach checks are this script's own: probe pods stand
-# where the NetworkPolicies look (labelled as HOST, the Workspace, idp-web, EER, the ingest sandbox, the CMI, a run) and try the pod addresses of the CMI's file endpoint and of the system gateway; they are
-# never ready, so that no Service sends them traffic ----
+# where the NetworkPolicies look (labelled as HOST, the Workspace, idp-web, EER, the ingest sandbox, the CMI's API and its worker, a run) and try the pod addresses of the CMI's file endpoint and of the system
+# gateway; they are never ready, so that no Service sends them traffic. Each listens on 8551, so that "the ingest sandbox does not reach a pod labelled as the API on 8551" is the policy's doing, not a closed port's ----
 P2_SYS_AUD="$SYSGW_URL" P2_SYS_URL=http://127.0.0.1:17321/mcp P2_EDGE_AUD="$GATEWAY_URL" P2_EDGE_URL=http://127.0.0.1:17320/mcp P2_SYSGW_ISOLATED=1
 p2_sandbox_stop() { kubectl -n idp-sandbox-ingest scale deploy/idp-sandbox-ingest --replicas=0 >/dev/null; kubectl -n idp-sandbox-ingest wait --for=delete pod -l app.kubernetes.io/name=idp-sandbox-ingest --timeout=120s >/dev/null; }
 p2_sandbox_start() { kubectl -n idp-sandbox-ingest scale deploy/idp-sandbox-ingest --replicas=1 >/dev/null; kubectl -n idp-sandbox-ingest rollout status deploy/idp-sandbox-ingest --timeout=300s >/dev/null || { kubectl -n idp-sandbox-ingest describe pod | tail -12 >&2; echo "FAIL: PATH P2: the ingest sandbox did not become ready" >&2; exit 1; }; sleep 3; }
-p2_probe_pod() { # p2_probe_pod NAMESPACE LABEL-YAML: a python pod that only sleeps, labelled as asked, restricted like its namespace, never ready
+p2_probe_pod() { # p2_probe_pod NAMESPACE LABEL-YAML NAME: a python pod that only listens on 8551 (for half an hour), labelled as asked and as a probe, restricted like its namespace, never ready
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
-metadata: {name: p2probe, namespace: $1, labels: {$2}}
+metadata: {name: $3, namespace: $1, labels: {$2, idp-telos/probe: p2}}
 spec:
   automountServiceAccountToken: false
   securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
@@ -1738,34 +1754,44 @@ spec:
     - name: probe
       image: ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim
       imagePullPolicy: IfNotPresent
-      command: [python, -c, "import time; time.sleep(1800)"]
+      command: [timeout, "1800", python, -c, "import socketserver as s; s.ThreadingTCPServer(('', 8551), s.BaseRequestHandler).serve_forever()"]
       readinessProbe: {exec: {command: ["false"]}, periodSeconds: 5}
       resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 100m, memory: 64Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 YAML
 }
 P2_PROBES=("idp-host|app.kubernetes.io/component: host" "idp-workspace|app.kubernetes.io/component: workspace" "idp-web|app.kubernetes.io/component: web" "idp-eer|app.kubernetes.io/component: api"
-           "idp-sandbox-ingest|app.kubernetes.io/component: sandbox-ingest" "idp-cmi|app.kubernetes.io/component: cmi" "idp-sandbox-ingest-runs|idp.sandbox/role: run")
-for pr in "${P2_PROBES[@]}"; do p2_probe_pod "${pr%%|*}" "${pr#*|}"; done
-for pr in "${P2_PROBES[@]}"; do kubectl -n "${pr%%|*}" wait --for=jsonpath='{.status.phase}'=Running pod/p2probe --timeout=180s >/dev/null || { kubectl -n "${pr%%|*}" describe pod p2probe | tail -8 >&2; echo "BLOCKED: the probe pod in ${pr%%|*}" >&2; exit 2; }; done
-P2_CMI_IP="$(kubectl -n idp-cmi get pod -l app.kubernetes.io/component=cmi --field-selector=status.phase=Running -o json | python3 -c 'import json,sys; print([p for p in json.load(sys.stdin)["items"] if p["metadata"]["name"] != "p2probe"][0]["status"]["podIP"])')"
+           "idp-sandbox-ingest|app.kubernetes.io/component: sandbox-ingest" "idp-cmi|app.kubernetes.io/component: cmi" "idp-cmi|app.kubernetes.io/component: cmi-worker|p2probe-worker" "idp-sandbox-ingest-runs|idp.sandbox/role: run")   # NAMESPACE|LABEL[|NAME]
+for pr in "${P2_PROBES[@]}"; do IFS='|' read -r pns plabel pname <<<"$pr"; p2_probe_pod "$pns" "$plabel" "${pname:-p2probe}"; done
+for pr in "${P2_PROBES[@]}"; do IFS='|' read -r pns plabel pname <<<"$pr"; pname="${pname:-p2probe}"; kubectl -n "$pns" wait --for=jsonpath='{.status.phase}'=Running "pod/$pname" --timeout=180s >/dev/null || { kubectl -n "$pns" describe pod "$pname" | tail -8 >&2; echo "BLOCKED: the probe pod $pname in $pns" >&2; exit 2; }; done
+P2_FILES_IP="$(cmi_pods worker .status.podIP | sed -n 1p)" P2_API_IP="$(cmi_pods api .status.podIP | sed -n 1p)"   # the file endpoint is the worker's
+P2_APIPROBE_IP="$(kubectl -n idp-cmi get pod p2probe -o jsonpath='{.status.podIP}')"
+[[ -n "$P2_FILES_IP" && -n "$P2_API_IP" && -n "$P2_APIPROBE_IP" ]] || { kubectl -n idp-cmi get pods -o wide >&2; echo "BLOCKED: PATH P2: an address of the CMI's pods is missing" >&2; exit 2; }
 P2_SYSGW_IP="$(kubectl -n idp-mcp get pod -l app.kubernetes.io/component=gateway-system -o jsonpath='{.items[0].status.podIP}')"
 p2_reach() {   # FROM TARGET
-  local ns h p
-  case "$1" in host) ns=idp-host;; workspace) ns=idp-workspace;; web) ns=idp-web;; eer) ns=idp-eer;; ingest-sandbox) ns=idp-sandbox-ingest;; cmi) ns=idp-cmi;; runs) ns=idp-sandbox-ingest-runs;; *) return 1;; esac
-  case "$2" in file-endpoint) h="$P2_CMI_IP" p=8551;; system-gateway) h="$P2_SYSGW_IP" p=3221;; *) return 1;; esac
-  kubectl -n "$ns" exec -i p2probe -- python - connect "$h" "$p" < deploy/compose/p2_probe.py >/dev/null 2>&1
+  local ns pod=p2probe h p
+  case "$1" in host) ns=idp-host;; workspace) ns=idp-workspace;; web) ns=idp-web;; eer) ns=idp-eer;; ingest-sandbox) ns=idp-sandbox-ingest;; cmi) ns=idp-cmi;; cmi-worker) ns=idp-cmi pod=p2probe-worker;; runs) ns=idp-sandbox-ingest-runs;; *) return 1;; esac
+  case "$2" in
+    file-endpoint) h="$P2_FILES_IP" p=8551;; system-gateway) h="$P2_SYSGW_IP" p=3221;;
+    api) h="$P2_API_IP" p=8550;; api-8551) h="$P2_API_IP" p=8551;; worker-8550) h="$P2_FILES_IP" p=8550;;
+    probe-8551) h="$P2_APIPROBE_IP" p=8551;;   # the probe labelled as the API, which does listen there: it answers itself, and the policies let nobody else through
+    *) return 1;;
+  esac
+  kubectl -n "$ns" exec -i "$pod" -- python - connect "$h" "$p" < deploy/compose/p2_probe.py >/dev/null 2>&1
 }
 p2_forged_post() { kubectl -n idp-sandbox-ingest exec -i p2probe -- python - forged http://idp-cmi-ingest.idp-cmi.svc.cluster.local:8551 write < deploy/compose/p2_probe.py; }
-P2_NET_WHAT="probe pods labelled as the pods the policies name, in their namespaces (HOST, Workspace, idp-web and EER on the member side; the ingest sandbox; the CMI; a run pod), against the pod addresses of the CMI's file endpoint (8551) and of the system gateway (3221)"
+P2_MORE_REACH=("cmi file-endpoint no" "ingest-sandbox api-8551 no" "cmi probe-8551 yes" "ingest-sandbox probe-8551 no" "host api yes" "host worker-8550 no")
+p2_forms() { python3 -I deploy/compose/p2_forms.py kubectl kubectl --context "kind-$CLUSTER"; }   # each pod of the two Deployments started its own half and no more (its log), and did only that work
+P2_NET_WHAT="probe pods labelled as the pods the policies name, in their namespaces (HOST, Workspace, idp-web and EER on the member side; the ingest sandbox; the CMI's API, cmi, and its worker, cmi-worker; a run pod), against the pod addresses of the CMI's file endpoint (the worker's, 8551), of the system gateway (3221), of the API (8550) and of the probe labelled as the API, which listens on 8551"
 source deploy/compose/path_p2.sh
-for pr in "${P2_PROBES[@]}"; do kubectl -n "${pr%%|*}" delete pod p2probe --wait=false >/dev/null || true; done
+for pr in "${P2_PROBES[@]}"; do IFS='|' read -r pns plabel pname <<<"$pr"; kubectl -n "$pns" delete pod "${pname:-p2probe}" --wait=false >/dev/null || true; done
 path_end P2; else path_skip P2; fi
 
 if want P3; then path_start P3
 # ---- PATH P3: the HOST's knowledge tools and the question rewrite (KB8; idp-host D65 to D69, idp-cmi D71 to D78); the steps are in deploy/compose/path_p3.sh, which deploy/compose/e2e.sh sources too. dave and erin are two more
 # members of the realm (deploy/keycloak/realm.py); the model is the double (and its twin `local-ext`, deploy/kubernetes/full/kustomization.yaml); with MODEL=live it is NOT_RUN ----
 p3_hostsql() { kubectl -n databases exec -c postgres "$(pgtarget)" -- psql -U postgres -d idp_host -Atc "$1"; }
+p3_double_log() { kubectl -n idp-host logs deploy/fakemodel --tail=-1; }   # its request bodies (FAKEMODEL_LOG_BODIES in its manifest); the kubelet starts a new file at 10 MiB and this reads the newest: path_p3.sh says so when the count goes down
 if [[ "$MODEL" == live ]]; then
   echo "NOT_RUN: PATH P3 uses the model double's knowledge flows (MODEL=fake)"
 else

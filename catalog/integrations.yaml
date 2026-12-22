@@ -120,8 +120,8 @@ integrations:
     to: idp-mcp
     interface: MCP (streamable HTTP, 2026-07-28) through the SYSTEM mcp-gateway (the tenant of the platform's own workload; one target `ingest`, one client, the CMI); tools ingest__sandbox_create / _import_file / _run / _export_file / _delete
     contract: null  # the MCP protocol itself
-    auth: [OAuth client credentials of the service account idp-cmi-ingest (tenant_id of the system tenant, role cmi-ingest, audience the system gateway, preferred_username = the CMI's workloadSubject); the gateway lists only that client, and `ingest__*` is not host-only]
-    evidence: [idp-cmi ADR-0001 D61, D67, D70, idp-mcp ADR-0001 D6, D46 to D48, this repository deploy/compose/e2e.sh and tests/kind/full.sh (PATH P2: a PDF, a DOCX, a PPTX and an XLSX original become located text; HOST's delegated token, a member's token and a probe client's cannot list or call ingest__* and on kind cannot reach the system gateway at all)]
+    auth: [OAuth client credentials of the service account idp-cmi-ingest, which idp-cmi's worker holds (its ADR-0001 D97; on Kubernetes the API's pods do not reach the gateway) (tenant_id of the system tenant, role cmi-ingest, audience the system gateway, preferred_username = the CMI's workloadSubject); the gateway lists only that client, and `ingest__*` is not host-only]
+    evidence: [idp-cmi ADR-0001 D61, D67, D70, idp-mcp ADR-0001 D6, D46 to D48, this repository deploy/compose/e2e.sh and tests/kind/full.sh (PATH P2: a PDF, a DOCX, a PPTX and an XLSX original become located text; HOST's delegated token, a member's token and a probe client's cannot list or call ingest__* and on kind cannot reach the system gateway at all; on kind a pod labelled as the CMI's API cannot either, one labelled as its worker can)]
   - id: mcp-sandbox-ingest-tools
     port: 8570   # the callee port the NetworkPolicies must open (tools/k8s_check.py)
     kubernetes: full-only
@@ -133,7 +133,7 @@ integrations:
     auth: [none on the hop: a private network that only the system gateway (and the registry's discovery) reaches; the gateway authenticates and authorizes the caller and forwards it, signed with the system gateway's own key (identity=forward, idp-mcp ADR-0001 D40, D44)]
     evidence: [idp-sandbox ADR-0001 D18, D25, this repository deploy/compose/e2e.sh and tests/kind/full.sh (PATH P2)]
   - id: sandbox-ingest-cmi-files
-    port: 8551   # the CMI's internal file endpoint (IDP_CMI_INGEST_LISTEN), a listener of its own and a Service of its own (idp-cmi-ingest), for the ingest sandbox only
+    port: 8551   # the CMI's internal file endpoint (IDP_CMI_INGEST_LISTEN), which its worker serves (idp-cmi D97): a listener of its own and a Service of its own (idp-cmi-ingest), for the ingest sandbox only
     kubernetes: full-only
     from: idp-sandbox
     from_namespace: idp-sandbox-ingest

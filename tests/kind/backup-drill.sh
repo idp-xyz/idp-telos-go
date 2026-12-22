@@ -47,12 +47,17 @@ HA=0; kubectl -n databases get cluster postgresql >/dev/null 2>&1 && HA=1
 pgtarget() { if [[ "$HA" == 1 ]]; then echo "pod/$(kubectl -n databases get cluster postgresql -o jsonpath='{.status.currentPrimary}')"; else echo deploy/postgresql; fi; }
 psql_cmi() { kubectl -n databases exec -c postgres $(pgtarget) -- psql -U postgres -d "${2:-idp_cmi}" -tAc "$1"; }
 wait_pg() { if [[ "$HA" == 1 ]]; then for _ in $(seq 1 180); do [[ "$(kubectl -n databases get cluster postgresql -o jsonpath='{.status.readyInstances}' 2>/dev/null)" == 3 ]] && return 0; sleep 2; done; echo "FAIL: the PostgreSQL cluster is not whole again" >&2; exit 1; fi; kubectl -n databases rollout status deploy/postgresql --timeout=300s >/dev/null; for _ in $(seq 1 120); do kubectl -n databases exec -c postgres deploy/postgresql -- pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && return 0; sleep 1; done; echo "FAIL: PostgreSQL did not come back" >&2; exit 1; }
+cmi_whole() { # all replicas of both forms are ready (idp-cmi D97): the API and the worker, which has no port-forward to ask
+  local got; got="$(kubectl -n idp-cmi get deploy idp-cmi idp-cmi-worker -o jsonpath='{range .items[*]}{.status.readyReplicas}/{.spec.replicas} {end}' 2>/dev/null)" || return 1
+  python3 -c "import sys; p=[x.split('/') for x in sys.argv[1].split()]; sys.exit(not (len(p)==2 and all(a==b for a,b in p)))" "$got"
+}
 wait_cmi() { # right after a node restart the Deployment still reports the old readiness: ask the CMI itself, with a time limit on every try
   for _ in $(seq 1 180); do
-    [[ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -m 3 "$CMI/readyz")" == 200 ]] && [[ "$(kubectl -n idp-cmi get deploy idp-cmi -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" == "$(kubectl -n idp-cmi get deploy idp-cmi -o jsonpath='{.spec.replicas}' 2>/dev/null)" ]] && return 0
+    [[ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -m 3 "$CMI/readyz")" == 200 ]] && cmi_whole && return 0
     sleep 1
   done
-  echo "FAIL: the CMI did not become ready" >&2; exit 1
+  kubectl -n idp-cmi get pods >&2 || true; kubectl -n idp-cmi logs deploy/idp-cmi-worker --tail=10 >&2 || true
+  echo "FAIL: the CMI (its API and its worker) did not become ready" >&2; exit 1
 }
 MARK="drill marker $(date -u +%Y%m%dT%H%M%SZ): bob likes the colour vermilion"
 has_marker() { cmi 200 GET "/v1/memory/records?limit=100" "$(bob_token)" | python3 -c "
@@ -176,7 +181,7 @@ PY
 kubectl -n databases wait --for=condition=complete "job/$RJOB" --timeout=300s >/dev/null || { kubectl -n databases logs "job/$RJOB" --tail=30; kubectl -n databases delete secret backup-identity >/dev/null 2>&1; echo "FAIL: the restore job did not complete" >&2; exit 1; }
 kubectl -n databases logs "job/$RJOB" | tail -4
 kubectl -n databases delete secret backup-identity >/dev/null   # the private key leaves the cluster again
-kubectl -n idp-cmi rollout restart deploy/idp-cmi >/dev/null   # the pools hold connections to a database that was dropped
+kubectl -n idp-cmi rollout restart deploy/idp-cmi deploy/idp-cmi-worker >/dev/null   # the pools of both forms hold connections to a database that was dropped
 wait_cmi
 RESTORED="$(psql_cmi "SELECT count(*) FROM memory_records")"
 [[ "$RESTORED" -ge "$BEFORE" ]] || { echo "FAIL: $RESTORED records restored, $BEFORE expected" >&2; exit 1; }
