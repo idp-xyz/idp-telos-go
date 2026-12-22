@@ -3,9 +3,10 @@ sandbox, and idp-web when its endpoint is given, as upstreams that receive the v
 have them discovered and reviewed, grant their tools to the role the HOST's delegated tokens carry, compile, review
 and deploy a release, and wait until the gateway attests it.
 
-Usage: python3 -I deploy/compose/mcp_setup.py REGISTRY_URL GATEWAY_ID ADMIN_TOKEN OPERATOR_TOKEN REVIEWER_TOKEN ROLE [SANDBOX_ENDPOINT [WEB_ENDPOINT]]
+Usage: python3 -I deploy/compose/mcp_setup.py REGISTRY_URL GATEWAY_ID ADMIN_TOKEN OPERATOR_TOKEN REVIEWER_TOKEN ROLE [SANDBOX_ENDPOINT [WEB_ENDPOINT [DATA_ENDPOINT]]]
 (SANDBOX_ENDPOINT defaults to the compose service; tests/kind/full.sh passes the sandbox's Service URL. Without
-WEB_ENDPOINT nothing is done for idp-web: it is not on kind yet.)
+WEB_ENDPOINT nothing is done for idp-web. DATA_ENDPOINT is the data tool double of PATH S3, compose only: target `fin`,
+both of its tools granted to ROLE; which of them may be a data tool is the HOST's `gateways[].dataTools`.)
 
 The web tools are granted only to ROLE, the role of calls that come through the HOST, never to a role of members who
 call the gateway themselves: the confirmation of web_open_url, the sensitivity ceiling and the marking of what a page
@@ -21,6 +22,7 @@ import urllib.request
 reg, gateway_id, admin, operator, reviewer, role = sys.argv[1:7]
 sandbox = sys.argv[7] if len(sys.argv) > 7 else 'http://sandbox:8570/mcp'
 web = sys.argv[8] if len(sys.argv) > 8 else ''
+data_tool = sys.argv[9] if len(sys.argv) > 9 else ''
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -79,6 +81,16 @@ if web:
         sys.exit(2)
     must(reviewer, 'POST', f"/api/v1/servers/{w['serverId']}/approve")
     g = must(operator, 'POST', '/api/v1/grants', {'serverId': w['serverId'], 'roles': [role], 'tools': wtools})
+    must(reviewer, 'POST', f"/api/v1/grants/{g['grantId']}/approve")
+if data_tool:
+    d = must(operator, 'POST', '/api/v1/servers', {'displayName': 'fin', 'targetName': 'fin', 'endpoint': data_tool, 'identity': 'forward'})
+    dtools = ['shipment_profit', 'shipment_profit_unlisted']
+    missing = set(dtools) - set(must(operator, 'POST', f"/api/v1/servers/{d['serverId']}/discover").get('toolNames') or [])
+    if missing:
+        print(f'the data tool double did not offer {sorted(missing)}', file=sys.stderr)
+        sys.exit(2)
+    must(reviewer, 'POST', f"/api/v1/servers/{d['serverId']}/approve")
+    g = must(operator, 'POST', '/api/v1/grants', {'serverId': d['serverId'], 'roles': [role], 'tools': dtools})
     must(reviewer, 'POST', f"/api/v1/grants/{g['grantId']}/approve")
 rel = must(operator, 'POST', '/api/v1/releases', {'gatewayId': gateway_id})
 must(reviewer, 'POST', f"/api/v1/releases/{rel['releaseId']}/approve")

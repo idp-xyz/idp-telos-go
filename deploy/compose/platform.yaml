@@ -229,8 +229,8 @@ services:
       IDP_RETENTION_DATABASE_URL: postgres://idp_mcp_retention_svc:${IDP_MCP_RETENTION_DB_PASSWORD}@postgres:5432/idp_mcp?sslmode=disable
       IDP_DEV_MODE: 'true'   # HS256 admin tokens (dev-token); the data plane below verifies Keycloak tokens
       IDP_DEV_ADMIN_SECRET: ${IDP_MCP_ADMIN_SECRET}
-      IDP_ALLOWED_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest
-      IDP_PRIVATE_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest
+      IDP_ALLOWED_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest,datatool
+      IDP_PRIVATE_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest,datatool
       # a server registered at the bridge's address must be of class external (idp-mcp ADR-0001 D50); the gateway holds the same list
       IDP_BRIDGE_ENDPOINTS: http://bridge:8680/mcp/
   mcp-gateway:
@@ -564,6 +564,18 @@ services:
     command: [python, -I, /srv/web_origin.py, attacker]
 
   # ---- idp-host ----
+  # PATH S3 (idp-host D297 to D310): the data tool of a surface release, a test double (deploy/compose/datatool_double.py). An upstream of the gateway like the
+  # sandbox (identity=forward); its published port is for the path's test controls and call log only.
+  datatool:
+    <<: *hardened
+    image: ${IDP_SANDBOX_PYTHON_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim}
+    networks: [upstream, edge]
+    ports: ['127.0.0.1:8591:8591']
+    user: '65532:65532'
+    volumes: ['./datatool_double.py:/srv/datatool_double.py:ro']
+    environment: {PYTHONDONTWRITEBYTECODE: '1'}
+    command: [python, -I, /srv/datatool_double.py, '8591']
+
   fakemodel:
     <<: *hardened
     image: ${IDP_FAKEMODEL_IMAGE:-idp-host-fakemodel:dev}

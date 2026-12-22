@@ -42,7 +42,8 @@ jobs:
         id: eer
         run: echo "allow=$([ -d idp-eer/.git ] || echo '--allow-missing idp-eer')" >> "$GITHUB_OUTPUT"
       - name: Catalog, BOM and compatibility matrix
-        run: python -I tools/platform.py check ${{ steps.eer.outputs.allow }}
+        # idp-eii is private and not in the BOM: here idp-host's copy of it is verified against its own manifest only, which the check says (D298)
+        run: python -I tools/platform.py check ${{ steps.eer.outputs.allow }} --allow-missing idp-eii
       - name: Platform tool tests
         run: python -m unittest discover -s tools/tests -v
       - name: Third-party images (every reference of this repository has an entry in releases/mirror-images.yaml)

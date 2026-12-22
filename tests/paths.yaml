@@ -295,6 +295,15 @@ paths:
     script: deploy/compose/path_s2.sh
     files: [deploy/compose/s2_check.py]
     notes: DeepSeek's reasoning_content given back (idp-host D174 to D189) with the second model double (service fakemodel-deepseek, FAKEMODEL_DEEPSEEK=1 and its request-body log) as the provider deepseek. Compose only (no manifest change; kind is not run for it). Makes one web search of the tenant's three a day and zeroes the count before and after
+  - id: S3
+    pass: [S3a, S3b, S3c, S3d, S3e, S3f]
+    components: [idp-host, idp-mcp]
+    needs: []
+    uses: [dave]
+    budgetSeconds: 60
+    script: deploy/compose/path_s3.sh
+    files: [deploy/compose/s3_check.py, deploy/compose/datatool_double.py]
+    notes: HOST's surface result handler (idp-host D297 to D310, contract 1.19.0) with the data tool double (service datatool; the HOST's gateways[].dataTools) behind the gateway and the model double's json flow and request-body log. Compose only (no manifest change; kind is not run for it)
   - id: V1
     pass: [V1a, V1b, V1c, V1d, V1e, V1f, V1g, V1h, V1i, V1j]
     components: [idp-host, idp-workspace, idp-sandbox, idp-mcp]

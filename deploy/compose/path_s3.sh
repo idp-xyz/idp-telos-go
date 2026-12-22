@@ -1,0 +1,27 @@
+# PATH S3 (HOST's surface result handler; idp-host ADR-0001 D297 to D310, contract idp.telos.host 1.19.0; docs/adr/host-surface-handler-design.md), sourced by deploy/compose/e2e.sh after PATH S2 and before PATH V1.
+# The steps are in deploy/compose/s3_check.py. The model is the first double (provider `local`, its json: flow and request-body log); the data tool is deploy/compose/datatool_double.py (service datatool; its test controls and
+# call log at 127.0.0.1:8591), registered at the gateway as the target `fin` by mcp_setup.py. The HOST's `dataTools` names fin__shipment_profit and not fin__shipment_profit_unlisted.
+# The member is dave (P5 erases him later). What the caller supplies: HOST, `user_token`, ${C[@]} (compose), L.
+set -u
+RS3="$(openssl rand -hex 3)"
+s3_bad() { echo "FAIL: PATH S3 $*" >&2; exit 1; }
+S3_CATALOG="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["catalogId"])' idp-host/third_party/idp-eii/catalog/catalog.json)" || s3_bad "the catalog id of the EII copy in idp-host could not be read"
+S3_CFG="$L/s3-config.json"
+(umask 077; python3 - "$S3_CFG" "${C[@]}" <<PY
+import json,sys
+C=sys.argv[2:]
+json.dump({'r': '$RS3', 'host': '$HOST', 'datatool': 'http://127.0.0.1:8591', 'catalog': '$S3_CATALOG',
+  'tokens': {'dave': '$(user_token dave)', 'hostadmin': '$(user_token hostadmin)', 'hostapprover': '$(user_token hostapprover)'},
+  'logs': {'model': C + ['logs', '--no-log-prefix', 'fakemodel'], 'host': C + ['logs', '--no-log-prefix', 'host', 'host-worker']}}, open(sys.argv[1], 'w'))
+PY
+)
+S3_OUT="$(python3 -I deploy/compose/s3_check.py "$S3_CFG")" || s3_bad "the steps above failed"
+declare -A S3R=()
+while IFS=$'\t' read -r id what; do [[ -n "$id" ]] && S3R[$id]="$what"; done <<< "$S3_OUT"
+for id in S3a S3b S3c S3d S3e S3f; do [[ -n "${S3R[$id]:-}" ]] || s3_bad "the steps did not report $id: $S3_OUT"; done
+echo "PASS: PATH S3a — ${S3R[S3a]}"
+echo "PASS: PATH S3b — ${S3R[S3b]}"
+echo "PASS: PATH S3c — ${S3R[S3c]}"
+echo "PASS: PATH S3d — ${S3R[S3d]}"
+echo "PASS: PATH S3e — ${S3R[S3e]}"
+echo "PASS: PATH S3f — ${S3R[S3f]}"

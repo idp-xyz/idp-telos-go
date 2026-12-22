@@ -66,6 +66,66 @@ class Platform:
                 problems.append(f"golden file: {a}/{fa} and {b}/{fb} differ (the two repositories test against different bytes)")
         return problems
 
+    # ---- copies of another repository's sources inside a component (D298) ----
+    def vendored_commit(self, component, copy):
+        """The commit a vendored copy says it was made from (the `commit <sha>` line of its SOURCE), None when there is no copy or no such line."""
+        repo = self.checkout(component)
+        source = None if repo is None else repo / copy / "SOURCE"
+        if source is None or not source.is_file():
+            return None
+        m = SOURCE_COMMIT.search(source.read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+
+    def vendored_problems(self):
+        """(problems, not_run). A vendored copy must be what its manifest (SOURCE: sha256 of every file) says, always; with a checkout of its origin that
+        holds the named commit, it must also be byte for byte what that commit holds, read from git objects so that the origin's working tree does not
+        matter. Without one, a not_run line says that only the manifest was verified."""
+        problems, not_run = [], []
+        for component, origin, copy in VENDORED:
+            repo = self.checkout(component)
+            if repo is None or not (repo / copy).exists():
+                continue   # no checkout is reported by check(); a component without the copy has nothing to compare
+            where, top = f"{component}/{copy}", repo / copy
+            source = top / "SOURCE"
+            if not source.is_file():
+                problems.append(f"vendored copy: {where} has no SOURCE manifest")
+                continue
+            text = source.read_text(encoding="utf-8")
+            commit = self.vendored_commit(component, copy)
+            manifest = {}
+            for line in text.splitlines():
+                if not line or line.startswith("#") or line.startswith("commit "):
+                    continue
+                m = SOURCE_LINE.fullmatch(line)
+                if not m or m.group(2).startswith("/") or ".." in m.group(2).split("/") or m.group(2) in manifest:
+                    problems.append(f"vendored copy: {where}/SOURCE has a line that is not `<sha256>  <path>` of one file of the copy: {line[:100]!r}")
+                    continue
+                manifest[m.group(2)] = m.group(1)
+            if not commit or not manifest:
+                problems.append(f"vendored copy: {where}/SOURCE names no commit or no file")
+                continue
+            present = {p.relative_to(top).as_posix() for p in top.rglob("*") if p.is_symlink() or not p.is_dir()} - {"SOURCE"}
+            for name in sorted(present - set(manifest)):
+                problems.append(f"vendored copy: {where}/{name} is not in the manifest")
+            for name, digest in sorted(manifest.items()):
+                path = top / name
+                if path.is_symlink() or not path.is_file():
+                    problems.append(f"vendored copy: {where}/{name} is in the manifest and is not a file of the copy")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                    problems.append(f"vendored copy: {where}/{name} differs from its sha256 in SOURCE")
+            upstream = self.checkout(origin)
+            if upstream is None or subprocess.run(["git", "-C", str(upstream), "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode != 0:
+                why = "no checkout" if upstream is None else f"the checkout does not hold commit {commit[:12]}"
+                not_run.append(f"{origin}: {why}: only the manifest of {where} was verified, not its bytes against {origin} {commit[:12]}")
+                continue
+            for name in sorted(manifest):
+                blob = subprocess.run(["git", "-C", str(upstream), "cat-file", "blob", f"{commit}:{name}"], capture_output=True)
+                if blob.returncode != 0:
+                    problems.append(f"vendored copy: {where}/{name} is not a file of {origin} {commit[:12]}")
+                elif (top / name).is_file() and blob.stdout != (top / name).read_bytes():
+                    problems.append(f"vendored copy: {where}/{name} differs from {origin} {commit[:12]}")
+        return problems, not_run
+
     def registered(self, namespace):
         return self.registry["namespaces"].get(namespace)
 
@@ -92,6 +152,10 @@ class Platform:
                 continue
             entry["commit"] = self.git(repo, "rev-parse", "HEAD")
             entry["clean"] = self.git(repo, "status", "--porcelain", "--untracked-files=no") == ""
+            vendored = {origin: commit for component, origin, copy in VENDORED if component == c["name"]
+                        for commit in [self.vendored_commit(component, copy)] if commit}
+            if vendored:   # a build's SBOM cannot name these commits (the module is a directory replacement)
+                entry["vendored"] = vendored
             produced = c["contracts"]["produces"]
             if produced:
                 schema = json.loads((repo / "api/contracts/schema.json").read_text(encoding="utf-8"))
@@ -250,6 +314,9 @@ class Platform:
                 problems.append(f"{entry['name']}: checkout at {head[:12]}, BOM pins {entry['commit'][:12]} (check out the BOM, or regenerate it)")
             if not entry.get("clean", False):
                 problems.append(f"platform-bom.yaml: {entry['name']} was not clean when the BOM was made")
+            for component, origin, copy in VENDORED:
+                if component == entry["name"] and (entry.get("vendored") or {}).get(origin) != self.vendored_commit(component, copy):
+                    problems.append(f"platform-bom.yaml: {component} records another {origin} commit than {copy}/SOURCE names (run tools/platform.py bom)")
             want = entry.get("contract")
             if want and (self.registered(want["namespace"]) or {}).get("version") != want["version"]:
                 problems.append(f"{entry['name']}: produces {want['namespace']} {want['version']}, registered is different")
@@ -269,8 +336,19 @@ class Platform:
             if keep(matrix_doc.get("rows", [])) != keep(current["rows"]):
                 problems.append("compatibility-matrix.yaml is out of date (run tools/platform.py matrix)")
         problems += self.golden_problems()
+        # after the matrix: a copy verified by its manifest alone says nothing about the matrix's rows
+        vendored_problems, vendored_not_run = self.vendored_problems()
+        problems += vendored_problems
+        not_run += vendored_not_run
         allowed = [line for line in not_run if any(line.startswith(a + ":") or line.startswith("matrix: " + a + ":") for a in allow_missing)]
         return problems, [line for line in not_run if line not in allowed] + [f"{line} (allowed)" for line in allowed]
+
+
+# A component that carries a copy of another repository's sources: (component, origin, directory). idp-host compiles idp-eii from third_party/idp-eii
+# (ADR-0001 D298): the copy names its commit in SOURCE, and the BOM records that commit beside the component's own.
+VENDORED = [("idp-host", "idp-eii", "third_party/idp-eii")]
+SOURCE_COMMIT = re.compile(r"^commit ([0-9a-f]{40})$", re.M)
+SOURCE_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
 
 
 # idp-host and idp-sandbox each keep a copy of two golden files and test against their own: the sandbox's corpus of ordinary files (what HOST's check must never refuse) and its

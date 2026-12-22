@@ -1,5 +1,8 @@
 """Tests of tools/platform.py on a synthetic workspace (no real checkouts needed)."""
+import hashlib
 import json
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -128,6 +131,77 @@ class PlatformTest(unittest.TestCase):
             self.assertIn("differ", problems[0])
             write(self.root / repo / pairs[i][3], '{"forms": []}\n')
         self.assertEqual(self.platform().golden_problems(), [])
+
+    def vendored(self, files=None):
+        """An idp-eii checkout with one commit, and an idp-host checkout that carries a copy of it."""
+        files = files or {"go.mod": "module eii\n", "binding/spec.go": "package binding\n"}
+        git_repo(self.root / "idp-eii", files)
+        commit = subprocess.run(["git", "-C", str(self.root / "idp-eii"), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        source = f"# a copy\ncommit {commit}\n" + "".join(f"{hashlib.sha256(t.encode()).hexdigest()}  {n}\n" for n, t in sorted(files.items()))
+        copy = {f"third_party/idp-eii/{n}": t for n, t in files.items()}
+        git_repo(self.root / "idp-host", {**copy, "third_party/idp-eii/SOURCE": source})
+        return commit, self.root / "idp-host/third_party/idp-eii", source
+
+    def test_a_vendored_copy_is_the_bytes_of_the_commit_it_names(self):
+        self.assertEqual(self.platform().vendored_problems(), ([], []))   # no idp-host checkout: nothing to compare
+        commit, copy, _ = self.vendored()
+        self.assertEqual(self.platform().vendored_problems(), ([], []))
+        write(self.root / "idp-eii/binding/spec.go", "package binding // edited, not committed\n")   # the origin's working tree does not matter
+        self.assertEqual(self.platform().vendored_problems(), ([], []))
+        self.assertEqual(self.platform().vendored_commit("idp-host", "third_party/idp-eii"), commit)
+
+    def test_an_edited_vendored_file_is_found_even_when_the_manifest_was_edited_with_it(self):
+        _, copy, source = self.vendored()
+        edited = "package binding // edited\n"
+        write(copy / "binding/spec.go", edited)
+        problems, _ = self.platform().vendored_problems()
+        self.assertTrue(any("differs from its sha256" in p for p in problems), problems)
+        write(copy / "SOURCE", source.replace(hashlib.sha256(b"package binding\n").hexdigest(), hashlib.sha256(edited.encode()).hexdigest()))
+        problems, not_run = self.platform().vendored_problems()
+        self.assertEqual(not_run, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("differs from idp-eii", problems[0])
+
+    def test_a_file_added_to_or_missing_from_a_vendored_copy_is_found(self):
+        _, copy, _ = self.vendored()
+        write(copy / "binding/extra.go", "package binding\n")
+        (copy / "go.mod").unlink()
+        text = "\n".join(self.platform().vendored_problems()[0])
+        self.assertIn("binding/extra.go is not in the manifest", text)
+        self.assertIn("go.mod is in the manifest and is not a file", text)
+
+    def test_without_the_origin_only_the_manifest_is_verified_and_said(self):
+        _, copy, source = self.vendored()
+        write(copy / "SOURCE", re.sub(r"(?m)^commit .*$", "commit " + "0" * 40, source))
+        problems, not_run = self.platform().vendored_problems()   # a checkout that lacks the commit
+        self.assertEqual(problems, [])
+        self.assertIn("only the manifest", not_run[0])
+        shutil.rmtree(self.root / "idp-eii")
+        problems, not_run = self.platform().vendored_problems()
+        self.assertEqual(problems, [])
+        self.assertTrue(not_run[0].startswith("idp-eii: no checkout") and "only the manifest" in not_run[0], not_run)
+        write(copy / "go.mod", "module other\n")   # the manifest is verified in any case
+        self.assertTrue(self.platform().vendored_problems()[0])
+
+    def test_check_honours_allow_missing_for_the_origin_of_a_copy(self):
+        self.vendored()
+        shutil.rmtree(self.root / "idp-eii")
+        p = self.platform()
+        doc = p.bom(docker=False)
+        _, not_run = p.check(doc, p.matrix())
+        self.assertTrue([x for x in not_run if x.startswith("idp-eii:") and not x.endswith("(allowed)")], not_run)
+        _, not_run = p.check(doc, p.matrix(), ["idp-eii"])
+        self.assertTrue([x for x in not_run if x.startswith("idp-eii:") and x.endswith("(allowed)")], not_run)
+
+    def test_the_bom_records_the_commit_of_a_vendored_copy_and_check_holds_it(self):
+        commit, _, _ = self.vendored()
+        write(self.root / "catalog/components.yaml", "components:\n  - {name: idp-host, repository: x/h, contracts: {produces: null, consumes: []}}\n")
+        p = self.platform()
+        doc = p.bom(docker=False)
+        self.assertEqual(doc["components"][0]["vendored"], {"idp-eii": commit})
+        self.assertFalse([x for x in p.check(doc, p.matrix())[0] if "commit than" in x])
+        doc["components"][0]["vendored"] = {"idp-eii": "1" * 40}
+        self.assertTrue([x for x in p.check(doc, p.matrix())[0] if "another idp-eii commit" in x])
 
     def test_a_platform_image_is_recorded_in_the_bom_with_its_source_tree(self):
         write(self.root / "catalog/images.yaml", "images:\n  - {name: demo-image, image: demo-image, path: deploy/images/demo}\n")

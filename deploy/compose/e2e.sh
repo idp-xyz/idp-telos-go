@@ -475,6 +475,8 @@ gateways:
     # a run that may use them is not given context items above the ceiling; and the member confirms a page address of their own
     externalTools: ["web__*"]
     confirmTools: ["web__web_open_url"]
+    # the tools a surface release may read business data from (idp-host D300), by their exact names: PATH S3's double offers a second, identical tool that is not named here
+    dataTools: ["fin__shipment_profit"]
     # two-stage delivery (idp-host D268 to D278, idp-sandbox D44 to D50): every file given to a member is staged by one of these tools, checked by the HOST segment by segment, and committed (with the write ticket, which only the commit tool
     # gets) or discarded. Without this entry the gateway delivers unchecked, the direct mode that stays only for the window of the change (v2 section 9); the names are the exposed ones, target__tool
     deliveries:
@@ -765,7 +767,7 @@ got="$("${C[@]}" run --rm -T mcp-admin seed-tenant acme "$TENANT" | sed -n 's/^T
 [[ "$got" == "$TENANT" ]] || { echo "BLOCKED: mcp tenant $got != $TENANT" >&2; exit 2; }
 got="$("${C[@]}" run --rm -T mcp-admin seed-tenant system "$SYSTEM_TENANT" | sed -n 's/^TENANT_ID=//p')"   # KB3: the system tenant, whose one gateway serves the CMI's ingest identity
 [[ "$got" == "$SYSTEM_TENANT" ]] || { echo "BLOCKED: mcp system tenant $got != $SYSTEM_TENANT" >&2; exit 2; }
-"${C[@]}" up -d mcp-registry sandbox sandbox-ingest egress-origin web web-origin web-attacker web-render-origin web-canary browser browser-proxy thirdparty bridge   # the sandbox brings its egress proxy with it
+"${C[@]}" up -d mcp-registry sandbox sandbox-ingest egress-origin web web-origin web-attacker web-render-origin web-canary browser browser-proxy thirdparty bridge datatool   # the sandbox brings its egress proxy with it
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:8250/api/v1/health && break; sleep 0.5; done
 mcp_token() { "${C[@]}" run --rm -T mcp-admin dev-token "$TENANT" "$1" "$2" | tail -1; }
 MADMIN="$(mcp_token carol admin)"; MOPERATOR="$(mcp_token alice operator)"; MREVIEWER="$(mcp_token bob reviewer)"
@@ -776,9 +778,10 @@ set -a; source "$ENVF"; set +a
 "${C[@]}" up -d mcp-gateway
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:3320/healthz && break; sleep 0.5; done
 for _ in $(seq 1 60); do "${C[@]}" logs --no-log-prefix web 2>&1 | grep -q '"msg":"idp-web listening' && break; sleep 0.5; done
+for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:8591/healthz && break; sleep 0.5; done   # PATH S3's data tool: discovered below
 # idp-sandbox D26, D44: the compose sandbox runs with IDP_SANDBOX_DOCUMENT_EXPORT=1 and IDP_SANDBOX_STAGED_DELIVERY=1, so discovery must find document_export and the two delivery tools and the grant names them (exact names); a sandbox that does not offer them stops the setup here
-EXPECT_DOCUMENT_EXPORT=1 EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp >/dev/null \
-  || { "${C[@]}" logs --tail 30 mcp-registry mcp-gateway sandbox web; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
+EXPECT_DOCUMENT_EXPORT=1 EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp http://datatool:8591/mcp >/dev/null \
+  || { "${C[@]}" logs --tail 30 mcp-registry mcp-gateway sandbox web datatool; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
 
 # KB3: the system gateway (one gateway per tenant: its tenant is the system tenant) and its one target, the ingest sandbox. The registry tokens are the system tenant's: the people who
 # register, review and deploy are the same three accounts as above, in that tenant (four eyes: operator, reviewer and administrator are different subjects)
@@ -1873,6 +1876,16 @@ else
   source deploy/compose/path_s2.sh
 fi
 path_end S2; else path_skip S2; fi
+
+if want S3; then path_start S3
+# ---- PATH S3: HOST's surface result handler (idp-host ADR-0001 D297 to D310, contract idp.telos.host 1.19.0; docs/adr/host-surface-handler-design.md); the steps are in deploy/compose/path_s3.sh and s3_check.py. It uses the data tool double
+# (the service datatool, target `fin` at the gateway; only fin__shipment_profit is in the HOST's dataTools) and the model double's json: flow and request-body log; with MODEL=live it is NOT_RUN. Compose only ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH S3 uses the model double's json: flow (MODEL=fake)"
+else
+  source deploy/compose/path_s3.sh
+fi
+path_end S3; else path_skip S3; fi
 
 if want V1; then path_start V1
 # ---- PATH V1: images a member attaches go to the models that can see them (idp-host ADR-0001 D202 to D214, contract idp.telos.host 1.17.0; idp-workspace D40; docs/adr/image-input-design.md); the steps are in deploy/compose/path_v1.sh and v1_check.py.
