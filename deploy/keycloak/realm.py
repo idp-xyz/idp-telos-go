@@ -85,6 +85,8 @@ users = {"alice": ["ws-admin", "cmi-admin", "host-user"], "bob": ["ws-member", "
          # components has a row for): her token verifies, and every erasure of this platform's tenant is a 404 to her
          "frank": ["ws-member", "host-user", "cmi-reader"], "gina": ["ws-member", "host-user", "cmi-reader"],
          "mia": ["host-eraser", "cmi-eraser", "ws-eraser", "mcp-eraser"],
+         # PATH S3: a member of that other tenant: HOST answers otto about dave's run as about a run that does not exist
+         "otto": ["host-user"],
          # the idp-mcp registry's people for the SYSTEM tenant (the platform's own workload tenant, one gateway of its own: PATH P2's system gateway): the registry takes the tenant from the token, and a user has one
          "scarol": [], "salice": [], "sbob": []}
 # the registry roles of the people (client roles of idp-mcp-registry)
@@ -106,7 +108,7 @@ realm = {
     "users": [{"id": ids["idp-cmi-ingest"], "username": "service-account-idp-cmi-ingest", "enabled": True, "serviceAccountClientId": "idp-cmi-ingest"},
               {"username": "service-account-idp-bridge-directory", "enabled": True, "serviceAccountClientId": "idp-bridge-directory",
                "clientRoles": {"realm-management": ["view-users"]}}] + [{"id": ids[u], "username": u, "enabled": True, "emailVerified": True, "email": u + "@example.com", "firstName": u, "lastName": "User",
-               "attributes": {"tenant_id": [OTHER_TENANT if u == "mia" else SYSTEM_TENANT if u in ("scarol", "salice", "sbob") else tenant]}, "realmRoles": roles,
+               "attributes": {"tenant_id": [OTHER_TENANT if u in ("mia", "otto") else SYSTEM_TENANT if u in ("scarol", "salice", "sbob") else tenant]}, "realmRoles": roles,
                **({"clientRoles": {"idp-mcp-registry": MCP_CLIENT_ROLES[u]}} if u in MCP_CLIENT_ROLES else {}),
                "credentials": [{"type": "password", "value": passwords[u], "temporary": False}]} for u, roles in users.items()],
     "clients": [

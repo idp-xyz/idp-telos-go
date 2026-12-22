@@ -1878,7 +1878,7 @@ fi
 path_end S2; else path_skip S2; fi
 
 if want S3; then path_start S3
-# ---- PATH S3: HOST's surface result handler (idp-host ADR-0001 D297 to D310, contract idp.telos.host 1.19.0; docs/adr/host-surface-handler-design.md); the steps are in deploy/compose/path_s3.sh and s3_check.py. It uses the data tool double
+# ---- PATH S3: HOST's surface result handler and the refresh of a surface (idp-host ADR-0001 D297 to D319, contract idp.telos.host 1.21.0; docs/adr/host-surface-handler-design.md, surface-refresh-design.md); the steps are in deploy/compose/path_s3.sh and s3_check.py. It uses the data tool double
 # (the service datatool, target `fin` at the gateway; only fin__shipment_profit is in the HOST's dataTools) and the model double's json: flow and request-body log; with MODEL=live it is NOT_RUN. Compose only ----
 if [[ "$MODEL" == live ]]; then
   echo "NOT_RUN: PATH S3 uses the model double's json: flow (MODEL=fake)"
@@ -1908,10 +1908,10 @@ fi
 path_end U1; else path_skip U1; fi
 
 if want U2; then path_start U2
-# ---- PATH U2: a surface in the member's conversation (idp-workspace D43 to D49, idp-host D312, contract 1.20.0): Chromium signs dave in, he asks the surface agent, the shell draws what the HOST bound from the data tool double
+# ---- PATH U2: a surface in the member's conversation and the refresh of its data (idp-workspace D43 to D57, idp-host D312 to D319, contract 1.21.0): Chromium signs dave in, he asks the surface agent, the shell draws what the HOST bound from the data tool double
 # (deploy/compose/path_u2.sh, browser_surface.mjs); uses the model double's json: flow and the service datatool; with MODEL=live it is NOT_RUN. Compose only ----
 if [[ "$MODEL" == live ]]; then
-  for id in U2a U2b U2c U2d U2e U2f; do echo "NOT_RUN: PATH $id uses the model double's json: flow (MODEL=fake)"; done
+  for id in U2a U2b U2c U2d U2e U2f U2g U2h U2i U2j U2k; do echo "NOT_RUN: PATH $id uses the model double's json: flow (MODEL=fake)"; done
 else
   source deploy/compose/path_u2.sh
 fi

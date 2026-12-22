@@ -1,4 +1,5 @@
-# PATH U2: a surface in the member's conversation (batch 8; idp-workspace D43 to D49, idp-host D312, contract idp.telos.host 1.20.0; docs/adr/workspace-surface-rendering-design.md section 4). Chromium (playwright-core) signs dave in
+# PATH U2: a surface in the member's conversation and the refresh of its data (batches 8 and 9; idp-workspace D43 to D57, idp-host D312 to D319, contract idp.telos.host 1.21.0; docs/adr/workspace-surface-rendering-design.md
+# section 4, surface-refresh-design.md section 3). Chromium (playwright-core) signs dave in
 # through Keycloak; the steps are in deploy/compose/browser_surface.mjs (the sign-in and the member's context are browser_lib.mjs, shared with PATH U1). This script makes what they need: a surface agent (the data tool double
 # fin__shipment_profit, currency CNY), an app whose action asks it, dave in us-ops, the message dave will type (the model double's json: flow: the component graph and the data request it answers with) and what the
 # surface must then show, worked out from the double's own rows and EII's currency table (the copy in idp-host). Sourced by deploy/compose/e2e.sh after PATH U1 and before PATH P5, which erases dave (the manifest's `erases`).
@@ -29,22 +30,29 @@ def money(n):
 
 
 params = {'limit': 3, 'order': 'profit_asc', 'lossOnly': True}
-data = double.shipment_profit(params)
+target, new_target, label_target = 22, 41, '目标毛利'   # 22 is the Spec's default: neither the graph's request nor the release says a target
+views = {t: double.shipment_profit({**params, 'target': t}) for t in (target, new_target)}   # the rows and their totals are the same; what depends on the target is not
+data = views[target]
+assert data == double.shipment_profit(params) and data['gapCents'] != views[new_target]['gapCents']
+AMOUNTS = ('revenueCents', 'costCents', 'profitCents', 'requiredRevenueCents', 'gapCents')   # in the order of the graph's metrics
 rows = [[x['id'], x['route'], money(x['revenueCents']), money(x['costCents']), money(x['revenueCents'] - x['costCents'])] for x in data['shipments']]
-totals = [money(data[k]) for k in ('revenueCents', 'costCents', 'profitCents')]
+totals = {t: [money(v[k]) for k in AMOUNTS] for t, v in views.items()}
 # every value of the data, as the tool sends it and as the shell writes it: none may be in the browser's storage, its console or the inbox
-raw = [data['revenueCents'], data['costCents'], data['profitCents']] + [x[k] for x in data['shipments'] for k in ('revenueCents', 'costCents')]
-secrets = sorted({str(abs(v)) for v in raw} | {m.split(' ')[1].lstrip('-') for m in totals + [c for row in rows for c in row[2:]]}
+raw = [v[k] for v in views.values() for k in AMOUNTS] + [x[k] for x in data['shipments'] for k in ('revenueCents', 'costCents')]
+secrets = sorted({str(abs(v)) for v in raw} | {m.split(' ')[1].lstrip('-') for m in [m for t in totals.values() for m in t] + [c for row in rows for c in row[2:]]}
                  | {x[k] for x in data['shipments'] for k in ('id', 'route')})
 label = 'u2' + r
 nodes = [{'id': 'rev', 'component': 'MoneyMetric', 'label': '收入合计 ' + label, 'value': {'@path': '/revenueCents'}},
          {'id': 'cost', 'component': 'MoneyMetric', 'label': '成本合计', 'value': {'@path': '/costCents'}},
          {'id': 'profit', 'component': 'MoneyMetric', 'label': '毛利合计', 'value': {'@path': '/profitCents'}},
+         {'id': 'required', 'component': 'MoneyMetric', 'label': '达到目标的收入', 'value': {'@path': '/requiredRevenueCents'}},
+         {'id': 'gap', 'component': 'MoneyMetric', 'label': '与目标的差额', 'value': {'@path': '/gapCents'}},
          {'id': 'grid', 'component': 'DataGrid', 'label': '运单明细', 'rows': {'@path': '/shipments'}, 'filter': 'all'},
          {'id': 'chart', 'component': 'RevenueChart', 'label': '收入与成本', 'rows': {'@path': '/shipments'}},
          {'id': 'detail', 'component': 'MasterDetail', 'label': '运单详情', 'rows': {'@path': '/shipments'}},
-         {'id': 'target', 'component': 'MarginSlider', 'label': '目标毛利', 'value': {'@path': '/targetPct'}},
-         {'id': 'preview', 'component': 'PreviewButton', 'label': '预览目标', 'action': 'previewTarget'}]
+         {'id': 'target', 'component': 'MarginSlider', 'label': label_target, 'value': {'@path': '/targetPct'}},
+         {'id': 'preview', 'component': 'PreviewButton', 'label': '预览目标', 'action': 'previewTarget'},
+         {'id': 'review', 'component': 'ApprovalPreview', 'label': '复核运单', 'rows': {'@path': '/shipments'}, 'action': 'previewReview'}]
 graph = [{'id': 'root', 'component': 'Column', 'children': [n['id'] for n in nodes]}] + nodes
 request = {'id': 'q1', 'source': 'shipment_profit', 'params': {'target': None, 'jobId': None, **params}, 'bind': ['/shipments', '/profitCents']}
 message = 'json: ' + json.dumps({'components': graph, 'dataRequests': [request]}, ensure_ascii=False, separators=(',', ':'))
@@ -55,7 +63,7 @@ json.dump({'name': agent, 'displayName': agent, 'definition': {
 json.dump({'schemaVersion': 'idp.workspace.app/v1', 'name': app, 'version': '1.0.0', 'title': app_title, 'publisher': 'IDP', 'capabilities': [], 'actions': [
     {'name': 'board', 'title': action, 'target': {'kind': 'host.run', 'agent': agent},
      'input': {'type': 'object', 'required': ['message'], 'properties': {'message': {'type': 'string'}}, 'additionalProperties': False}}]}, open(app_file, 'w', encoding='utf-8'), ensure_ascii=False)
-json.dump({'catalog': catalog, 'app': app_title, 'action': action, 'label': label, 'message': message, 'totals': totals, 'rows': rows, 'targetPct': data['targetPct'], 'secrets': secrets},
+json.dump({'catalog': catalog, 'app': app_title, 'action': action, 'label': label, 'message': message, 'totals': totals, 'rows': rows, 'target': target, 'newTarget': new_target, 'targetLabel': label_target, 'secrets': secrets},
           open(spec_file, 'w', encoding='utf-8'), ensure_ascii=False)
 PY
 ) || u2_bad "what the steps need could not be worked out"
@@ -66,14 +74,20 @@ call 201 POST "$WS/api/v1/apps" "$ALICE2" "$(cat "$L/u2-app.json")" >/dev/null
 call 201 PUT "$WS/api/v1/workspaces/us-ops/installations/$APP_U2" "$ALICE2" '{"version":"1.0.0"}' >/dev/null
 call 200 PUT "$WS/api/v1/workspaces/us-ops/members/dave" "$ALICE2" '{"roles":[]}' >/dev/null
 U2_ART="${U1_ARTIFACTS:-${TMPDIR:-/tmp}/idp-u2-artifacts-$R2}"   # CI sets U1_ARTIFACTS (uploaded on failure); not under .local
-U2_OUT="$(WS_URL="$WS" DAVE_USER=dave DAVE_PASSWORD="$(secret_of dave)" U2_SPEC="$U2_SPEC" DATATOOL=http://127.0.0.1:8591 U1_ARTIFACTS="$U2_ART" PLAYWRIGHT_CORE="$U2_PWC" node deploy/compose/browser_surface.mjs)" \
+U2_OUT="$(WS_URL="$WS" DAVE_USER=dave DAVE_PASSWORD="$(secret_of dave)" U2_SPEC="$U2_SPEC" DATATOOL=http://127.0.0.1:8591 ADMIN_TOKEN="$ALICE2" INSTALLATION="$WS/api/v1/workspaces/us-ops/installations/$APP_U2" \
+  U1_ARTIFACTS="$U2_ART" PLAYWRIGHT_CORE="$U2_PWC" node deploy/compose/browser_surface.mjs)" \
   || { echo "$U2_OUT" >&2; u2_bad "the browser steps failed (screenshot and trace: $U2_ART)"; }
 declare -A U2R=()
 while IFS=$'\t' read -r id what; do [[ -n "$id" ]] && U2R[$id]="$what"; done <<< "$U2_OUT"
-for id in U2a U2b U2c U2d U2e U2f; do [[ -n "${U2R[$id]:-}" ]] || u2_bad "the steps did not report $id: $U2_OUT"; done
+for id in U2a U2b U2c U2d U2e U2f U2g U2h U2i U2j U2k; do [[ -n "${U2R[$id]:-}" ]] || u2_bad "the steps did not report $id: $U2_OUT"; done
 echo "PASS: PATH U2a — ${U2R[U2a]}"
 echo "PASS: PATH U2b — ${U2R[U2b]}"
 echo "PASS: PATH U2c — ${U2R[U2c]}"
 echo "PASS: PATH U2d — ${U2R[U2d]}"
 echo "PASS: PATH U2e — ${U2R[U2e]}"
 echo "PASS: PATH U2f — ${U2R[U2f]}"
+echo "PASS: PATH U2g — ${U2R[U2g]}"
+echo "PASS: PATH U2h — ${U2R[U2h]}"
+echo "PASS: PATH U2i — ${U2R[U2i]}"
+echo "PASS: PATH U2j — ${U2R[U2j]}"
+echo "PASS: PATH U2k — ${U2R[U2k]}"
