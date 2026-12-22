@@ -244,6 +244,11 @@ if HOST in schemas:
         # 1.19.0 (the surface handler, D297-D310): AgentRelease example 3 is the surface release
         ('release_surface_without_session', HOST, 'AgentRelease', 3, P('definition.output.surface', {'catalog': 'https://idp.xyz/eii/catalogs/profit-lab/v2', 'spec': 'profit-lab', 'currency': 'CNY', 'sources': {'shipment_profit': {'tool': 'fin__shipment_profit'}}})),
         ('release_surface_minimal', HOST, 'AgentRelease', 3, P('definition.output', {'format': 'json', 'delivery': 'activity', 'surface': {'catalog': 'https://idp.xyz/eii/catalogs/profit-lab/v2', 'spec': 'profit-lab', 'currency': 'CNY', 'sources': {'shipment_profit': {'tool': 'fin__shipment_profit'}}}})),
+        # 1.21.0 (the refresh of a surface, D313-D319): the request (examples 0 to 2: {}, a value, a null), the answer, and the report inside it, which is also the value of idp.host/surface.bound
+        ('surface_refresh_empty_set', HOST, 'SurfaceRefreshRequest', 0, S(set={})),
+        ('surface_refresh_zero', HOST, 'SurfaceRefreshRequest', 1, P('set', {'/targetPct': 0})),
+        ('surface_view_pinned_parameter_has_no_inputs', HOST, 'SurfaceView', 0, P('bound.inputs', []), P('bound.sources.0.params.target', 'session')),
+        ('surface_view_bound_of_an_older_host', HOST, 'SurfaceView', 0, P('bound', {'sources': [{'source': 'shipment_profit', 'params': {'target': 'default'}, 'rows': 1}], 'ms': 12})),
         ('release_output_activity_limits', HOST, 'AgentRelease', 0, P('definition.output', {'format': 'json', 'delivery': 'activity', 'activityType': 'example/plan', 'maxBytes': 262144, 'maxDepth': 64, 'maxAttempts': 1,
                                                                                          'schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}, 'required': ['a'], 'additionalProperties': False}})),
     ]
@@ -308,6 +313,25 @@ if HOST in schemas:
         ('host_surface_source_without_a_tool', HOST, 'AgentRelease', 3, P('definition.output.surface.sources', {'shipment_profit': {}})),
         ('host_surface_session_object', HOST, 'AgentRelease', 3, P('definition.output.surface.session', {'legalEntity': {'a': 1}})),
         ('host_output_without_schema_or_surface', HOST, 'AgentRelease', 3, P('definition.output', {'format': 'json', 'delivery': 'activity'})),
+        # 1.21.0: a member names paths and nothing else, and the report has inputs and refresh or neither, and no value. (30.0 and 3e1 are refused by the HOST and are integers to JSON Schema: no case here;
+        # that GET answers 404 at the HOST, and 204 at the Workspace, when nothing was refreshed is no property of an object: PATH S3 and U2 hold it)
+        ('host_surface_refresh_with_a_graph', HOST, 'SurfaceRefreshRequest', 1, S(components=[])),
+        ('host_surface_refresh_parameter_by_name', HOST, 'SurfaceRefreshRequest', 1, S(set={'target': 41})),
+        ('host_surface_refresh_fraction', HOST, 'SurfaceRefreshRequest', 1, S(set={'/targetPct': 30.5})),
+        ('host_surface_refresh_object_value', HOST, 'SurfaceRefreshRequest', 1, S(set={'/targetPct': {'value': 41}})),
+        ('host_surface_refresh_set_is_a_list', HOST, 'SurfaceRefreshRequest', 1, S(set=['/targetPct'])),
+        ('host_surface_view_without_a_time', HOST, 'SurfaceView', 0, U('asOf')),
+        ('host_surface_view_with_what_the_member_set', HOST, 'SurfaceView', 0, S(set={'/targetPct': 41})),
+        ('host_surface_view_other_activity', HOST, 'SurfaceView', 0, P('snapshot.activityType', 'example/plan')),
+        ('host_surface_view_message_id_of_the_stored_answer', HOST, 'SurfaceView', 0, P('snapshot.messageId', 'act_run-1')),
+        ('host_surface_bound_inputs_without_refresh', HOST, 'SurfaceView', 0, lambda x: x['bound'].pop('refresh')),
+        ('host_surface_bound_refresh_without_inputs', HOST, 'SurfaceView', 0, lambda x: x['bound'].pop('inputs')),
+        ('host_surface_bound_refresh_false', HOST, 'SurfaceView', 0, P('bound.refresh', False)),
+        ('host_surface_bound_unknown_origin', HOST, 'SurfaceView', 0, P('bound.sources.0.params.target', 'user')),
+        ('host_surface_bound_with_a_value', HOST, 'SurfaceView', 0, P('bound.sources.0.values', {'target': 41})),
+        ('host_surface_input_with_its_value', HOST, 'SurfaceView', 0, P('bound.inputs.0.value', 22)),
+        ('host_surface_input_unknown_kind', HOST, 'SurfaceView', 0, P('bound.inputs.0.kind', 'string')),
+        ('host_surface_input_without_a_path', HOST, 'SurfaceView', 0, P('bound.inputs.0', {'kind': 'int', 'min': 0, 'max': 50})),
         ('host_wrong_schema_version', HOST, 'AgentRelease', 0, S(schemaVersion='idp.host.agent/v2')),
         ('host_version_zero', HOST, 'AgentRelease', 0, S(version=0)),
         ('host_bad_agent_name', HOST, 'AgentRelease', 0, S(agentName='Parcel Assistant')),
@@ -538,6 +562,8 @@ if WS in schemas:
         ('ws_run_item_knowledge_locator', WS, 'InboxItem', 2, S(knowledgeSources=[{'n': 1, 'title': 'Dock rota', 'documentId': 'doc-1', 'locator': {'page': 2}, 'cited': True}])),
         # 1.4.0 (D30): a connection that is not connected has no reason, and a result for a reviewer account says so
         ('ws_connection_list_empty', WS, 'ConnectionList', 0, S(connections=[])),
+        # 1.8.0 (D54): what the page sends (examples 0 to 2: an empty set, a value, a null)
+        ('ws_surface_refresh_two_paths', WS, 'SurfaceRefresh', 1, S(set={'/targetPct': 41, '/other': None})),
         ('ws_connection_authorization_http_for_a_test_origin', WS, 'ConnectionAuthorization', 0, S(url='http://thirdparty:8590/authorize?state=abcdefghijklmnop')),
     ]
     NEGATIVE += [
@@ -596,6 +622,15 @@ if WS in schemas:
         ('ws_connection_result_return_path_is_a_host', WS, 'ConnectionResult', 0, S(returnPath='//evil.example/x')),
         ('ws_connection_result_return_path_with_a_backslash', WS, 'ConnectionResult', 0, S(returnPath='/\\evil.example')),
         ('ws_connection_result_status_not_connected', WS, 'ConnectionResult', 0, S(status='not_connected')),
+        # 1.8.0 (D54): only paths to integers or null, and always a set
+        ('ws_surface_refresh_without_a_set', WS, 'SurfaceRefresh', 0, U('set')),
+        ('ws_surface_refresh_other_key', WS, 'SurfaceRefresh', 1, S(run='run-1')),
+        ('ws_surface_refresh_string_value', WS, 'SurfaceRefresh', 1, S(set={'/targetPct': '41'})),
+        ('ws_surface_refresh_boolean_value', WS, 'SurfaceRefresh', 1, S(set={'/targetPct': True})),
+        ('ws_surface_refresh_fraction', WS, 'SurfaceRefresh', 1, S(set={'/targetPct': 30.5})),
+        ('ws_surface_refresh_parameter_by_name', WS, 'SurfaceRefresh', 1, S(set={'target': 41})),
+        ('ws_surface_refresh_beyond_a_safe_integer', WS, 'SurfaceRefresh', 1, S(set={'/targetPct': 2 ** 53})),
+        ('ws_surface_refresh_17_paths', WS, 'SurfaceRefresh', 1, S(set={f'/p{i}': 1 for i in range(17)})),
         ('ws_connection_result_id_with_a_slash', WS, 'ConnectionResult', 0, S(connection='a/b')),
     ]
 
@@ -653,7 +688,7 @@ if HOST in schemas:
     invariant('host_definitions_are_closed', not host_open, host_open)
 
 if WS in schemas:
-    invariant('workspace_root_documents', roots[WS] == {'Workspace', 'AppManifest', 'AppRelease', 'Installation', 'InboxItem', 'WorkContext', 'Invocation', 'BridgeMessage', 'Problem', 'MemberFile', 'ConnectionList', 'ConnectionAuthorization', 'ConnectionResult', 'KnowledgeBaseList', 'ConversationDeletion', 'Erasure'}, sorted(roots[WS]))
+    invariant('workspace_root_documents', roots[WS] == {'Workspace', 'AppManifest', 'AppRelease', 'Installation', 'InboxItem', 'WorkContext', 'Invocation', 'BridgeMessage', 'Problem', 'MemberFile', 'ConnectionList', 'ConnectionAuthorization', 'ConnectionResult', 'KnowledgeBaseList', 'ConversationDeletion', 'Erasure', 'SurfaceRefresh'}, sorted(roots[WS]))
     ws_open = [n for n, d in schemas[WS]['$defs'].items() if d.get('additionalProperties') is not False]
     invariant('workspace_definitions_are_closed', not ws_open, ws_open)
 

@@ -12,9 +12,9 @@
       "definitions": 12
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.20.0",
-      "version": "1.20.0",
-      "definitions": 39
+      "id": "urn:idp:telos:host:1.21.0",
+      "version": "1.21.0",
+      "definitions": 44
     },
     "idp.telos.cmi": {
       "id": "urn:idp:telos:cmi:1.9.0",
@@ -22,17 +22,17 @@
       "definitions": 25
     },
     "idp.telos.workspace": {
-      "id": "urn:idp:telos:workspace:1.7.0",
-      "version": "1.7.0",
-      "definitions": 33
+      "id": "urn:idp:telos:workspace:1.8.0",
+      "version": "1.8.0",
+      "definitions": 34
     }
   },
-  "positive_cases": 209,
-  "negative_cases": 291,
-  "passed": 500,
-  "total": 500,
-  "invariants_passed": 66,
-  "invariants_total": 66,
+  "positive_cases": 221,
+  "negative_cases": 316,
+  "passed": 537,
+  "total": 537,
+  "invariants_passed": 68,
+  "invariants_total": 68,
   "producer_sync": "PASSED",
   "caller_assertion_vectors_sync": {
     "idp-mcp": "IDENTICAL",
@@ -86,64 +86,67 @@
     "idp_telos_mcp_1_5_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_19_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_20_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_18_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_19_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_17_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_18_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_16_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_17_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_15_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_16_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_14_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_15_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_13_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_14_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_12_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_13_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_11_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_12_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_10_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_11_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_9_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_10_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_8_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_9_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_5_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_4_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_3_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_2_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_1_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_host_1_20_0_is_additive_over_1_0_0": {
+    "idp_telos_host_1_21_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_host_1_21_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "idp_telos_cmi_1_9_0_is_additive_over_1_8_0": {
@@ -173,25 +176,28 @@
     "idp_telos_cmi_1_9_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_7_0_is_additive_over_1_6_0": {
+    "idp_telos_workspace_1_8_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_7_0_is_additive_over_1_5_0": {
+    "idp_telos_workspace_1_8_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_7_0_is_additive_over_1_4_0": {
+    "idp_telos_workspace_1_8_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_7_0_is_additive_over_1_3_0": {
+    "idp_telos_workspace_1_8_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_7_0_is_additive_over_1_2_0": {
+    "idp_telos_workspace_1_8_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_7_0_is_additive_over_1_1_0": {
+    "idp_telos_workspace_1_8_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_workspace_1_7_0_is_additive_over_1_0_0": {
+    "idp_telos_workspace_1_8_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_workspace_1_8_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "registry_names_unique_per_namespace": {
@@ -530,7 +536,39 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#20",
+      "case": "example:SurfaceRefreshRequest#20",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:SurfaceRefreshRequest#21",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:SurfaceRefreshRequest#22",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:SurfaceView#23",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:StagedDelivery#24",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,
@@ -538,7 +576,7 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#21",
+      "case": "example:StagedDelivery#25",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,
@@ -546,7 +584,7 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#22",
+      "case": "example:StagedDelivery#26",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,
@@ -554,7 +592,7 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#23",
+      "case": "example:StagedDelivery#27",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,
@@ -1074,6 +1112,30 @@
       "errors": []
     },
     {
+      "case": "example:SurfaceRefresh#33",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:SurfaceRefresh#34",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:SurfaceRefresh#35",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
       "case": "release_without_approver",
       "namespace": "idp.telos.mcp",
       "definition": "Release",
@@ -1522,6 +1584,38 @@
       "errors": []
     },
     {
+      "case": "surface_refresh_empty_set",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "surface_refresh_zero",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "surface_view_pinned_parameter_has_no_inputs",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "surface_view_bound_of_an_older_host",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
       "case": "release_output_activity_limits",
       "namespace": "idp.telos.host",
       "definition": "AgentRelease",
@@ -1901,6 +1995,14 @@
       "case": "ws_connection_list_empty",
       "namespace": "idp.telos.workspace",
       "definition": "ConnectionList",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "ws_surface_refresh_two_paths",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -2841,6 +2943,176 @@
       "passed": true,
       "errors": [
         "definition/output: 'schema' is a required property"
+      ]
+    },
+    {
+      "case": "host_surface_refresh_with_a_graph",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('components' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_surface_refresh_parameter_by_name",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set: 'target' does not match '^/'"
+      ]
+    },
+    {
+      "case": "host_surface_refresh_fraction",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set//targetPct: 30.5 is not of type 'integer', 'boolean', 'string', 'null'"
+      ]
+    },
+    {
+      "case": "host_surface_refresh_object_value",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set//targetPct: {'value': 41} is not of type 'integer', 'boolean', 'string', 'null'"
+      ]
+    },
+    {
+      "case": "host_surface_refresh_set_is_a_list",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set: ['/targetPct'] is not of type 'object'"
+      ]
+    },
+    {
+      "case": "host_surface_view_without_a_time",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'asOf' is a required property"
+      ]
+    },
+    {
+      "case": "host_surface_view_with_what_the_member_set",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('set' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_surface_view_other_activity",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "snapshot/activityType: 'a2ui-surface' was expected"
+      ]
+    },
+    {
+      "case": "host_surface_view_message_id_of_the_stored_answer",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "snapshot/messageId: 'act_run-1' does not match '^eii_[0-9a-f]{32}$'"
+      ]
+    },
+    {
+      "case": "host_surface_bound_inputs_without_refresh",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound: 'refresh' is a dependency of 'inputs'"
+      ]
+    },
+    {
+      "case": "host_surface_bound_refresh_without_inputs",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound: 'inputs' is a dependency of 'refresh'"
+      ]
+    },
+    {
+      "case": "host_surface_bound_refresh_false",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound/refresh: True was expected"
+      ]
+    },
+    {
+      "case": "host_surface_bound_unknown_origin",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound/sources/0/params/target: 'user' is not one of ['session', 'member', 'model', 'default']"
+      ]
+    },
+    {
+      "case": "host_surface_bound_with_a_value",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound/sources/0: Additional properties are not allowed ('values' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_surface_input_with_its_value",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound/inputs/0: Additional properties are not allowed ('value' was unexpected)"
+      ]
+    },
+    {
+      "case": "host_surface_input_unknown_kind",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound/inputs/0/kind: 'string' is not one of ['int', 'bool', 'enum']"
+      ]
+    },
+    {
+      "case": "host_surface_input_without_a_path",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceView",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "bound/inputs/0: 'path' is a required property"
       ]
     },
     {
@@ -4811,6 +5083,86 @@
       "passed": true,
       "errors": [
         "status: 'connected' was expected"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_without_a_set",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: 'set' is a required property"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_other_key",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "<root>: Additional properties are not allowed ('run' was unexpected)"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_string_value",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set//targetPct: '41' is not of type 'integer', 'null'"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_boolean_value",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set//targetPct: True is not of type 'integer', 'null'"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_fraction",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set//targetPct: 30.5 is not of type 'integer', 'null'"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_parameter_by_name",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set: 'target' does not match '^/[A-Za-z0-9_/-]{1,64}$'"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_beyond_a_safe_integer",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set//targetPct: 9007199254740992 is greater than the maximum of 9007199254740991"
+      ]
+    },
+    {
+      "case": "ws_surface_refresh_17_paths",
+      "namespace": "idp.telos.workspace",
+      "definition": "SurfaceRefresh",
+      "expected_valid": false,
+      "passed": true,
+      "errors": [
+        "set: {'/p0': 1, '/p1': 1, '/p2': 1, '/p3': 1, '/p4': 1, '/p5': 1, '/p6': 1, '/p7': 1, '/p8': 1, '/p9': 1, '/p10': 1, '/p11': 1, '/p12': 1, '/p13': 1, '/p14': 1, '/p15': 1, '/p16': 1} has too many propertie"
       ]
     },
     {
