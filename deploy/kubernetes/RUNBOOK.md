@@ -1132,6 +1132,38 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（第八批：Workspace 显示智能体发来的界面，2026-12-22）
+
+idp-eii（D30，副本提交 4264de7）、idp-host（D312，契约 `idp.telos.host` 1.19.0 → 1.20.0，只增不改）、idp-workspace（D43–D49）。没有数据库迁移。设计 `docs/adr/workspace-surface-rendering-design.md`（本地，不入库）。
+
+**成员看到什么：**
+- 对话里助手这一轮多一个整宽的「界面」块：金额、比率、表格、条形图。**只显示，不交互**：滑块与表单是只读的值，按钮不可点；表格排序、选行、图表与表格切换只在浏览器里，不发请求。
+- 金额带币种代码、按该币种的小数位书写（`CNY 1,151,316.13`）。
+- 重新打开对话时，最近 3 个界面从那次运行的事件里重读，标「数据截至 <运行结束时间>」（是当时的数据，不刷新）；更早的点「显示当时的界面」。事件读不到时显示「这个界面的数据已不可用」。
+- 取数失败显示「这个界面的数据没能取到，请稍后再试」；数据来源不合格显示「这个界面的数据来源在这里用不了，请联系管理员」。
+- 收件箱里这类运行的摘要是「生成了一个界面」，不带组件图与数据。
+
+**契约与数据：** 快照的 `content` 在 `a2ui_operations` 之外带 `currency` 与 `minorDigits`（两个都有或都没有）。数据只在 HOST 的 `run_events` 里（寿命与会话相同，随删除与擦除清掉）；浏览器只放在内存里，不写 localStorage、sessionStorage、IndexedDB，不进控制台。
+
+**升级前先查一次：** `output.surface.currency` 不在 idp-eii 币种表（`catalog/currencies.json`）里的发布件，新版 HOST **编译不了，已经编译过的也打不开**。用库的超级用户在 HOST 的库里查出所有界面发布件的币种，对照表：
+```sql
+SELECT a.name, r.version, r.status, r.id, r.document::jsonb #>> '{definition,output,surface,currency}' AS currency
+FROM agent_releases r JOIN agents a ON a.id = r.agent_id
+WHERE r.document::jsonb #>> '{definition,output,surface,currency}' IS NOT NULL ORDER BY a.name, r.version;
+```
+表外的：升级前把 agent 换成表内币种的新发布件，或停用。
+
+**Workspace：**
+- 渲染器、校验与组件在一个按需加载的代码块里（`/assets/SurfaceView-<哈希>.js`），没有界面的对话不会请求它；部署后旧标签页取不到旧文件时显示「界面组件没能加载，请刷新页面」。**CSP 不变。**
+- 新的 npm 依赖：`@a2ui/react` 0.16.1、`@a2ui/web_core` 0.16.1、zod 3.25.76（写死版本）。CI 新增 `npm audit --omit=dev`，高危与严重拦下；放行清单只有一条，带日期：**GHSA-mrhx-c7xc-m3w5（zod < 4.6.6，高危），放行到 2027-01-19**。过期 CI 即红，要在那之前升级到带 zod ≥ 4.6.6 的 `@a2ui/react`（0.17.2 起，2027-01-05 满两周）并重跑第八批的全部测试。在那之前：进 zod 之前输入已限在 256 KiB、64 个节点、1000 行。
+- 渲染器、校验器与币种表取自 idp-eii 的逐字节副本（`apps/web/src/surface/vendor/`）；`tools/platform.py check` 要求它与 idp-host 的副本来自同一个提交。
+
+**升级顺序：** 先 HOST，后 Workspace。1.19.0 的 HOST 发的快照没有币种，新版 Workspace 会把金额按最小货币单位的整数显示并标「币种未知」；1.20.0 之前已经保存的快照以后也一直这样。旧版 Workspace 忽略活动快照，HOST 先升不影响它。
+
+**回滚：** 没有迁移，两者都可以退回上一版。退 Workspace：界面不再显示（旧版忽略快照、历史里跳过活动消息），数据留在 HOST。退 HOST 到第七批：快照不再带币种（Workspace 显示「币种未知」）；第八批下编译的发布件能否被上一版打开没有验证过（schema 没有新字段，预期可以）。
+
+**已知（idp-workspace D49）：** 界面绘制期间页面上别处的未捕获错误也会让这个块显示「这个界面无法显示」；恢复依赖 HOST 的运行事件还在。
+
 ## 升级须知（第七批：界面结果处理器，2026-12-22）
 
 idp-host（D297–D311，契约 `idp.telos.host` 1.18.0 → 1.19.0，只增不改；没有数据库迁移）。设计 `docs/adr/host-surface-handler-design.md`（本地，不入库）。
