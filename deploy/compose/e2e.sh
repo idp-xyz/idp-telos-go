@@ -12,6 +12,7 @@
 #
 # PATH D (P4): bob asks an agent to run code; the HOST calls the idp-mcp gateway with a token it exchanged for bob
 # PATH I: a tool call waits for bob's confirmation; he decides it in the Workspace, the code then runs (or does not)
+# PATH R1 (deploy/compose/path_r1.sh): the workspace restarts while bob's run waits, the run ends unfollowed, and its inbox item says so once he reads his inbox again
 # PATH J0: bob asks office-assistant (skill officecli) for a Word file; officecli makes and validates it in the sandbox's office profile
 # PATH J: bob uploads a Word file; office-assistant edits it in the sandbox (files move on tickets, never through the model) and bob downloads the result
 # PATH K: a run's gateway credential renews within bob's session (session-bound exchanges) and stops when he signs out
@@ -1038,6 +1039,11 @@ done
 [[ "$(call 200 POST "$WS/v1/workspaces/us-ops/runs/$JRUN/tool-calls/$JCALL/decide" "$BOB" '{"decision":"reject"}' | field "['state']")" == REJECTED ]] || { echo "FAIL: the rejection was not recorded" >&2; exit 1; }
 echo "PASS: PATH I — bob asks careful-coder to run code -> idp-host stops the run for his confirmation -> the Workspace shows him the waiting call and the code it would run (alice, an administrator, gets 404 for both) -> bob confirms (run $IRUN) -> the code ran and its output reached his inbox; a second call rejected (run $JRUN) never ran"
 path_end I; else path_skip I; fi
+
+if want R1; then path_start R1
+# ---- PATH R1: the inbox item of a run whose follower was lost with the workspace's process is brought up to date when its member reads the inbox (idp-workspace D71 to D75); the steps are in deploy/compose/path_r1.sh. It restarts the workspace and uses PATH I's app; like PATH I it needs the model double. Compose only ----
+source deploy/compose/path_r1.sh
+path_end R1; else path_skip R1; fi
 fi
 
 if want J0; then path_start J0

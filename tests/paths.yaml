@@ -60,6 +60,15 @@ paths:
     kind: true
     kindBudgetSeconds: 60
     budgetSeconds: 30
+  - id: R1
+    pass: [R1a, R1b, R1c, R1d, R1e]
+    components: [idp-workspace, idp-host]
+    needs: [I]
+    uses: [bob]
+    kind: false
+    budgetSeconds: 90
+    script: deploy/compose/path_r1.sh
+    notes: the inbox item of a run whose follower was lost (idp-workspace D71 to D75). Restarts the workspace while a run of PATH I's app waits for bob, lets the run end, and reads his inbox once, more than 30 s later (most of the path's time is that wait). Compose only
   - id: J0
     pass: [J0]
     components: [idp-host, idp-mcp, idp-sandbox, idp-workspace]
