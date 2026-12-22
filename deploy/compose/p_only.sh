@@ -21,7 +21,10 @@ call() { local want="$1" method="$2" url="$3" token="$4" body="${5:-}" out statu
 field() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 kbs3() { printf 'user = "%s:%s"\n' "$IDP_KB_S3_ACCESS_KEY" "$IDP_KB_S3_SECRET_KEY" | curl -sS --noproxy '*' --config - --aws-sigv4 aws:amz:us-east-1:s3 "$@"; }
 p0_s3_keys() { kbs3 -f "http://127.0.0.1:19510/knowledge-originals?list-type=2&max-keys=1000" | grep -o '<Key>[^<]*</Key>' | sed 's#</\?Key>##g'; }
-p1_metrics() { curl -s --noproxy '*' http://127.0.0.1:19564/metrics; }
+p1_metrics() {   # as e2e.sh's: of the process P1_FORM names, or of both
+  [[ "${P1_FORM:-api}" != api ]] || curl -s --noproxy '*' http://127.0.0.1:19564/metrics
+  [[ "${P1_FORM:-worker}" != worker ]] || curl -s --noproxy '*' http://127.0.0.1:19565/metrics
+}
 p1_sql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_cmi -Atc "$1"; }
 p3_hostsql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_host -Atc "$1"; }
 source deploy/compose/lib_p1_helpers.sh

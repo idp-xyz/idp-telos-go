@@ -20,7 +20,7 @@
 # and a protected MCP server that records every request (deploy/compose/thirdparty_double.py).
 # KB3 (platform plan knowledge-base-plan.md section 5; idp-cmi D61 to D70; PATH P2): the CMI converts the PDF and Office originals of knowledge documents to text in a
 # second idp-sandbox instance (`sandbox-ingest`: its own owner label, limits and files endpoint, which is the CMI's internal file endpoint) that it reaches only through a
-# gateway of its own (`mcp-gateway-system`, the tenant of the platform's own workload, one client: the CMI). `ingestnet` (internal) holds the CMI, the ingest sandbox, the
+# gateway of its own (`mcp-gateway-system`, the tenant of the platform's own workload, one client: the CMI). `ingestnet` (internal) holds the CMI's worker, the ingest sandbox, the
 # system gateway and the registry (which discovers the sandbox's tools); the CMI's file endpoint listens on its ingestnet address only, so nothing on the other networks
 # reaches it. Compose cannot narrow who reaches the system gateway (it is published for the acceptance and on `edge` for Keycloak's keys): its token's audience does, and
 # tests/kind/full.sh's NetworkPolicies do the rest.
@@ -35,6 +35,17 @@ x-hardened: &hardened
 x-oidc: &oidc
   IDP_DEV_MODE: 'false'
 
+x-cmi-common: &cmi-common   # what both forms of idp-cmi are given
+  IDP_METRICS_LISTEN: 0.0.0.0:9564
+  IDP_DATABASE_URL: postgres://idp_cmi_svc:${IDP_CMI_DB_PASSWORD}@postgres:5432/idp_cmi?sslmode=disable
+  IDP_CMI_ORIGINALS_ENDPOINT: http://knowledge-s3:9000
+  IDP_CMI_ORIGINALS_BUCKET: knowledge-originals
+  IDP_CMI_ORIGINALS_ACCESS_KEY_FILE: /etc/idp/kb-s3.access
+  IDP_CMI_ORIGINALS_SECRET_KEY_FILE: /etc/idp/kb-s3.secret
+  IDP_CMI_CONFIG: /etc/idp/cmi.yaml   # embedding, knowledge.conversion (e2e.sh writes it: idp-cmi's recommended settings for Qwen3-Embedding-0.6B, ADR-0001 D37)
+  IDP_CMI_TEMP_DIR: /var/cache/idp-cmi   # originals are verified through a file here: the root is read-only (idp-cmi deploy/compose.yaml)
+  GOMEMLIMIT: 1300MiB
+
 networks:
   edge:                         # the only network with published ports: a subnet of its own, so that no address the default pools hand out elsewhere
     ipam: {config: [{subnet: 10.253.80.0/24}]}   # (or a rule Docker leaked for one: 2026-12-15, raw PREROUTING dropped 192.168.80.4) can collide with it
@@ -44,9 +55,9 @@ networks:
   bridgedb: {internal: true}    # the bridge's database: PostgreSQL and the bridge
   browsernet: {internal: true}  # idp-browser's renderer, its egress proxy and idp-web: the renderer has no other way out than the proxy
   embednet: {internal: true}    # idp-embedding and idp-cmi, nothing else: the embedding service is reached by the CMI only and reaches nothing
-  ingestnet:                    # KB3: the CMI (its file endpoint, on 10.253.77.2 only), the ingest sandbox, the system gateway and the registry; nothing else
+  ingestnet:                    # KB3: the CMI's worker (its file endpoint, on 10.253.77.3 only), the ingest sandbox, the system gateway and the registry; nothing else
     internal: true
-    ipam: {config: [{subnet: 10.253.77.0/24, ip_range: 10.253.77.128/25}]}   # dynamic addresses from the upper half: the CMI has 10.253.77.2 by hand
+    ipam: {config: [{subnet: 10.253.77.0/24, ip_range: 10.253.77.128/25}]}   # dynamic addresses from the upper half: the CMI's worker has 10.253.77.3 by hand
   thirdparty: {}                # the bridge and the third party (TEST ONLY: a container; production reaches public https addresses)
 
 volumes:
@@ -118,45 +129,52 @@ services:
     environment:
       IDP_MIGRATION_DATABASE_URL: postgres://postgres:${IDP_PG_OWNER_PASSWORD}@postgres:5432/idp_cmi?sslmode=disable
       IDP_APP_DB_PASSWORD: ${IDP_CMI_DB_PASSWORD:?run deploy/compose/e2e.sh}
+  # idp-cmi runs in two of its forms (idp-cmi D97): `cmi` is the API alone, `cmi-worker` the background work alone (projection and backfill, conversions with the ingest sandbox's file endpoint, zip
+  # imports, connectors, the purge of erasures, expiry). What one of them queues is in the database; they share nothing else but the originals' store. Both log a line "run form" at start (PATH P2f reads it).
   cmi:
     <<: *hardened
     image: ${IDP_CMI_IMAGE:-idp-cmi:dev}
-    command: [serve]
-    networks:
-      edge: {}
-      upstream: {}
-      data: {}
-      embednet: {}
-      ingestnet: {ipv4_address: 10.253.77.2}   # the file endpoint for the ingest sandbox listens on this address only (IDP_CMI_INGEST_LISTEN)
-    ports: ['127.0.0.1:8550:8550', '127.0.0.1:19564:9564']   # 9564: Prometheus metrics (P1 reads the embedding counters there)
+    command: [api]
+    networks: [edge, upstream, data, embednet]   # not ingestnet: the file endpoint and the system gateway are the worker's
+    ports: ['127.0.0.1:8550:8550', '127.0.0.1:19564:9564']   # 9564: Prometheus metrics (P1 reads the state of the query endpoint there)
     environment:
-      <<: *oidc
-      IDP_METRICS_LISTEN: 0.0.0.0:9564
-      IDP_DATABASE_URL: postgres://idp_cmi_svc:${IDP_CMI_DB_PASSWORD}@postgres:5432/idp_cmi?sslmode=disable
+      <<: [*oidc, *cmi-common]
       IDP_CMI_LISTEN: 0.0.0.0:8550
       IDP_CMI_ISSUER: https://127.0.0.1:7443/realms/idp
       IDP_CMI_JWKS_URL: http://keycloak:7080/realms/idp/protocol/openid-connect/certs
       IDP_CMI_ALLOW_INSECURE_JWKS: 'true'   # DEV: Keycloak over plain http on the compose network; production serves the keys over https (idp-cmi D42)
       IDP_CMI_AUDIENCE: idp-cmi
-      IDP_CMI_ORIGINALS_ENDPOINT: http://knowledge-s3:9000
-      IDP_CMI_ORIGINALS_BUCKET: knowledge-originals
-      IDP_CMI_ORIGINALS_ACCESS_KEY_FILE: /etc/idp/kb-s3.access
-      IDP_CMI_ORIGINALS_SECRET_KEY_FILE: /etc/idp/kb-s3.secret
-      IDP_CMI_CONFIG: /etc/idp/cmi.yaml   # the embedding section (e2e.sh writes it: idp-cmi's recommended settings for Qwen3-Embedding-0.6B, ADR-0001 D37)
-      IDP_CMI_INGEST_LISTEN: 10.253.77.2:8551   # KB3 (idp-cmi D62): the internal file endpoint of the conversion; never the API's address
+      IDP_CMI_IMPORT_UPLOAD_BYTES: '268435456'   # KB5 (idp-cmi D81): the zip archives being received at once (one tenant may hold half); idp-cmi's default, written out
+    tmpfs: ['/var/cache/idp-cmi:size=512m,mode=1777']
+    mem_limit: 1536m
+    volumes: ['../../.local/platform/kb-s3.access:/etc/idp/kb-s3.access:ro', '../../.local/platform/kb-s3.secret:/etc/idp/kb-s3.secret:ro',
+              '../../.local/platform/cmi.yaml:/etc/idp/cmi.yaml:ro', '../../.local/platform/embedding.key:/etc/idp/embedding.key:ro']
+    depends_on:   # not on `embedding`: the CMI answers without it (lexical) and embeds what is pending when it returns (D58)
+      knowledge-s3: {condition: service_started}
+
+  cmi-worker:
+    <<: *hardened
+    image: ${IDP_CMI_IMAGE:-idp-cmi:dev}
+    command: [worker]
+    networks:   # data: PostgreSQL and the originals; embednet: the documents' embedding instance; edge: Keycloak's token endpoint, the connectors' sources and the published port; ingestnet: the system gateway and the ingest sandbox
+      edge: {}
+      data: {}
+      embednet: {}
+      ingestnet: {ipv4_address: 10.253.77.3}   # the file endpoint for the ingest sandbox listens on this address only (IDP_CMI_INGEST_LISTEN); 10.253.77.2 was the CMI's when it was one service
+    ports: ['127.0.0.1:19565:9564']   # its only other listener: /metrics, /healthz and /readyz (it does not start without it)
+    environment:
+      <<: *cmi-common
+      IDP_CMI_INGEST_LISTEN: 10.253.77.3:8551   # KB3 (idp-cmi D62): the internal file endpoint of the conversion
       IDP_CMI_INGEST_TICKET_KEY_FILE: /run/ingest-key/ticket.key
-      IDP_CMI_TEMP_DIR: /var/cache/idp-cmi   # downloads of originals are verified through a file here: the root is read-only (idp-cmi deploy/compose.yaml)
-      # KB5 (idp-cmi D81): the memory of the zip import. The container is 1.5 GiB (mem_limit) and the Go runtime is held to 1300 MiB; the two import budgets are idp-cmi's defaults, written out
-      # (a job takes 2 x its archive + 100 MiB from the first, an archive is at most 128 MiB and one tenant may hold half of the second). The pod limit MUST be raised with them: see RUNBOOK
-      GOMEMLIMIT: 1300MiB
+      # KB5 (idp-cmi D81): the memory of the zip import. The container is 1.5 GiB (mem_limit) and the Go runtime is held to 1300 MiB; the budget is idp-cmi's default, written out
+      # (a job takes 2 x its archive + 100 MiB from it, an archive is at most 128 MiB). The limit MUST be raised with it: see RUNBOOK
       IDP_CMI_IMPORT_MEMORY_BYTES: '536870912'
-      IDP_CMI_IMPORT_UPLOAD_BYTES: '268435456'
     tmpfs: ['/var/cache/idp-cmi:size=512m,mode=1777']
     mem_limit: 1536m   # 1.5 GiB (KB5 imports; idp-cmi deploy/kubernetes/cmi.yaml has the same limit and requests 512Mi)
     volumes: ['../../.local/platform/kb-s3.access:/etc/idp/kb-s3.access:ro', '../../.local/platform/kb-s3.secret:/etc/idp/kb-s3.secret:ro',
               '../../.local/platform/cmi.yaml:/etc/idp/cmi.yaml:ro', '../../.local/platform/embedding.key:/etc/idp/embedding.key:ro',
               'ingestkey:/run/ingest-key:ro', '../../.local/platform/cmi-ingest.secret:/etc/idp/cmi-ingest.secret:ro']
-    depends_on:   # not on `embedding`: the CMI answers without it (lexical) and embeds what is pending when it returns (D58)
+    depends_on:
       knowledge-s3: {condition: service_started}
       ingest-key-init: {condition: service_completed_successfully}
 
@@ -376,7 +394,7 @@ services:
       IDP_SANDBOX_PYTHON_IMAGE: ${IDP_SANDBOX_PYTHON_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim}
       IDP_SANDBOX_SHELL_IMAGE: ${IDP_SANDBOX_SHELL_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__alpine__3.22}
       IDP_SANDBOX_OFFICE_IMAGE: ${IDP_SANDBOX_OFFICE_IMAGE:-idp-sandbox-office:dev}
-      IDP_SANDBOX_FILES_URL: http://cmi:8551   # idp-cmi's internal file endpoint: the same string as `endpointUrl` in the CMI's knowledge.conversion
+      IDP_SANDBOX_FILES_URL: http://cmi-worker:8551   # idp-cmi's internal file endpoint, which its worker serves: the same string as `endpointUrl` in the CMI's knowledge.conversion
       IDP_SANDBOX_TRANSFER_MB: '50'
       IDP_SANDBOX_WORKSPACE_MB: '160'
       IDP_SANDBOX_TIMEOUT_S: '300'

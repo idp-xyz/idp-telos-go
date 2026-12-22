@@ -1,7 +1,7 @@
 # PATH P1 (platform plan knowledge-base-plan.md, KB2: the platform enables embeddings and semantic retrieval; idp-cmi ADR-0001 D11, D26, D37, D38, D58), shared by deploy/compose/e2e.sh and
 # tests/kind/full.sh, which `source` it after PATH P0. Everything goes through CMI's HTTP API with real tokens (alice cmi-admin, carol cmi-reader); the stored vectors are looked at in the database.
 # What the caller supplies: CMI, ALICE, CAROL, `call EXPECTED METHOD URL TOKEN [BODY]` and `field`, and the adapters p1_embedding_stop and p1_embedding_start (the service stopped; started and
-# answering /health), p1_sql SQL (psql on the CMI's database, tuples only), p1_metrics (the CMI's Prometheus text) and p1_query_stop / p1_query_start (the second embedding instance, idp-cmi D59). Random suffix per run; the words searched for are made of it.
+# answering /health), p1_sql SQL (psql on the CMI's database, tuples only), p1_metrics (the CMI's Prometheus text; where the CMI is two processes, of the one P1_FORM names: api has the query endpoint's state and the query role, both have the documents role) and p1_query_stop / p1_query_start (the second embedding instance, idp-cmi D59). Random suffix per run; the words searched for are made of it.
 # EMBED (lib_acceptance.sh): with the double only (a) runs in full; (b) to (e) need semantic similarity and print NOT_RUN. The embedding service is up for every earlier path. Here it is stopped, documents are uploaded and resolved (lexically, nothing marked permanent), then it returns and backfill embeds them.
 set -u
 P1_ON_FAIL=
@@ -96,8 +96,8 @@ p1_up() { call 201 POST "$CMI/api/v1/knowledge/documents" "$ALICE" '{"source":"'
 # (a) the service stopped: documents are uploaded and resolved lexically (the paraphrase finds nothing), and no chunk is marked permanent
 # the query endpoint (idp-cmi D59) has passed its probe against the documents endpoint: queries use it
 P1_T0=$(date +%s)
-for _ in $(seq 1 400); do [[ "$(p1_metric idp_cmi_query_endpoint_state state=ok)" -ge 1 ]] && break; sleep 3; done   # up to 20 minutes: the first probe needs one answer of the documents endpoint, which is busy embedding what the earlier paths left (4 CPUs)
-[[ "$(p1_metric idp_cmi_query_endpoint_state state=ok)" -ge 1 ]] || p1_bad "(a): the query endpoint's state is not ok in 20 minutes"
+for _ in $(seq 1 400); do [[ "$(P1_FORM=api p1_metric idp_cmi_query_endpoint_state state=ok)" -ge 1 ]] && break; sleep 3; done   # up to 20 minutes: the first probe needs one answer of the documents endpoint, which is busy embedding what the earlier paths left (4 CPUs)
+[[ "$(P1_FORM=api p1_metric idp_cmi_query_endpoint_state state=ok)" -ge 1 ]] || p1_bad "(a): the query endpoint's state is not ok in 20 minutes"
 P1_PROBE_WAIT=$(( $(date +%s) - P1_T0 )); echo "P1: the query endpoint was ok after $P1_PROBE_WAIT s" >&2
 FAILED0="$(p1_metric idp_cmi_embed_failures_total kind=unavailable role=documents)"; LS0="$(p1_metric_max idp_cmi_embedding_last_success_timestamp_seconds role=documents)"
 p1_embedding_stop
@@ -153,18 +153,18 @@ echo "PASS: PATH P1d — a document uploaded while the service is up is found by
 
 # (e) the query instance stopped: a resolve still answers (from words alone), the failure is counted under role query, and with the instance back the paraphrase is semantic again (D59)
 P1_DIAG_STEP=e; P1_DIAG_DOCS="$DOC_A"; P1_DIAG_PARA="$P1_PARA"
-QF0="$(p1_metric idp_cmi_embed_failures_total kind=unavailable role=query)"
+QF0="$(P1_FORM=api p1_metric idp_cmi_embed_failures_total kind=unavailable role=query)"
 p1_query_stop
 M_E="$(p1_match "$W_RET" "$W_RET fourteen days unwanted purchase")"
 [[ "$M_E" == lexical ]] || p1_bad "(e): with the query instance stopped the shared-word query is '$M_E', want lexical (an answer from words alone)"
 M_E2="$(p1_match "$W_RET" "$P1_PARA")"
 [[ "$M_E2" == none ]] || p1_bad "(e): with the query instance stopped the paraphrase found the document ($M_E2)"
-QF1="$(p1_metric idp_cmi_embed_failures_total kind=unavailable role=query)"
+QF1="$(P1_FORM=api p1_metric idp_cmi_embed_failures_total kind=unavailable role=query)"
 [[ "$QF1" -gt "$QF0" ]] || p1_bad "(e): idp_cmi_embed_failures_total{kind=unavailable,role=query} did not grow ($QF0 -> $QF1)"
 p1_query_start
 p1_wait "(e) the paraphrase after the query instance returned" semantic "$W_RET" "$P1_PARA" 120
 P1_E_WAIT=$P1_WAITED
-[[ "$(p1_metric idp_cmi_query_endpoint_state state=ok)" -ge 1 ]] || p1_bad "(e): the query endpoint's state is not ok after the instance returned"
+[[ "$(P1_FORM=api p1_metric idp_cmi_query_endpoint_state state=ok)" -ge 1 ]] || p1_bad "(e): the query endpoint's state is not ok after the instance returned"
 P1_ON_FAIL=
 echo "PASS: PATH P1e — the query instance stopped: a resolve still answers, lexically (the shared-word query is $M_E, the paraphrase finds nothing), idp_cmi_embed_failures_total{kind=unavailable,role=query} grew from $QF0 to $QF1; with it back the paraphrase is semantic again after $P1_E_WAIT s and idp_cmi_query_endpoint_state is ok"
 fi

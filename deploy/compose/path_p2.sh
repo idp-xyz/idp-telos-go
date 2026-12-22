@@ -9,6 +9,8 @@
 #   p2_sandbox_stop / p2_sandbox_start   the ingest sandbox stopped; started and answering
 #   p2_forged_post                       a forged write ticket posted to the file endpoint from where the ingest sandbox stands: prints the HTTP status
 #   p2_reach FROM TARGET                 0 when a TCP connection from FROM (host, workspace, web, eer, ingest-sandbox, cmi, runs) to TARGET (file-endpoint, system-gateway) is made
+#   P2_MORE_REACH                        (optional) an array of further "FROM TARGET yes|no" that p2_reach knows
+#   p2_forms                             (optional, where idp-cmi runs as api and worker) prints what the logs of the two processes say each of them started, or fails
 #   P2_SYSGW_ISOLATED                    1 where the system gateway is unreachable from the member side by the network (kind); compose cannot narrow that and says so
 #   P2_NET_WHAT                          one sentence on how the reach checks were made, for the PASS line
 set -u
@@ -61,7 +63,7 @@ CAROL="$(user_token carol)"; P2_TOK_AT=$(date +%s)
 CAROL_ID="$(python3 -c "import base64,json,sys; t=sys.argv[1].split('.')[1]; print(json.loads(base64.urlsafe_b64decode(t+'='*(-len(t)%4)))['sub'])" "$CAROL")"
 MEDIA_PDF=application/pdf MEDIA_DOCX=application/vnd.openxmlformats-officedocument.wordprocessingml.document
 MEDIA_PPTX=application/vnd.openxmlformats-officedocument.presentationml.presentation MEDIA_XLSX=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-CONV0="$(p1_metric idp_cmi_conversions_total outcome=succeeded)"
+CONV0="$(P1_FORM=worker p1_metric idp_cmi_conversions_total outcome=succeeded)"
 
 # (a) one of each type, uploaded as originals: each ends succeeded, and a word of each is found with the locator of its kind
 python3 -I deploy/compose/kb3_docs.py pdf3 "$P2D/rota.pdf" "$W_PDF1" "$W_PDF2" "$W_PDF3"
@@ -184,10 +186,12 @@ reach() { # reach FROM TARGET yes|no
 reach ingest-sandbox file-endpoint yes
 for m in host workspace web eer; do reach "$m" file-endpoint no; done
 if [[ "${P2_SYSGW_ISOLATED:-0}" == 1 ]]; then reach cmi system-gateway yes; for m in host workspace web eer; do reach "$m" system-gateway no; done; reach runs file-endpoint no; reach runs system-gateway no; fi
+for r in ${P2_MORE_REACH[@]+"${P2_MORE_REACH[@]}"}; do read -r from to yn <<<"$r"; reach "$from" "$to" "$yn"; done
 [[ -z "$P2_NETBAD" ]] || p2_bad "(f): the network is not as the policies say:$P2_NETBAD"
 FORGED="$(p2_forged_post)"
 [[ "$FORGED" == 401 || "$FORGED" == 403 ]] || p2_bad "(f): a forged write ticket posted to the file endpoint was answered HTTP $FORGED"
-echo "PASS: PATH P2f — $P2_NET_WHAT: $P2_NET; a forged write ticket (a well-formed three-part token signed with another key) posted to the file endpoint from the ingest sandbox's side is refused (HTTP $FORGED)"
+P2_FORMS=""; if declare -F p2_forms >/dev/null; then P2_FORMS="$(p2_forms)" || p2_bad "(f): the run forms of idp-cmi are not as they should be (above)"; P2_FORMS="; $P2_FORMS"; fi
+echo "PASS: PATH P2f — $P2_NET_WHAT: $P2_NET; a forged write ticket (a well-formed three-part token signed with another key) posted to the file endpoint from the ingest sandbox's side is refused (HTTP $FORGED)$P2_FORMS"
 
 # (g) the erasure of carol as a subject removes the extracted text, the conversion jobs and the used tickets of her documents (D69), and the originals
 mapfile -t P2_DOCS < "$P2D/docs.txt"
@@ -236,5 +240,5 @@ LOCS1="$(p1_sql "SELECT count(*) FROM knowledge_chunks WHERE document_id IN ($ID
 OBJ1=0; for d in "${P2_DOCS[@]}"; do OBJ1=$(( OBJ1 + $(p0_s3_keys | grep -c "/$d/" || true) )); done
 [[ "$JOBS1$TICK1$TEXT1$LOCS1$OBJ1" == 00000 ]] || p2_bad "(g): after the erasure $JOBS1 jobs, $TICK1 tickets, $TEXT1 chunks with text, $LOCS1 with a locator and $OBJ1 objects are left"
 for w in "$W_PDF2" "$W_DOCC" "$W_PPT2" "$W_XLS" "$W_KEEP" "$W_NEWC"; do [[ "$(p2_loc "$w")" == none ]] || p2_bad "(g): after the erasure '$w' is still found"; done
-CONV1="$(p1_metric idp_cmi_conversions_total outcome=succeeded)"; CONVT="$(p1_metric idp_cmi_conversions_total outcome=truncated)"; CONVF="$(p1_metric idp_cmi_conversions_total outcome=failed code=no_text)"
+CONV1="$(P1_FORM=worker p1_metric idp_cmi_conversions_total outcome=succeeded)"; CONVT="$(P1_FORM=worker p1_metric idp_cmi_conversions_total outcome=truncated)"; CONVF="$(P1_FORM=worker p1_metric idp_cmi_conversions_total outcome=failed code=no_text)"
 echo "PASS: PATH P2g — the erasure of carol ($ER_ID) was approved (after a request that took effect on nothing) in $T_POST s and verified $T_ER s later: of ${#P2_DOCS[@]} documents with $JOBS0 conversion jobs, $TICK0 used tickets, $TEXT0 chunks with text and $OBJ0 objects before, none is left ($JOBS1 jobs, $TICK1 tickets, $TEXT1 chunks with text or index text, $LOCS1 with a locator, $OBJ1 objects) and none of her words is found; of the $EV_TOTAL projection events of the erased objects $P2_RETIRED were retired by the erasure (processed_reason erased; the rest the projection had processed before it; $EV_PRE were queued when the request was made and none was unprocessed when it returned, with $EV_ALL queued for other documents, and none after it was verified) without waiting for the projection, and no vector of an erased object exists; idp_cmi_conversions_total grew by $(( CONV1 - CONV0 )) succeeded, $CONVT truncated, $CONVF failed with no_text"

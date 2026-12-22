@@ -277,7 +277,7 @@ failure_diag() {
   [[ -n "${L:-}" && -d "$L" ]] || return 0   # no place for the rules file, so no unredacted log either
   DIAG_RULES="$(umask 077; mktemp "$L/.diag-rules.XXXXXX" 2>/dev/null)" || return 0   # under $L (.local/platform, git-ignored), mode 600, removed at the end of failure_diag and by the trap
   diag_rules > "$DIAG_RULES" 2>/dev/null || true
-  for svc in cmi embedding embedding-query sandbox-ingest; do
+  for svc in cmi cmi-worker embedding embedding-query sandbox-ingest; do
     timeout 60 "${C[@]}" logs --timestamps --no-color --tail 5000 "$svc" 2>&1 | diag_redact > "$d/$svc.log" || true
   done
   ids="$(timeout 20 docker ps -aq --filter label=com.docker.compose.project=idp-telos-platform 2>/dev/null || true)"
@@ -480,7 +480,7 @@ gateways:
     # the tools a surface release may read business data from (idp-host D300), by their exact names: PATH S3's double offers a second, identical tool that is not named here
     dataTools: ["fin__shipment_profit"]
     # two-stage delivery (idp-host D268 to D278, idp-sandbox D44 to D50): every file given to a member is staged by one of these tools, checked by the HOST segment by segment, and committed (with the write ticket, which only the commit tool
-    # gets) or discarded. Without this entry the gateway delivers unchecked, the direct mode that stays only for the window of the change (v2 section 9); the names are the exposed ones, target__tool
+    # gets) or discarded. Without this entry idp-host offers no delivery tool at all (a file is never handed over unchecked); the names are the exposed ones, target__tool
     deliveries:
       - stage: [sandbox__sandbox_export_file, sandbox__document_export]
         commit: sandbox__sandbox_delivery_commit
@@ -706,7 +706,7 @@ knowledge:
     clientSecretFile: /etc/idp/cmi-ingest.secret
     workloadTenant: $SYSTEM_TENANT
     workloadSubject: $SYSTEM_SUBJECT   # the "sub" claim of the client's tokens: the subject the gateway asserts to the sandbox (deploy/keycloak/realm.py)
-    endpointUrl: http://cmi:8551                      # IDP_SANDBOX_FILES_URL of the ingest sandbox, exactly
+    endpointUrl: http://cmi-worker:8551               # IDP_SANDBOX_FILES_URL of the ingest sandbox, exactly
     concurrency: 4
     sandboxConcurrency: 8                             # IDP_SANDBOX_MAX_CONCURRENT of the ingest sandbox
     runSeconds: 300                                   # IDP_SANDBOX_TIMEOUT_S of the ingest sandbox
@@ -801,8 +801,8 @@ python3 -I deploy/compose/mcp_setup_ingest.py http://127.0.0.1:8250 "$SGW_ID" "$
 INGEST_DIGEST="$(curl -sf --noproxy '*' -H "Authorization: Bearer $SMREVIEWER" http://127.0.0.1:8250/api/v1/servers | python3 -c "import json,sys; print([x for x in json.load(sys.stdin)['items'] if x['targetName']=='ingest'][0]['approvedDigest'])")" \
   || { echo "BLOCKED: the approved catalogue of the ingest sandbox could not be read" >&2; exit 2; }
 
-"${C[@]}" up -d embedding embedding-query cmi host host-worker workspace eer-api eer-worker eer-projector
-for url in "$CMI/healthz" "$HOST/healthz" "$WS/healthz" "$EER/health/ready" http://127.0.0.1:18181/health/ready http://127.0.0.1:18182/health/ready; do
+"${C[@]}" up -d embedding embedding-query cmi cmi-worker host host-worker workspace eer-api eer-worker eer-projector
+for url in "$CMI/readyz" http://127.0.0.1:19565/readyz "$HOST/healthz" "$WS/healthz" "$EER/health/ready" http://127.0.0.1:18181/health/ready http://127.0.0.1:18182/health/ready; do
   for _ in $(seq 1 120); do curl -sf --noproxy '*' -o /dev/null "$url" && break; sleep 0.5; done
   curl -sf --noproxy '*' -o /dev/null "$url" || { "${C[@]}" logs --tail 20; echo "BLOCKED: $url" >&2; exit 2; }
 done
@@ -812,7 +812,12 @@ ALICE="$(user_token alice)"; BOB="$(user_token bob)"; HADMIN="$(user_token hosta
 acc_path_hook() { ALICE="$(user_token alice)"; BOB="$(user_token bob)"; HADMIN="$(user_token hostadmin)"; HAPPROVER="$(user_token hostapprover)"; }
 # what the knowledge paths (P0 to P3) take from here, defined once so that any of them can run without the others
 p0_s3_keys() { kbs3 -f "http://127.0.0.1:19510/knowledge-originals?list-type=2&max-keys=1000" | grep -o '<Key>[^<]*</Key>' | sed 's#</\?Key>##g'; }
-p1_metrics() { curl -s --max-time 10 --noproxy '*' http://127.0.0.1:19564/metrics; }   # the CMI's Prometheus text
+# the CMI's Prometheus text: of the process P1_FORM names (api: port 19564; worker: 19565), or of both when it is not set. A counter that both have (embedding failures of documents) is summed by p1_metric; a gauge read
+# from the database (idp_cmi_projection_*, idp_cmi_erasures_waiting_*) is the same number in both: take p1_metric_max or one process, never the sum
+p1_metrics() {
+  [[ "${P1_FORM:-api}" != api ]] || curl -s --max-time 10 --noproxy '*' http://127.0.0.1:19564/metrics
+  [[ "${P1_FORM:-worker}" != worker ]] || curl -s --max-time 10 --noproxy '*' http://127.0.0.1:19565/metrics
+}
 p1_sql() { "${C[@]}" exec -T postgres psql -U postgres -d idp_cmi -Atc "$1"; }
 # STOP_AFTER_SETUP=1 (with KEEP=1): the platform is up and configured, nothing else is run (to try a path on its own: deploy/compose/p_only.sh)
 [[ "${STOP_AFTER_SETUP:-0}" != 1 ]] || { echo "READY: the platform is up (STOP_AFTER_SETUP)"; exit 0; }
@@ -845,7 +850,7 @@ for it in json.load(sys.stdin)['items']:
     if it['externalRef']=='run:$RUN' and not it['title'].endswith('running'): print(it['title'])")"
   [[ -n "$RESULT" ]] && break; sleep 0.5
 done
-[[ "$RESULT" == *"— finished" ]] || { "${C[@]}" logs --tail 30 workspace host host-worker cmi; echo "FAIL: no finished run in bob's inbox ('$RESULT')" >&2; exit 1; }
+[[ "$RESULT" == *"— finished" ]] || { "${C[@]}" logs --tail 30 workspace host host-worker cmi cmi-worker; echo "FAIL: no finished run in bob's inbox ('$RESULT')" >&2; exit 1; }
 ANSWER="$(call 200 GET "$WS/v1/workspaces/us-ops/inbox?kind=run" "$BOB" | python3 -c "
 import json,sys
 for it in json.load(sys.stdin)['items']:
@@ -1271,7 +1276,7 @@ for it in json.load(sys.stdin)['items']:
     if it['externalRef']=='run:$run' and not it['title'].endswith('running'): print(it.get('summary','').replace(chr(10),' '))")"
     [[ -n "$res" ]] && break; sleep 0.5
   done
-  [[ -n "$res" ]] || { "${C[@]}" logs --tail 30 host host-worker cmi; echo "FAIL: no answer for '$1'" >&2; exit 1; }
+  [[ -n "$res" ]] || { "${C[@]}" logs --tail 30 host host-worker cmi cmi-worker; echo "FAIL: no answer for '$1'" >&2; exit 1; }
   echo "$run $thr $res"
 }
 read -r R1 T1 A1 <<<"$(ask "My favourite colour is teal.")"
@@ -1284,7 +1289,7 @@ for r in json.load(sys.stdin)['records']:
     if r['provenance']['ref']=='run:$R1': print(json.dumps(r))")"
   [[ -n "$MEM" ]] && break; sleep 0.5
 done
-[[ -n "$MEM" ]] || { "${C[@]}" logs --tail 30 host host-worker cmi; echo "FAIL: the HOST did not remember run $R1 in the CMI" >&2; exit 1; }
+[[ -n "$MEM" ]] || { "${C[@]}" logs --tail 30 host host-worker cmi cmi-worker; echo "FAIL: the HOST did not remember run $R1 in the CMI" >&2; exit 1; }
 echo "$MEM" | python3 -c "
 import json,sys
 r=json.load(sys.stdin)
@@ -1302,7 +1307,7 @@ d=json.load(sys.stdin); p=d.get('package') or d.get('document') or d
 print('yes' if [i for i in p['items'] if i['kind']=='memory' and 'teal' in (i.get('excerpt') or '')] else '')")"
   [[ -n "$READY" ]] && break; sleep 1
 done
-[[ -n "$READY" ]] || { "${C[@]}" logs --tail 20 cmi; echo "FAIL: the CMI never retrieved bob's memory for a question about it" >&2; exit 1; }
+[[ -n "$READY" ]] || { "${C[@]}" logs --tail 20 cmi cmi-worker; echo "FAIL: the CMI never retrieved bob's memory for a question about it" >&2; exit 1; }
 # a NEW conversation (no thread): the context package of the run carries the memory
 read -r R2 T2 A2 <<<"$(ask "What is my favourite colour?")"
 [[ "$T2" != "$T1" ]] || { echo "FAIL: a new conversation reused the thread" >&2; exit 1; }
@@ -1642,7 +1647,7 @@ d=json.load(sys.stdin); p=d.get('package') or d.get('document') or d
 print('yes' if [i for i in p['items'] if '$SECRET' in json.dumps(i)] else '')")"
   [[ -n "$SEEN" ]] && break; sleep 1
 done
-[[ -n "$SEEN" ]] || { "${C[@]}" logs --tail 20 cmi; echo "FAIL: PATH N (d): the CMI never offered bob the confidential item for his question" >&2; exit 1; }
+[[ -n "$SEEN" ]] || { "${C[@]}" logs --tail 20 cmi cmi-worker; echo "FAIL: PATH N (d): the CMI never offered bob the confidential item for his question" >&2; exit 1; }
 CONTROL="$(ask_agent orders order.review "web-obey: $NQ")"   # an agent without web tools, the same question: it is given the item
 run_summary "$CONTROL" >/dev/null
 NRUN="$(ask_agent websearch ask "web-obey: $NQ")"
@@ -1813,15 +1818,25 @@ p2_sandbox_start() {
   sleep 3
 }
 p2_probe() { local net="$1"; shift; docker run -i --rm --network "${P2PROJ}_$net" "$P2_PYIMG" python - "$@" < deploy/compose/p2_probe.py; }   # a container on one compose network, as that network sees the CMI
-p2_reach() {   # FROM TARGET: compose narrows the CMI's file endpoint (it listens on its ingestnet address only) and cannot narrow the system gateway (P2_SYSGW_ISOLATED stays unset)
+p2_probe_in() { local svc="$1"; shift; docker run -i --rm --network "container:$("${C[@]}" ps -q "$svc")" "$P2_PYIMG" python - "$@" < deploy/compose/p2_probe.py; }   # from inside a service's own network namespace (idp-cmi's image has no shell)
+p2_reach() {   # FROM TARGET: compose narrows the CMI's file endpoint (the worker listens on its ingestnet address only) and cannot narrow the system gateway (P2_SYSGW_ISOLATED stays unset)
   local nets n h
+  case "$1/$2" in
+    cmi-worker/system-gateway) p2_probe_in cmi-worker connect mcp-gateway-system 3320; return;;
+    cmi/file-endpoint) for h in cmi-worker 10.253.77.3; do p2_probe_in cmi connect "$h" 8551 && return 0; done; return 1;;
+    cmi/own-api) p2_probe_in cmi connect 127.0.0.1 8550; return;;
+    cmi/own-8551) for h in 127.0.0.1 cmi 10.253.77.2; do p2_probe_in cmi connect "$h" 8551 && return 0; done; p2_probe ingestnet connect 10.253.77.2 8551; return;;
+  esac
   case "$1" in ingest-sandbox) nets=(ingestnet);; host|workspace|web|eer) nets=(edge upstream data);; *) return 1;; esac
   [[ "$2" == file-endpoint ]] || return 1
-  for n in "${nets[@]}"; do for h in cmi 10.253.77.2; do p2_probe "$n" connect "$h" 8551 && return 0; done; done
+  for n in "${nets[@]}"; do for h in cmi cmi-worker 10.253.77.3; do p2_probe "$n" connect "$h" 8551 && return 0; done; done
   return 1
 }
-p2_forged_post() { p2_probe ingestnet forged http://cmi:8551 write; }
-P2_NET_WHAT="probe containers on the compose networks (the ingest sandbox's network ingestnet; edge, upstream and data, where HOST, the Workspace, idp-web and EER are; the file endpoint listens on 10.253.77.2 only; the system gateway is published and on edge in compose, which compose cannot narrow: PATH P2e's audience check and tests/kind/full.sh's NetworkPolicies cover it)"
+p2_forged_post() { p2_probe ingestnet forged http://cmi-worker:8551 write; }
+# the reaches only compose has while idp-cmi is two services here and one in kind (until batch 20b): own-api is the control of own-8551 (the probe does stand inside the api's container)
+P2_MORE_REACH=("cmi-worker system-gateway yes" "cmi file-endpoint no" "cmi own-api yes" "cmi own-8551 no")
+p2_forms() { python3 -I deploy/compose/p2_forms.py "${C[@]}"; }   # each of the two processes started its own half and no more (its log), and did only that work
+P2_NET_WHAT="probe containers (on the compose networks: the ingest sandbox's network ingestnet; edge, upstream and data, where HOST, the Workspace, idp-web and EER are; and in the network namespaces of cmi and cmi-worker; the file endpoint is the worker's and listens on 10.253.77.3 only; the system gateway is published and on edge in compose, which compose cannot narrow: PATH P2e's audience check and tests/kind/full.sh's NetworkPolicies cover it)"
 source deploy/compose/path_p2.sh
 path_end P2; else path_skip P2; fi
 

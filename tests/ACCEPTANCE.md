@@ -126,7 +126,7 @@ the path fails on one. The path's PASS line is printed by `path_u1.sh` (the mani
 ## CMI memory (KB5)
 
 The zip import holds its archive in memory, so the CMI runs with a 1.5 GiB limit and `GOMEMLIMIT=1300MiB`, and the two import budgets written out (`IDP_CMI_IMPORT_MEMORY_BYTES`, `IDP_CMI_IMPORT_UPLOAD_BYTES`):
-compose has `mem_limit: 1536m` in `platform.yaml`, the kind overlay takes idp-cmi's own manifest (`requests.memory: 512Mi`, `limits.memory: 1.5Gi`), and `tools/k8s_check.py --full` fails if the rendered overlay has a lower limit or
+compose runs the CMI as two services (`cmi`: the API, which receives the archives; `cmi-worker`: the background work, which expands them; idp-cmi D97), both with `mem_limit: 1536m` in `platform.yaml`, the kind overlay takes idp-cmi's own manifest (`requests.memory: 512Mi`, `limits.memory: 1.5Gi`), and `tools/k8s_check.py --full` fails if the rendered overlay has a lower limit or
 no `GOMEMLIMIT`. The kind node numbers above (3.50 GiB `docker stats`, 6.29 GiB `memory.peak`) were measured before this: a limit is not a request, so the scheduler still places the pod by 512Mi and the node needs up to
 1 GiB more headroom only while an archive is imported (PATH P5 imports archives of a few hundred small entries, which do not come near it).
 

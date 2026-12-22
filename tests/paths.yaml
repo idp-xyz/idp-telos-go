@@ -255,10 +255,10 @@ paths:
     t3: true
     kind: true
     kindBudgetSeconds: 540
-    budgetSeconds: 150
+    budgetSeconds: 180
     realBudgetSeconds: 1800
     script: deploy/compose/path_p2.sh
-    files: [deploy/compose/kb3_docs.py, deploy/compose/ingest_check.py, deploy/compose/p2_probe.py, deploy/compose/mcp_setup_ingest.py]
+    files: [deploy/compose/kb3_docs.py, deploy/compose/ingest_check.py, deploy/compose/p2_probe.py, deploy/compose/p2_forms.py, deploy/compose/mcp_setup_ingest.py]
     notes: no similarity is asked, but its end waits for the projection queue to drain, which on the real image is the CPU embedding of every chunk it made (17 minutes on the shared machine)
   - id: P3
     pass: [P3a, P3b, P3c, P3d, P3e, P3f, P3g]

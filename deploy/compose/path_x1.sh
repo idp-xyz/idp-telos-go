@@ -36,7 +36,7 @@ json.dump({
   'psql': C + ['exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d'], 'dbs': {'host': 'idp_host', 'cmi': 'idp_cmi', 'workspace': 'idp_workspace', 'mcp': 'idp_mcp'},
   'kc': '${ISSUER%/realms/idp}', 'kc_ca': '$L/tls/ca.crt', 'kc_admin': '$KC_ADMIN_X', 'cli_secret': '$(secret_of e2e-cli)', 'frank_password': '$(secret_of frank)',
   'tool': 'tools/erase_subject.py',
-  'logs': C + ['logs', '--no-log-prefix', 'host', 'host-worker', 'workspace', 'cmi', 'mcp-gateway', 'mcp-registry'],
+  'logs': C + ['logs', '--no-log-prefix', 'host', 'host-worker', 'workspace', 'cmi', 'cmi-worker', 'mcp-gateway', 'mcp-registry'],
 }, open(sys.argv[1], 'w'))
 PY
 )
