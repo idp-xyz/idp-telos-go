@@ -1132,6 +1132,42 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（第七批：界面结果处理器，2026-12-22）
+
+idp-host（D297–D311，契约 `idp.telos.host` 1.18.0 → 1.19.0，只增不改；没有数据库迁移）。设计 `docs/adr/host-surface-handler-design.md`（本地，不入库）。
+
+**变了什么：** 结构化输出的 Agent 可以交出一个 A2UI 组件图，HOST 在模型之外、带成员的委托凭证调只读的数据工具取业务数据，绑定后发一条 `ACTIVITY_SNAPSHOT`（`activityType: a2ui-surface`，`messageId: eii_<32 位十六进制>`，`replace: true`；不发通用的活动快照）。业务数据不进任何模型请求、线程消息、记忆或日志；线程里存的是模型写的组件图（`kind: activity`，id `act_<runId>`）。Workspace 还不渲染它（下一批）。绑定用的是 idp-eii 的逐字节副本（idp-host `third_party/idp-eii`），BOM 里 idp-host 一项的 `vendored.idp-eii` 记它的提交号（镜像的 SBOM 说不出）。
+
+**发布件：** `output.surface {catalog, spec, currency, sources: {shipment_profit: {tool}}, session}`。此时 `schema`、`activityType` 不写，`delivery: activity`，`tools.gateway` 必写、`tools.allow` 为空，`maxBytes` 至多 65 536、`maxDepth` 至多 32；本版目录只有 `https://idp.xyz/eii/catalogs/profit-lab/v2`、Spec 只有 `profit-lab`。`session` 是筛选条件，不是授权：发布件的所有成员用同一个值，谁能看到什么由上游按调用方断言里的成员身份决定。
+
+**新配置 `gateways[].dataTools`：** 可以当数据工具的工具名，逐个写全名（`target__tool`，不收模式），缺省为空（没有点名的工具不能当数据工具）。点名之外，数据工具还要同时满足，任何一条不满足运行就以 `surface.source_unusable` 失败、不调模型：
+- 网关清单里恰好一个同名工具；
+- `annotations.readOnlyHint: true`，并且**显式写出** `openWorldHint: false`（MCP 里缺省是 true）；这两项是上游自己的话，随批准的目录钉住，审核时要看；
+- 不是外部工具（`io.idp.telos/external` 标记、`externalTools`），不匹配 `confirmTools`，发布件对它不要求确认；
+- 不是保留名，不是交付服务的暂存、提交、丢弃工具；`inputSchema` 里没有任何 `idp-` 开头的 `format`；
+- 有 `outputSchema`，并且在 HOST 的受限解释器上编译得过。
+
+上游工具的约定：参数就是 Spec 的参数（`profit-lab`：`target`、`limit`、`order`、`lossOnly`、`jobId`、`legalEntity`），结果只取 `structuredContent`，按它自己的 `outputSchema` 校验，`content` 里的文字不用；响应至多 1 MiB，单次 10 秒，整段绑定 30 秒。
+
+**升级顺序：**
+1. 先滚 HOST（API 与 worker）。没有 `surface` 的发布件行为与摘要不变。
+2. 在网关登记数据工具的上游（要转发成员身份就用 `identity: forward`），发现、四眼批准、把工具授给 HOST 代成员带的角色。
+3. HOST 配置 `gateways[].dataTools`，滚动重启。
+4. 再发布带 `surface` 的发布件。
+
+**新的失败代码与事件：**
+- `surface.source_unusable`：运行开始时数据工具不合格。查操作日志 `a data source of a surface cannot be used` 的 `class`（`not_listed`、`not_in_data_tools`、`not_read_only`、`open_world`、`external`、`needs_confirmation`、`reserved_name`、`delivery_tool`、`file_or_member_text_input`、`no_output_schema`、`output_schema_unusable`）。上游换了目录、等待批准时也会这样。
+- `surface.fetch_failed`：取数或绑定失败（超时、网关拒绝、工具报错、结果不合 Schema、数据里有不显示的字符、快照超过上限）。成员只看到固定的一句；操作日志 `a surface could not be made` 只记源名与固定的类别词，没有上游的文字。凭证本身用不了仍是 `CREDENTIAL_EXPIRED`。
+- `idp.host/surface.bound {sources: [{source, params: {名字: session|model|default}, rows}], ms}`：只有名字与数量。`idp.host/surface.checked {catalog, spec, sources}`：评测运行只检查组件图，不取数。
+- `idp.host/output.invalid` 的 `stage` 新增 `graph`、`bind`，另有可选 `kind`（绑定错误的固定类别）。界面答复由 idp-eii 按生成的 schema 校验，不用 HOST 的通用校验器，`structured.validationBudget` 与它无关（D311）。
+- 调用方给的消息 id 不能再以 `eii_` 开头（与 `act_` 一样保留）。
+
+**数据落在哪里：** 快照事件照常存进 HOST 的 `run_events`（续流要重放），所以**业务数据会存在 HOST 的库里**，寿命与会话相同，受同样的租户隔离，随会话删除与主体擦除清掉；租户管理员读得到，备份里也有。
+
+**已知（ADR D309）：** 绑定失败的运行不留助手消息，同一线程下一轮的模型能看出上一轮成没成；输出护栏只看模型的答复，不看绑定进界面的数据；取数之后、提交之前丢了认领的运行以 `STEP_LIMIT` 结束，不重做。
+
+**回滚：** 没有迁移，可以退回上一版 HOST，但先做两件事：从 HOST 配置里**删掉 `dataTools`**（上一版的配置读取拒绝未知字段，不删起不来）；带 `surface` 的发布件上一版打不开（未知字段），回滚前把这些 agent 停用或指回不带 `surface` 的发布件。已经存下的快照事件与线程消息不用处理。上一版对带 `surface` 的草稿定义如何表现没有验证过。
+
 ## 升级须知（第六批：CMI 的后台角色只留用到的权限，2026-12-22）
 
 idp-cmi（D96，迁移 0026，契约不变，仍是 `idp.telos.cmi` 1.9.0）。设计 `docs/adr/cmi-background-roles-design.md`（本地，不入库）。
