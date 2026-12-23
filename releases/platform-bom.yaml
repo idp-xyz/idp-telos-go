@@ -20,7 +20,7 @@ components:
     id: sha256:48847f18c36c6f7fa0be87e38cf8dd19e4659d50d44be161740406278f3f9311
 - name: idp-host
   repository: idp-xyz/idp-host
-  commit: 5ef237b42fdda1b7b6e1f049fb814cb09ee19b09
+  commit: 66465682f9042246995a75ca04192f565c94ee54
   clean: true
   vendored:
     idp-eii: 4896d8bbeb0740c3a549948af1d0f01ce0eaa19c
@@ -29,7 +29,7 @@ components:
     version: 1.23.0
   image:
     reference: idp-host:dev
-    id: sha256:18e98eb911671f07852908fea08ec67e5769aa224fd77a140033d1dab592310d
+    id: sha256:9e7d8bbb44fa79ae78119b6b8eb4ad8e5652282fa7ad2d965ba01b3f848b981c
 - name: idp-eer
   repository: idp-xyz/idp-eer
   commit: e4188b523bda8eff2e1a192e7ca74fce19440594
@@ -39,14 +39,14 @@ components:
     id: sha256:7c821e40e2f37557e8a313e83dec75ca0db5cb00900d9d66b3a7c6552e94ee82
 - name: idp-cmi
   repository: idp-xyz/idp-cmi
-  commit: deaa63609901f544825ae02d6ebbb6935100752d
+  commit: 1933bab898e1cc32eb7573641c6729f63a7b98b3
   clean: true
   contract:
     namespace: idp.telos.cmi
     version: 1.9.0
   image:
     reference: idp-cmi:dev
-    id: sha256:079bd7ba3130a839b8be105307bc014e7f37f2e83ea25f4059655f7a385a2cd7
+    id: sha256:bc7b24d2e0f29e98c3fc47bcaf33df49534f919889e1907fc195f92d74396cdd
 - name: idp-workspace
   repository: idp-xyz/idp-workspace
   commit: 023f2ca72ca7fac51a3cc024c6bea0d2c36fc992

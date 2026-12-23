@@ -514,7 +514,7 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 | CMI 配置（`embedding` 一节；compose 由 `e2e.sh` 写，kind 在 `deploy/kubernetes/full/kustomization.yaml` 的 `idp-cmi-config`） | idp-cmi 对 Qwen3-Embedding-0.6B 的推荐值，原样使用：`model: qwen3-embedding-0.6b`，`queryPrefix: "Instruct: Given a user question, retrieve the passages that answer it\nQuery: "`，`floor: 0.40`，`memoryFloor: 0.20`，`lexicalBlend: 0.05`，`timeout: 30s`；`dimensions` 不设（TEI 可能拒绝）；密钥是文件（`apiKeyFile`，compose 里 `.local/platform/embedding.key`，kind 里 Secret `idp-embedding-key` 挂在 `/etc/idp/embedding/api-key`，嵌入服务和 CMI 两个命名空间各一份） | 解析出的条目 `match` 字段；`GET /metrics` 上 `idp_cmi_embedding_requests_total{role,outcome}` | **换了模型、前缀或维度要重算向量**（文档前缀的哈希进 `embedding_model`）；`floor` 对语料敏感，上线前要有自己的标注题（计划第 10 节） |
 | HNSW 索引（D38） | `idp-cmi vector-index 1024`（属主连接，pgvector 在平台的 PostgreSQL 里）：compose 在 CMI 启动前跑一次；kind 是 `kind-vector-index` Job（`deploy/kubernetes/full/setup-jobs.yaml`，带 migrate 标签） | `pg_indexes` 里 `knowledge_chunks` 有 `hnsw` 索引 | 换维度要重建 |
 | NetworkPolicy（kind） | `idp-embedding` 命名空间默认拒绝；只有 `idp-cmi` 的 Pod 能连 8700，可观测命名空间连 9700，嵌入 Pod 出站什么都不连（权重在镜像里，DNS 也不需要）；`idp-cmi` 一侧的 `cmi-embedding` 只放行到嵌入 Pod 的 8700；`catalog/infrastructure.yaml` 有流 `embedding-cmi`，`tools/k8s_check.py --full` 通过（14 个命名空间、27 条流）。compose 里 `embednet` 是 internal 网络，只有 CMI 同在 | `tools/k8s_check.py --full`；M6h 同类的探针 Pod | |
-| 嵌入服务停了（D58、D59） | **不影响解析**：CMI 答词面检索（`match: lexical`），不把任何块标成永久失败（只有嵌入服务拒绝文本本身，400、413、422，才算永久）；服务回来后回填补齐。指标：`idp_cmi_embed_failures_total{kind="unavailable",role}`（整个请求没拿到答案，一次一计）、`idp_cmi_embedding_last_success_timestamp_seconds{role}`（`time() - 它 > 600` 可以告警）、`idp_cmi_query_endpoint_state{state}` | 同上 | 回填间隔 `backfill`（缺省 30 秒）；连接被拒或名字解析不了时库里的 `embed_attempts`、`embed_retry_at` **不变**（只有响应本身失败才记），要看中断看指标或日志 |
+| 嵌入服务停了（D58、D59） | **不影响解析**：CMI 答词面检索（`match: lexical`），不把任何块标成永久失败（只有嵌入服务拒绝文本本身，400、413、422，才算永久）；服务回来后回填补齐。指标：`idp_cmi_embed_failures_total{kind="unavailable",role}`（整个请求没拿到答案，一次一计）、`idp_cmi_embedding_last_success_timestamp_seconds{role}`（它是**每个进程各一个**，一个进程第一次成功之前是 0。**不要按实例告警**：第三十三批起，后台进程不再重嵌写入时已经嵌过的行，一个健康的、没有东西要嵌的后台进程可以一直停在 0。要告警就对各进程取最大值，并且同时要有积压或失败：`time() - max(…{role="documents"}) > 600 and (max(idp_cmi_projection_pending) > 0 or sum(increase(idp_cmi_embed_failures_total{role="documents"}[10m])) > 0)`）、`idp_cmi_query_endpoint_state{state}` | 同上 | 回填间隔 `backfill`（缺省 30 秒）；连接被拒或名字解析不了时库里的 `embed_attempts`、`embed_retry_at` **不变**（只有响应本身失败才记），要看中断看指标或日志 |
 | 平台（验收，PATH P1） | compose 与 kind 的验收新增 PATH P1（同一份 `deploy/compose/path_p1.sh`）：**P1a** 查询实例在、文档实例停：上传的两篇文档词面可答、不共享任何词的改述找不到、`unavailable`（`role=documents`）计数增长、没有块被标成永久；**P1b** 文档实例回来：回填补齐向量（compose 12 到 28 秒、kind 3 秒），改述现在命中，`match: semantic`；**P1c** 中文问题找到英文文档；**P1d** 服务在线时上传的文档由投影嵌入，改述命中（23 到 28 秒），HNSW 索引存在；**P1e** 查询实例停：解析仍答（词面），`unavailable`（`role=query`）增长，回来之后改述又是 `semantic`、状态 ok。改述与中文问题的得分（0.4452、0.4743，下限 0.40）写在 `path_p1.sh` 的注释里 | CI 的必需列表 `… P0g P1a P1b P1c P1d P1e` | 模型、修订、前缀或下限变了而 P1b、P1c 失败时，先看得分 |
 | 平台（CI 的预算） | kind 一轮（镜像已缓存）约 17.5 分钟，**kind 节点容器的内存峰值 10.5 GiB**（含两个嵌入实例各约 2.4 GiB）；compose 一轮约 11 分钟（镜像已构建）。标准 GitHub 运行器是 4 vCPU、16 GB：内存够，但 CPU 只有这里的五分之一，嵌入与预热会慢得多 | 作业超时（现在 `timeout-minutes: 60`） | 在运行器上第一次跑要看实际时间，必要时给 kind 作业加时限，或把 `IDP_EMBEDDING_THREADS` 与 CPU 限额降到运行器给得起的值（验收的等待上限是 20 分钟） |
 | 评测（idp-cmi 的 `make test-eval`，在平台的嵌入服务上重跑，2026-11-25） | 对着平台镜像（TEI cpu-1.9.4、Qwen3-Embedding-0.6B 在固定修订、`--max-batch-tokens 2048`）重跑 `qwen3-0.6b-instruct`、floor 0.40、blend 0.05：大集（`large`）recall@1 0.750、@3 0.929、@5 0.962、@10 0.987、MRR 0.864、nDCG@10 0.894、无答案 7/10；留出集（`heldout`）0.794、0.904、0.921、0.924、0.847、0.866、20/30；**与 idp-cmi 仓库里已提交的结果文件逐字段相同**（42 与 44 个字段，只有配置名的写法不同：`f0.4` 对 `f0.40`），所以平台的 TEI 版本、批次大小与权重没有改变排名 | 重跑的办法：`IDP_EVAL_EMBEDDING_URL=…/v1 IDP_EVAL_EMBEDDING_MODEL=qwen3-embedding-0.6b IDP_EVAL_EMBEDDING_KEY=… IDP_EVAL_EMBEDDING_NAME=qwen3-0.6b-instruct IDP_EVAL_QUERY_PREFIX='Instruct: …\nQuery: ' IDP_EVAL_VARIANTS='0.40:0.05' make test-eval` | 换模型、修订、TEI 版本或前缀后重跑，与仓库里的结果比较 |
@@ -1144,6 +1144,30 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 **残留（ADR D236–D266）：** 调用方（frontend）工具的参数宿主不判；终态运行的刷新令牌没有吊销（只清库里的密封列，不通知网关）；其他工具（不是成员文字、不交付文件的）的参数与结果原样写入，是否也要遮蔽等决定人回答；升级前已写入的被拒文字仍留在 `run_events`，不回溯清理；去掉不显示的字符会损伤交付文字里合法的 ZWJ/ZWNJ 与表情的 U+FE0F。
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
+
+## 升级须知（第三十三、三十四批：后台不再重复嵌入；事实提取有自己的指标，2026-12-23）
+
+idp-cmi（D102）、idp-host（D346）。都没有迁移、没有改清单、契约不变，两个组件之间没有先后要求。
+
+### idp-cmi
+
+- **后台的投影不再把已经有向量的行再嵌一次。** 以前每条新写入的记忆在写入时嵌一次、后台再嵌一次；带向量插入的文档块也一样。现在后台只嵌没有向量的行和向量是别的模型的行。
+  - **省掉的是**：新写入的记忆；以及**带着明确的、在上限之内的敏感级别**送来的文档的块。上传时不写敏感级别的文档、从原件转换出来的块，写入时本来就没有向量，仍由后台嵌——这部分没有变化。
+  - **仍会嵌两次的少数**：后台恰好在一条记忆"已提交、向量还没写上"的那一会儿（通常几百毫秒，至多 3 秒）认领了它。
+- **告警要改一处（见"嵌入服务停了"那一行）**：`idp_cmi_embedding_last_success_timestamp_seconds` 是每个进程各一个。以前每次记忆写入都会让后台进程在下一轮刷新它；现在一个健康的、没有东西要嵌的后台进程可以一直停在 0。**按实例对它告警会一直响**——对各进程取最大值，并且要同时有积压或失败。idp-cmi 随附的规则没有用这个指标。
+- 日志里的"projected events"不再意味着发生了嵌入调用（它数的是处理完的事件）。积压的指标只在一轮投影比间隔还长时才降得更快。
+- **文档块的后台嵌入在写向量时也核对当前的敏感级别上限**（记忆的那一半第三十批已经做了）：上限在一次嵌入期间被调低，那次的向量和失败记录都不再写回去。后台没法把策略行锁住再写，所以恰好在那一批写入期间提交的策略变更仍可能漏过（到下一次改策略时清掉）。
+- **接口进程与后台进程的嵌入配置要一致。** 以前不一致时，后台会用它自己的向量把写入时的覆盖掉；现在保留写入时的。不在模型标识里的配置有 `maxMemoryTokens`、`dimensions`、`baseUrl`——要让两边换向量，改模型标识（回填会把别的模型的行重嵌）。
+
+### idp-host
+
+- **三个新指标**，现有的指标一个都没变：
+  - `idp_host_extraction_calls_total{outcome}`：`answered`（提供方答了；答案之后怎样看 `idp_host_memory_writes_total`）、`error`（调用失败，含超时）。
+  - `idp_host_extraction_tokens_total{kind}`：`prompt`、`completion`、`reasoning`。**`reasoning` 是 `completion` 的一部分，三者不要相加。**
+  - `idp_host_extraction_seconds`：那一次模型调用的耗时。
+- 以前事实提取不在任何模型指标里（`idp_host_model_*` 只数运行的步骤和问题改写），它花了多少看不出来。
+- 两处会让数字偏低：失败或被期限切断的调用不报 token；调用开始之前期限就已经用完的（比如 CMI 不通，前面的步骤把 30 秒用光了）不计入。
+- **没有变的**：事实提取的 token **仍不计入租户的每日预算**（运行的步骤和问题改写计入）。要不要计入由负责人定——计入的话，开了事实提取的租户会更早碰到每日上限。这三个指标就是为这个决定准备的数字。
 
 ## 升级须知（第三十、三十一、三十二批：收工清单里剩下的几处，2026-12-23）
 
