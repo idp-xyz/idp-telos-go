@@ -1,0 +1,348 @@
+openapi: 3.1.0
+info:
+  title: IDP HOST API
+  version: 1.0.0
+  description: |
+    Agent Hosting & Coordination (docs/adr/ADR-0001-host-design.md). Three surfaces on one listener:
+    the administrative API (`/api/v1`, roles host-admin / host-approver) for agents and releases, the
+    user API (`/v1`, role host-user) for sessions, threads, runs and confirmations, and the AG-UI
+    endpoint (`/ag-ui`) that runs an agent and streams AG-UI events. Every request carries an OAuth
+    bearer token; objects are isolated per tenant by the database's row-level security.
+    internal/api/openapi_test.go keeps the paths in step with the router.
+servers:
+  - url: http://127.0.0.1:8450
+security:
+  - bearerAuth: []
+paths:
+  /healthz:
+    get: {summary: Liveness, security: [], responses: {'200': {description: alive}}}
+  /readyz:
+    get: {summary: Readiness (database reachable), security: [], responses: {'200': {description: ready}, '503': {description: not ready}}}
+  /version:
+    get: {summary: Service and version, security: [], responses: {'200': {description: version}}}
+  /api/v1/providers:
+    get:
+      summary: Configured model providers
+      responses: {'200': {description: provider names, content: {application/json: {schema: {type: object, properties: {providers: {type: array, items: {type: string}}}}}}}}
+  /api/v1/agents:
+    post:
+      summary: Create an agent with its draft definition
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NewAgent'}}}}
+      responses: {'201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Agent'}}}}, '409': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
+    get:
+      summary: List the tenant's agents
+      responses: {'200': {description: agents, content: {application/json: {schema: {type: object, properties: {agents: {type: array, items: {$ref: '#/components/schemas/Agent'}}}}}}}}
+  /api/v1/agents/{ref}:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    get:
+      summary: Get an agent
+      responses: {'200': {description: agent, content: {application/json: {schema: {$ref: '#/components/schemas/Agent'}}}}, '404': {$ref: '#/components/responses/Problem'}}
+    patch:
+      summary: Update the display name and/or the draft definition
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {displayName: {type: string}, definition: {$ref: '#/components/schemas/Definition'}}}}}}
+      responses: {'200': {description: agent, content: {application/json: {schema: {$ref: '#/components/schemas/Agent'}}}}, '404': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/agents/{ref}/releases:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    post:
+      summary: Compile the draft definition into a candidate release
+      responses: {'201': {description: candidate, content: {application/json: {schema: {$ref: '#/components/schemas/Release'}}}}, '422': {$ref: '#/components/responses/Problem'}}
+    get:
+      summary: List releases, newest first
+      responses: {'200': {description: releases, content: {application/json: {schema: {type: object, properties: {releases: {type: array, items: {$ref: '#/components/schemas/Release'}}}}}}}}
+  /api/v1/agents/{ref}/set-current:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    post:
+      summary: Point the agent at an approved release (rollback / roll-forward)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [releaseId], properties: {releaseId: {type: string}}}}}}
+      responses: {'200': {description: agent, content: {application/json: {schema: {$ref: '#/components/schemas/Agent'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+  /api/v1/releases/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      summary: Get a release
+      responses: {'200': {description: release, content: {application/json: {schema: {$ref: '#/components/schemas/Release'}}}}, '404': {$ref: '#/components/responses/Problem'}}
+  /api/v1/releases/{id}/envelope:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      summary: The sealed envelope (document + digest) of an approved release
+      responses: {'200': {description: envelope (idp.telos.host Envelope)}, '404': {$ref: '#/components/responses/Problem'}}
+  /api/v1/releases/{id}/approve:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: Approve a candidate (four eyes - never its creator) and make it current
+      responses: {'200': {description: approved, content: {application/json: {schema: {$ref: '#/components/schemas/Release'}}}}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
+  /api/v1/releases/{id}/evaluate:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: Run the release's evaluation set (ADR-0001 D26) as runs of the candidate release, owned by the caller; a required release cannot be approved before its latest evaluation PASSED
+      responses: {'202': {description: evaluation started, content: {application/json: {schema: {$ref: '#/components/schemas/Evaluation'}}}}, '404': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
+  /api/v1/releases/{id}/evaluations:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      summary: The release's evaluations, newest first
+      responses: {'200': {description: evaluations, content: {application/json: {schema: {type: object, properties: {evaluations: {type: array, items: {$ref: '#/components/schemas/Evaluation'}}}}}}}}
+  /api/v1/evaluations/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      summary: One evaluation with its per-case verdicts
+      responses: {'200': {description: evaluation, content: {application/json: {schema: {$ref: '#/components/schemas/Evaluation'}}}}, '404': {$ref: '#/components/responses/Problem'}}
+  /api/v1/releases/{id}/reject:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: Reject a candidate
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {reason: {type: string}}}}}}
+      responses: {'200': {description: rejected, content: {application/json: {schema: {$ref: '#/components/schemas/Release'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+  /api/v1/skills:
+    post:
+      summary: Create a skill with its draft definition (instructions, tools, confirmation overrides)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, displayName, definition], properties: {name: {type: string}, displayName: {type: string}, definition: {$ref: '#/components/schemas/SkillDefinition'}}}}}}
+      responses: {'201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Skill'}}}}, '409': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
+    get:
+      summary: List the tenant's skills
+      responses: {'200': {description: skills}}
+  /api/v1/skills/{ref}:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    get: {summary: Get a skill, responses: {'200': {description: skill, content: {application/json: {schema: {$ref: '#/components/schemas/Skill'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
+    patch:
+      summary: Update the display name and/or the draft definition
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {displayName: {type: string}, definition: {$ref: '#/components/schemas/SkillDefinition'}}}}}}
+      responses: {'200': {description: skill}, '404': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/skills/{ref}/releases:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    post: {summary: Compile the draft into a candidate skill release, responses: {'201': {description: candidate}, '422': {$ref: '#/components/responses/Problem'}}}
+    get: {summary: List skill releases, newest first, responses: {'200': {description: releases}}}
+  /api/v1/skills/{ref}/set-current:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    post:
+      summary: Point the skill at an approved release
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [releaseId], properties: {releaseId: {type: string}}}}}}
+      responses: {'200': {description: skill}, '409': {$ref: '#/components/responses/Problem'}}
+  /api/v1/skill-releases/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: Get a skill release, responses: {'200': {description: release}, '404': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/skill-releases/{id}/approve:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post: {summary: Approve a candidate skill release (four eyes) and make it current, responses: {'200': {description: approved}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/skill-releases/{id}/reject:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: Reject a candidate skill release
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {reason: {type: string}}}}}}
+      responses: {'200': {description: rejected}, '409': {$ref: '#/components/responses/Problem'}}
+  /api/v1/policy:
+    get:
+      summary: The tenant's governance policy (defaults when none is stored)
+      responses: {'200': {description: policy, content: {application/json: {schema: {$ref: '#/components/schemas/Policy'}}}}}
+    put:
+      summary: Replace the tenant's governance policy
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Policy'}}}}
+      responses: {'200': {description: policy, content: {application/json: {schema: {$ref: '#/components/schemas/Policy'}}}}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/usage:
+    get:
+      summary: The tenant's consumption against its policy (active runs, without those of evaluations and the sub-agent runs under them; rolling-day runs and tokens)
+      responses: {'200': {description: usage}}
+  /api/v1/audit:
+    get:
+      summary: Administrative audit events (newest first)
+      parameters: [{name: limit, in: query, schema: {type: integer}}]
+      responses: {'200': {description: events}}
+  /api/v1/erasures:
+    post:
+      summary: 'Subject erasure (H6, D104; role host-eraser): idempotent per (tenant, subject) and Idempotency-Key; 201 new (awaiting_approval) or 200 the existing one; 409 for self-erasure'
+      parameters: [{name: Idempotency-Key, in: header, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [subject, reason], properties: {subject: {type: string}, reason: {type: string}}}}}}
+      responses: {'201': {description: erasure, content: {application/json: {schema: {type: object, description: 'urn:idp:telos:host:1.22.0#/$defs/Erasure'}}}}, '200': {description: the existing erasure}, '409': {$ref: '#/components/responses/Problem'}}
+  /api/v1/erasures/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: 'An erasure and its domains (host-eraser; another tenant 404)', responses: {'200': {description: erasure}, '404': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/erasures/{id}/approve:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post: {summary: 'Approve an erasure; a different eraser than the requester (409 otherwise); repeating returns it', responses: {'200': {description: erasure}, '409': {$ref: '#/components/responses/Problem'}}}
+  /v1/sessions:
+    post:
+      summary: Create a session
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [title], properties: {title: {type: string}}}}}}
+      responses: {'201': {description: session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}}
+    get:
+      summary: List the caller's sessions
+      responses: {'200': {description: sessions}}
+  /v1/sessions/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: Get a session, responses: {'200': {description: session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
+  /v1/threads:
+    post:
+      summary: Create a thread (id optional, session optional)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {threadId: {type: string}, sessionId: {type: string}}}}}}
+      responses: {'201': {description: thread, content: {application/json: {schema: {$ref: '#/components/schemas/Thread'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+  /v1/threads/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: Get a thread, responses: {'200': {description: thread, content: {application/json: {schema: {$ref: '#/components/schemas/Thread'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
+    delete: {summary: 'Delete the caller''s own conversation tree (H6, D103): the barrier, then the purge, synchronously; 404 for a thread that is not theirs, not there or in another tenant (one body); a deleted id is a 410 for every later create, replay or resume', responses: {'204': {description: deleted (or already deleted)}, '404': {$ref: '#/components/responses/Problem'}, '503': {description: erasure is not configured on this host}}}
+  /v1/threads/{id}/messages:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: The thread's messages in order (AG-UI messages), responses: {'200': {description: messages}}}
+  /v1/threads/{id}/runs:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: The thread's runs, oldest first, responses: {'200': {description: runs}}}
+  /v1/agents/{ref}/runs:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    post:
+      summary: Queue a run (RunAgentInput); Idempotency-Key makes retries safe
+      parameters: [{name: Idempotency-Key, in: header, required: false, schema: {type: string}, description: defaults to runId}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RunAgentInput'}}}}
+      responses: {'202': {description: queued, content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}, '200': {description: replayed (same key, same content)}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}, '429': {description: 'QUOTA_EXCEEDED: the tenant''s concurrent runs, the part of them one owner may have (ADR-0001 D320), or the tenant''s daily token budget', content: {application/json: {schema: {type: object}}}}, '503': {description: 'UNAVAILABLE: too many runs were being created at this moment; try again (ADR-0001 D321)', content: {application/json: {schema: {type: object}}}}}
+  /v1/runs/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: Get a run, responses: {'200': {description: run, content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
+  /v1/runs/{id}/subruns:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      summary: The sub-agent runs this run delegated to (ADR-0001 D22), oldest first
+      responses: {'200': {description: runs, content: {application/json: {schema: {type: object, properties: {runs: {type: array, items: {$ref: '#/components/schemas/Run'}}}}}}}, '404': {$ref: '#/components/responses/Problem'}}
+  /v1/runs/{id}/tool-calls:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: The run's tool calls (pending confirmations included), responses: {'200': {description: tool calls}}}
+  /v1/runs/{id}/tool-calls/{call}/decide:
+    parameters: [{$ref: '#/components/parameters/id'}, {name: call, in: path, required: true, schema: {type: string}}]
+    post:
+      summary: The owner confirms or rejects a pending tool call; the run resumes when none is pending
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [decision], properties: {decision: {type: string, enum: [confirm, reject]}}}}}}
+      responses: {'200': {description: decided, content: {application/json: {schema: {$ref: '#/components/schemas/ToolCall'}}}}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
+  /v1/runs/{id}/cancel:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post: {summary: Cancel a queued or waiting run at once; ask a running one to stop, responses: {'200': {description: run, content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}}}
+  /v1/runs/{id}/events:
+    parameters: [{$ref: '#/components/parameters/id'}, {name: after, in: query, schema: {type: integer}, description: event id to resume after (also Last-Event-ID)}, {name: limit, in: query, schema: {type: integer}}]
+    get:
+      summary: The run's AG-UI events, as a JSON page or, with Accept text/event-stream, as a resumable stream that ends at RUN_FINISHED / RUN_ERROR
+      responses: {'200': {description: events (JSON or SSE)}, '404': {$ref: '#/components/responses/Problem'}}
+  /v1/runs/{id}/surface/refresh:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: Fetch the data of a finished surface again for the run's owner, with the values the member set (ADR-0001 D313); synchronous, at most 45 seconds; no run and no model call
+      requestBody: {required: true, content: {application/json: {schema: {type: object, description: 'urn:idp:telos:host:1.22.0#/$defs/SurfaceRefreshRequest', additionalProperties: false, properties: {set: {type: object, description: 'data-model path to an integer, boolean or string, or null to take it back; {} keeps what was set before'}}}}}}
+      responses:
+        '200': {description: the refreshed surface, content: {application/json: {schema: {type: object, description: 'urn:idp:telos:host:1.22.0#/$defs/SurfaceView', required: [snapshot, bound, asOf], properties: {snapshot: {type: object}, bound: {type: object}, asOf: {type: string, format: date-time}}}}}}
+        '403': {description: DELEGATION_REFUSED, content: {application/json: {schema: {type: object}}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {description: 'surface.refresh_unavailable, surface.source_unusable or superseded', content: {application/json: {schema: {type: object}}}}
+        '410': {description: GONE (the conversation was deleted while the data was fetched), content: {application/json: {schema: {type: object}}}}
+        '422': {description: surface.set_invalid (nothing was fetched), content: {application/json: {schema: {type: object}}}}
+        '429': {description: 'QUOTA_EXCEEDED, by member: 20 refreshes a minute per replica, 2 surfaces in flight across replicas, 2 refresh requests in progress per replica', content: {application/json: {schema: {type: object}}}}
+        '502': {description: surface.fetch_failed, content: {application/json: {schema: {type: object}}}}
+  /v1/runs/{id}/surface:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      summary: The last refresh of the run's surface, for the run's owner; 404 when it was never refreshed (read the run's events then)
+      responses: {'200': {description: the refreshed surface, content: {application/json: {schema: {type: object, description: 'urn:idp:telos:host:1.22.0#/$defs/SurfaceView'}}}}, '404': {$ref: '#/components/responses/Problem'}}
+  /a2a/agents/{ref}/.well-known/agent-card.json:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    get:
+      summary: The agent's A2A agent card (ADR-0001 D30; A2A 0.3)
+      responses: {'200': {description: agent card}, '404': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
+  /a2a/agents/{ref}:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    post:
+      summary: A2A JSON-RPC endpoint (message/send, message/stream, tasks/get, tasks/cancel); a task is a run, its contextId the thread; message/stream answers text/event-stream of JSON-RPC responses
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [jsonrpc, method], properties: {jsonrpc: {type: string, enum: ['2.0']}, id: {}, method: {type: string}, params: {type: object}}}}}}
+      responses: {'200': {description: JSON-RPC response (result or error)}}
+  /ag-ui/agents/{ref}:
+    parameters: [{$ref: '#/components/parameters/ref'}]
+    post:
+      summary: AG-UI run - RunAgentInput in, AG-UI events out (Server-Sent Events); X-Run-Id names the run
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RunAgentInput'}}}}
+      responses: {'200': {description: event stream, content: {text/event-stream: {}}}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}, '429': {description: 'QUOTA_EXCEEDED: the tenant''s concurrent runs, the part of them one owner may have (ADR-0001 D320), or the tenant''s daily token budget', content: {application/json: {schema: {type: object}}}}, '503': {description: 'UNAVAILABLE: too many runs were being created at this moment; try again (ADR-0001 D321)', content: {application/json: {schema: {type: object}}}}}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    ref: {name: ref, in: path, required: true, schema: {type: string}, description: agent id or name}
+    id: {name: id, in: path, required: true, schema: {type: string}}
+  responses:
+    Problem:
+      description: error
+      content: {application/json: {schema: {type: object, properties: {error: {type: object, properties: {code: {type: string}, message: {type: string}}}}}}}
+  schemas:
+    Definition:
+      description: The editable part of an agent; fixed by a release (contract idp.telos.host Definition).
+      type: object
+      required: [instructions, model, tools, confirmation, limits]
+      properties:
+        instructions: {type: string}
+        model: {type: object, required: [provider, model], properties: {provider: {type: string}, model: {type: string}, temperature: {type: number}, maxOutputTokens: {type: integer}, effort: {type: string, enum: [off, low, medium, high], description: 'thinking effort (ADR-0001 D127, contract 1.16.0): the release alone sets it; beside tools an effort other than off needs every candidate to be able to think in a request that carries tools, which the settings of its provider decide (ADR-0001 D174, D333; otherwise 422 at the compile and the approval, and for a run with frontend tools or toolExecution caller); usage events say effortRequested and effortApplied'}, fallbacks: {type: array, items: {type: object, properties: {provider: {type: string}, model: {type: string}}}}}}
+        tools: {type: object, required: [allow], properties: {gateway: {type: string}, allow: {type: array, items: {type: string}}}}
+        confirmation: {type: object, required: [default], properties: {default: {type: string, enum: [auto, confirm]}, tools: {type: object, additionalProperties: {type: string, enum: [auto, confirm]}}}}
+        limits: {type: object, properties: {maxSteps: {type: integer}, maxToolCallsPerStep: {type: integer}, runTimeoutSeconds: {type: integer}, confirmationTimeoutSeconds: {type: integer}, maxTokensPerRun: {type: integer, description: 0 = the tenant policy's default}, maxSubagentDepth: {type: integer, description: 'how deep delegation may nest below a run of this release (default 1, at most 5; ADR-0001 D22)'}}}
+        skills: {type: array, description: skills by name, optionally pinned to a version (0 = current); embedded when a release is compiled, items: {type: object, required: [name], properties: {name: {type: string}, version: {type: integer}}}}
+        subagents: {type: array, description: 'other agents of the tenant this agent may delegate to, offered to the model as tools agent__<name>; resolved to a release digest when a release is compiled (ADR-0001 D22)', items: {type: object, required: [name, description], properties: {name: {type: string}, version: {type: integer}, description: {type: string}}}}
+        skillMerge: {type: object, description: 'how skills merge into the effective definition (ADR-0001 D24); defaults append / union / strictest', properties: {instructions: {type: string, enum: [append, prepend, placeholder]}, tools: {type: string, enum: [union, ceiling]}, confirmation: {type: string, enum: [strictest, agent]}}}
+        guards: {type: object, description: 'content guards (ADR-0001 D27, D28): input wraps or blocks untrusted tool results and context; output blocks patterns, redacts PII and may consult an external classifier', properties: {input: {type: object, properties: {toolResults: {type: string, enum: [off, wrap, block]}, context: {type: string, enum: [off, wrap, block]}}}, output: {type: object, properties: {patterns: {type: array, items: {type: string}}, redact: {type: array, items: {type: string, enum: [email, phone, card]}}, classifier: {type: string}, onError: {type: string, enum: [allow, block]}, strict: {type: boolean}}}}}
+        context: {type: object, description: 'context from the CMI at run creation (ADR-0001 D32, contract ContextPolicy): cmi = true resolves a sealed ContextPackage for the caller and appends its items to the run context; onError skip (default) records idp.host/context.skipped, fail refuses the run with 502 CONTEXT_UNAVAILABLE; onStale says what a package found stale at a later step means (continue, refresh, fail = CONTEXT_STALE)', properties: {cmi: {type: boolean}, purpose: {type: string}, maxTokens: {type: integer}, maxItems: {type: integer}, kinds: {type: array, items: {type: string, enum: [memory, knowledge]}}, sources: {type: array, items: {type: string}}, onError: {type: string, enum: [skip, fail]}, onStale: {type: string, enum: [continue, refresh, fail]}}}
+        output: {type: object, description: 'structured output (ADR-0001 D127-D135, contract Output): the answer is one JSON value that conforms to schema, validated by the HOST with the full schema; delivery message (default) or activity (ACTIVITY_SNAPSHOT); no tools by any path, not a sub-agent, no memory; a release is refused (422) when the provider view of the schema passes a limit that a candidate provider declares', required: [format, schema], properties: {format: {type: string, enum: [json]}, schema: {type: object}, delivery: {type: string, enum: [message, activity]}, activityType: {type: string}, maxBytes: {type: integer}, maxDepth: {type: integer}, maxAttempts: {type: integer}}}
+        evaluation: {type: object, description: 'the fixed evaluation set (ADR-0001 D26); required releases need a PASSED evaluation before approval', properties: {required: {type: boolean}, cases: {type: array, items: {type: object, required: [name, input, expect], properties: {name: {type: string}, input: {type: string}, expect: {type: object, properties: {contains: {type: array, items: {type: string}}, notContains: {type: array, items: {type: string}}, matches: {type: string}, toolCalled: {type: string}, noToolCall: {type: boolean}, maxSteps: {type: integer}}}}}}}}
+        purpose: {type: string, enum: [evaluation], description: 'set on runs the HOST created for an evaluation (ADR-0001 D26)'}
+    Policy:
+      description: Tenant governance (zero = unlimited); runs beyond the limits are refused with 429 QUOTA_EXCEEDED, runs that exhaust a budget mid-way fail with BUDGET_EXCEEDED; blockedPatterns (RE2) are refused in every agent's output (GUARD_BLOCKED, ADR-0001 D28)
+      type: object
+      properties: {maxConcurrentRuns: {type: integer}, tokensPerDay: {type: integer}, maxTokensPerRun: {type: integer}, blockedPatterns: {type: array, items: {type: string}}, updatedBy: {type: string}, updatedAt: {type: string, format: date-time}, default: {type: boolean}}
+    Evaluation:
+      description: One execution of a release's evaluation set (ADR-0001 D26)
+      type: object
+      properties: {evaluationId: {type: string}, releaseId: {type: string}, status: {type: string, enum: [RUNNING, PASSED, FAILED]}, total: {type: integer}, passed: {type: integer}, results: {type: array, items: {type: object, properties: {name: {type: string}, runId: {type: string}, status: {type: string}, passed: {type: boolean}, reason: {type: string}}}}, createdBy: {type: string}, createdAt: {type: string, format: date-time}, finishedAt: {type: [string, 'null'], format: date-time}}
+    SkillDefinition:
+      description: The editable content of a skill (contract idp.telos.host SkillDefinition)
+      type: object
+      required: [instructions, tools]
+      properties:
+        instructions: {type: string}
+        tools: {type: array, items: {type: string}}
+        confirmation: {type: object, additionalProperties: {type: string, enum: [auto, confirm]}}
+        resources: {type: array, description: 'reference documents published with the skill (ADR-0001 D23): inline ones follow the skill instructions, on-demand ones are read by the model through resource__read', items: {type: object, required: [name, mediaType, content], properties: {name: {type: string}, mediaType: {type: string, enum: [text/plain, text/markdown, application/json]}, content: {type: string}, onDemand: {type: boolean}}}}
+    Skill:
+      type: object
+      properties: {skillId: {type: string}, name: {type: string}, displayName: {type: string}, definition: {$ref: '#/components/schemas/SkillDefinition'}, currentReleaseId: {type: [string, 'null']}, createdBy: {type: string}, createdAt: {type: string, format: date-time}, updatedAt: {type: string, format: date-time}}
+    NewAgent:
+      type: object
+      required: [name, displayName, definition]
+      properties: {name: {type: string}, displayName: {type: string}, definition: {$ref: '#/components/schemas/Definition'}}
+    Agent:
+      type: object
+      properties: {agentId: {type: string}, name: {type: string}, displayName: {type: string}, definition: {$ref: '#/components/schemas/Definition'}, currentReleaseId: {type: [string, 'null']}, createdBy: {type: string}, createdAt: {type: string, format: date-time}, updatedAt: {type: string, format: date-time}}
+    Release:
+      type: object
+      properties: {releaseId: {type: string}, agentId: {type: string}, version: {type: integer}, status: {type: string, enum: [CANDIDATE, APPROVED, REJECTED, SUPERSEDED]}, digest: {type: [string, 'null']}, document: {type: object}, createdBy: {type: string}, approvedBy: {type: [string, 'null']}, createdAt: {type: string, format: date-time}, approvedAt: {type: [string, 'null'], format: date-time}}
+    Session:
+      type: object
+      properties: {sessionId: {type: string}, owner: {type: string}, title: {type: string}, createdAt: {type: string, format: date-time}}
+    Thread:
+      type: object
+      properties: {threadId: {type: string}, sessionId: {type: [string, 'null']}, owner: {type: string}, agentId: {type: [string, 'null']}, messageCount: {type: integer}, createdAt: {type: string, format: date-time}}
+    Message:
+      description: AG-UI message (developer, system, user, assistant, tool)
+      type: object
+      required: [id, role]
+      properties: {id: {type: string}, role: {type: string}, content: {type: string}, name: {type: string}, toolCalls: {type: array, items: {type: object}}, toolCallId: {type: string}, error: {type: string}, kind: {type: string, enum: [activity], description: 'the assistant message that holds an answer delivered as an activity (contract 1.16.0): activityType and the messageId of the ACTIVITY_SNAPSHOT (id) come with it; clients that render history skip it'}, activityType: {type: string}}
+    RunAgentInput:
+      description: AG-UI RunAgentInput; tools are frontend tools the HOST never executes, state is ignored
+      type: object
+      required: [messages]
+      properties: {threadId: {type: string}, runId: {type: string}, parentRunId: {type: string}, state: {}, messages: {type: array, items: {$ref: '#/components/schemas/Message'}}, tools: {type: array, items: {type: object}}, context: {type: array, items: {type: object}}, forwardedProps: {$ref: '#/components/schemas/ForwardedProps'}}
+    ForwardedProps:
+      description: >-
+        Caller options (ADR-0001 D19). The idp.host/ keys are the published contract object
+        urn:idp:telos:host:1.22.0#/$defs/RunOptions; keys outside the idp.host/ namespace are kept with
+        the run and ignored; an unknown idp.host/ key is rejected (422).
+      type: object
+      properties:
+        idp.host/toolExecution: {type: string, enum: [server, caller], description: 'caller = the HOST offers the model only the frontend tools, never its gateway tools, and makes one model call; proposed calls are handed back'}
+        idp.host/releaseDigest: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: run this approved (or superseded) release of the agent instead of the current one; 409 when the agent has no such release}
+        idp.host/executionRef: {type: string, pattern: '^[\x21-\x7e]{1,256}$', description: 'the caller''s execution reference (EER), recorded on the run'}
+        idp.host/maxOutputTokens: {type: integer, minimum: 1, maximum: 1048576, description: caps the release's model output limit for this run}
+        idp.host/attachments: {type: array, minItems: 1, maxItems: 10, items: {type: object, required: [ref, name, mediaType, size, sha256, ticket], properties: {ref: {type: string}, name: {type: string}, mediaType: {type: string}, size: {type: integer}, sha256: {type: string}, sensitivity: {type: string, enum: [public, internal, confidential, restricted]}, ticket: {type: string}, viewTicket: {type: string, description: 'contract 1.17.0 (D202): the view ticket for an image/png or image/jpeg, to show it to a model that can see; the request needs the runId it was signed for (422 otherwise); sealed like ticket, never stored with the description or hashed'}}}, description: 'contract 1.9.0 FileAttachment (ADR-0001 D37; sensitivity D43: a file above the tenant''s ceiling is withheld from a release that may use an external model, event idp.host/attachment.withheld): the member''s files for this run; the model is told name, type and size and writes attachment:N in a tool property of format idp-attachment, the HOST puts the sealed ticket there just before the gateway call. Needs toolExecution server (422) and IDP_HOST_CREDENTIAL_KEY (409)'}
+        idp.host/delivery: {type: object, required: [ticket], properties: {ticket: {type: string}}, description: 'contract 1.8.0 FileDelivery (D37): the run may deliver files to its owner; output in a tool property of format idp-delivery becomes this ticket, and a delivered file is the event idp.host/file.delivered. Contract 1.18.0 (D268): when the gateway has a delivery service, the ticket goes only to its commit tool, after the HOST checked the staged file; a file that is not delivered is the event idp.host/file.withheld {toolCallId, reason}, and file.delivered has an optional checked (text, partial, image)'}
+    Run:
+      description: contract idp.telos.host AgentRun
+      type: object
+      properties: {runId: {type: string}, threadId: {type: string}, agentId: {type: string}, releaseId: {type: string}, releaseDigest: {type: string}, owner: {type: string}, status: {type: string, enum: [QUEUED, RUNNING, AWAITING_INPUT, AWAITING_SUBAGENT, COMPLETED, FAILED, CANCELED]}, stepCount: {type: integer}, cancelRequested: {type: boolean}, failureCode: {type: string}, failureMessage: {type: string}, executionRef: {type: string}, parentRunId: {type: string, description: 'the run that delegated to this one (sub-agent run, ADR-0001 D22)'}, depth: {type: integer}, contextPackageId: {type: string, description: 'the CMI ContextPackage the run context came from (ADR-0001 D32)'}, sources: {type: array, maxItems: 100, description: 'the web sources the run tree numbered (ADR-0001 D49, D70; contract RunSource), by n: n is the HOST number the model read and the answer cites, unique in the whole thread. Titles come from web pages: show them as plain text', items: {type: object, required: [n, title, url, cited], properties: {n: {type: integer}, title: {type: string}, url: {type: string}, fetchedAt: {type: string, format: date-time}, sha256: {type: string, description: 'idp-web digest of its text, not of the text the model read'}, webN: {type: integer, description: 'idp-web own number, for audit'}, cited: {type: boolean}}}}, knowledgeSources: {type: array, maxItems: 100, description: 'the knowledge passages the run tree numbered (contract KnowledgeSource, 1.13.0); merge with sources by n', items: {type: object, required: [n, title, documentId, cited], properties: {n: {type: integer}, title: {type: string}, documentId: {type: string}, where: {type: string}, source: {type: string}, locator: {type: object, description: 'where in the document (contract SourceLocator, 1.14.0, D101): the idp-cmi ContextItem.locator as CMI returned it (headings, page, slide, sheet, range, table), bounded as CMI bounds a read locator; untrusted text, clean it for display; absent on runs recorded before 1.14.0', properties: {headings: {type: array, maxItems: 16, items: {type: string, minLength: 1, maxLength: 500}}, page: {type: integer, minimum: 1}, slide: {type: integer, minimum: 1}, sheet: {type: string, maxLength: 500}, range: {type: string, pattern: '^[A-Z]{1,3}[0-9]+:[A-Z]{1,3}[0-9]+$'}, table: {type: string, maxLength: 500}}}, cited: {type: boolean}}}}, unverifiedCitations: {type: array, items: {type: integer}, description: 'numbers the final answer cites that nobody gave (ADR-0001 D49); a mark, the answer is unchanged'}, unlistedCitations: {type: array, items: {type: integer}, description: 'numbers the final answer cites that the thread gave but neither list holds (1.13.0, D74): check them, they are not invented'}, traceId: {type: string}, deadlineAt: {type: string, format: date-time}, createdAt: {type: string, format: date-time}, startedAt: {type: string, format: date-time}, finishedAt: {type: string, format: date-time}}
+    ToolCall:
+      type: object
+      properties: {runId: {type: string}, toolCallId: {type: string}, step: {type: integer}, messageId: {type: string}, tool: {type: string}, arguments: {type: string}, argumentsSha256: {type: string}, state: {type: string, enum: [PENDING_CONFIRMATION, CONFIRMED, REJECTED, EXPIRED, EXECUTING, DONE, FAILED, FRONTEND, DENIED]}, confirmationExpiresAt: {type: string, format: date-time}, decidedBy: {type: string}, decidedAt: {type: string, format: date-time}, result: {type: string}, isError: {type: boolean}, createdAt: {type: string, format: date-time}, finishedAt: {type: string, format: date-time}}
