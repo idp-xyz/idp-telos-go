@@ -49,16 +49,28 @@ x-cmi-common: &cmi-common   # what both forms of idp-cmi are given
 networks:
   edge:                         # the only network with published ports: a subnet of its own, so that no address the default pools hand out elsewhere
     ipam: {config: [{subnet: 10.253.80.0/24}]}   # (or a rule Docker leaked for one: 2026-12-15, raw PREROUTING dropped 192.168.80.4) can collide with it
-  upstream: {internal: true}
-  data: {internal: true}
-  bridgenet: {internal: true}   # the bridge's ports: the gateway, the registry, the Workspace (and Keycloak, which the bridge calls) and nothing else
-  bridgedb: {internal: true}    # the bridge's database: PostgreSQL and the bridge
-  browsernet: {internal: true}  # idp-browser's renderer, its egress proxy and idp-web: the renderer has no other way out than the proxy
-  embednet: {internal: true}    # idp-embedding and idp-cmi, nothing else: the embedding service is reached by the CMI only and reaches nothing
+  # Every network below has a subnet of its own too (10.253.81 to 10.253.87): Docker's default pools hold about thirty networks for the whole
+  # machine, this stack took seven of them, and the sandbox takes one more for each run that has a network. On a machine that other stacks
+  # share, the last free ones went to this stack and a run then failed with "all predefined address pools have been fully subnetted" (2026-12-23).
+  upstream: {internal: true, ipam: {config: [{subnet: 10.253.81.0/24}]}}
+  data: {internal: true, ipam: {config: [{subnet: 10.253.82.0/24}]}}
+  bridgenet:                    # the bridge's ports: the gateway, the registry, the Workspace (and Keycloak, which the bridge calls) and nothing else
+    internal: true
+    ipam: {config: [{subnet: 10.253.83.0/24}]}
+  bridgedb:                     # the bridge's database: PostgreSQL and the bridge
+    internal: true
+    ipam: {config: [{subnet: 10.253.84.0/24}]}
+  browsernet:                   # idp-browser's renderer, its egress proxy and idp-web: the renderer has no other way out than the proxy
+    internal: true
+    ipam: {config: [{subnet: 10.253.85.0/24}]}
+  embednet:                     # idp-embedding and idp-cmi, nothing else: the embedding service is reached by the CMI only and reaches nothing
+    internal: true
+    ipam: {config: [{subnet: 10.253.86.0/24}]}
   ingestnet:                    # KB3: the CMI's worker (its file endpoint, on 10.253.77.3 only), the ingest sandbox, the system gateway and the registry; nothing else
     internal: true
     ipam: {config: [{subnet: 10.253.77.0/24, ip_range: 10.253.77.128/25}]}   # dynamic addresses from the upper half: the CMI's worker has 10.253.77.3 by hand
-  thirdparty: {}                # the bridge and the third party (TEST ONLY: a container; production reaches public https addresses)
+  thirdparty:                   # the bridge and the third party (TEST ONLY: a container; production reaches public https addresses)
+    ipam: {config: [{subnet: 10.253.87.0/24}]}
 
 volumes:
   pgdata: {}
