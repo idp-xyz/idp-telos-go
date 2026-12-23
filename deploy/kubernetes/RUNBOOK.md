@@ -439,7 +439,7 @@ idp-web 若要用每日配额，要先给它建库（`idp-web migrate`、`ensure
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| compose：所有令牌都被拒（`UNAUTHENTICATED … invalid token`），各服务取 Keycloak 的 JWKS 超时；`edge` 上别的容器连 Keycloak 的 `edge` 地址超时，经 `upstream` 却通，Keycloak 的网卡收不到任何包 | Docker 留下的 raw 表 PREROUTING 规则（"direct routing" 保护：`ip daddr <地址> iifname != "br-…" drop`）属于一个已经不存在的网桥，却还卡着这个地址（2026-12-15：`192.168.80.4`，Docker 重启也不清）；新网络碰巧分到同一个地址，发往它的包被丢 | `sudo iptables-save -t raw \| grep <Keycloak 的 edge 地址>`（`docker inspect` 看地址），**只有规则里的 `-i br-…` 网桥已经不存在时**才删（`sudo iptables -t raw -D PREROUTING …`）；别碰别的项目的规则（如 `idp-dev` 的 `172.18.x`）。预防：compose 的 `edge`（唯一有发布端口的网络）固定用 `10.253.80.0/24`（和 `ingestnet` 一样），不再用默认地址池，免得和别处留下的规则撞地址 |
+| compose：所有令牌都被拒（`UNAUTHENTICATED … invalid token`），各服务取 Keycloak 的 JWKS 超时；`edge` 上别的容器连 Keycloak 的 `edge` 地址超时，经 `upstream` 却通，Keycloak 的网卡收不到任何包 | Docker 留下的 raw 表 PREROUTING 规则（"direct routing" 保护：`ip daddr <地址> iifname != "br-…" drop`）属于一个已经不存在的网桥，却还卡着这个地址（2026-12-15：`192.168.80.4`，Docker 重启也不清）；新网络碰巧分到同一个地址，发往它的包被丢 | `sudo iptables-save -t raw \| grep <Keycloak 的 edge 地址>`（`docker inspect` 看地址），**只有规则里的 `-i br-…` 网桥已经不存在时**才删（`sudo iptables -t raw -D PREROUTING …`）；别碰别的项目的规则（如 `idp-dev` 的 `172.18.x`）。预防：compose 的 `edge`（唯一有发布端口的网络）固定用 `10.253.80.0/24`（和 `ingestnet` 一样），不再用默认地址池，免得和别处留下的规则撞地址。**2026-12-23 又出过一次，这回在专用子网自己里面**（`10.253.80.4`）：机器在一次 compose 验收跑到一半时重启，重启后清理那次的网络时 Docker 漏掉了一条规则，新建的网络把同一个地址分给了 Keycloak。`deploy/compose/e2e.sh` 现在在取令牌之前先从 `edge` 上探一次 Keycloak，不通就 `BLOCKED` 并指到这一行。没有 sudo 时可以经一个特权容器、用主机的网络来看和删——**先列出来，确认那个网桥不存在、且只有这一条**，再删这一条 |
 | Pod `ImagePullBackOff`，日志 `proxyconnect tcp: 127.0.0.1:45221 … refused` | 节点继承了宿主的代理 | 把镜像加载进节点；`imagePullPolicy: IfNotPresent` 或 `:dev` 标签 |
 | `check.py`：`nothing-left-behind` 失败，列出 `persistentvolumeclaim/…` | 上一次检查崩了或被中断，留下了工作区 | `kubectl -n idp-sandbox-runs delete pvc --all`，或等 30 分钟空闲回收 |
 | `kind load docker-image`：`ctr … images import … failed` | containerd 镜像存储保存了全平台 | `docker save --platform linux/amd64` 再 `kind load image-archive` |
@@ -781,7 +781,7 @@ printf '%s\n' "$SUBJECT" | tools/erase_subject.py --config erase-eli.json --stat
 
 **发布件**
 - 定义里出现 U+0000 返回 422。
-- 带 `output`、或者 `effort` 不是 `off` 的发布件，不能有任何工具，也不能作为子 Agent。
+- 带 `output`、或者 `effort` 不是 `off` 的发布件，不能有任何工具，也不能作为子 Agent。（2026-12-23 起有例外：候选全部是能在带工具时接受思考强度的提供方——种类 `openai-responses`，或声明了 `reasoningRoundTrip` 的——时，`effort` 与工具可以并存。见第二十六批。）
 - 调用方的消息 id 不能以 `act_` 开头，否则返回 422（已经在线程上的历史除外）。
 
 **新事件**
@@ -987,7 +987,7 @@ HOST 的 D43/D44 上限只限制"哪些数据能给外部模型"，不能代替�
 ```yaml
 providers:
   - name: local
-    kind: openai                 # vision 只给 kind openai；别的 kind 配 vision: true，启动失败
+    kind: openai                 # vision 只给 kind openai 与 openai-responses；别的 kind 配 vision: true，启动失败
     baseUrl: http://llm:8080/v1
     external: false
     models:
@@ -1143,6 +1143,87 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 **残留（ADR D236–D266）：** 调用方（frontend）工具的参数宿主不判；终态运行的刷新令牌没有吊销（只清库里的密封列，不通知网关）；其他工具（不是成员文字、不交付文件的）的参数与结果原样写入，是否也要遮蔽等决定人回答；升级前已写入的被拒文字仍留在 `run_events`，不回溯清理；去掉不显示的字符会损伤交付文字里合法的 ZWJ/ZWNJ 与表情的 U+FE0F。
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
+
+## 升级须知（第二十六批：idp-host 的 OpenAI Responses 适配器，2026-12-23）
+
+idp-host（D331–D336；D326 被取代），契约 `idp.telos.host` **1.22.0**（只改了一句说明）。没有迁移。
+
+**为什么有它：** OpenAI 的 Chat Completions 接口里，带函数工具时不接受显式的思考强度（gpt-5.5 答 400）。Responses 接口可以。新的提供方种类 **`openai-responses`** 走 `POST <baseUrl>/responses`。原来的 `openai` 种类不变，别的提供方（本机模型、DeepSeek 等）继续用它。
+
+**怎么用：** 把一个提供方条目的 `kind` 从 `openai` 改成 `openai-responses`，并**去掉** `usageInStream`、`maxTokensField`、`reasoningEffort`、`reasoningRoundTrip`（这几个只属于 Chat；留着启动会失败并指出是哪一个）。
+
+```yaml
+providers:
+  - name: openai
+    kind: openai-responses
+    baseUrl: https://api.openai.com/v1
+    apiKeyFile: /etc/idp/openai.key
+    external: true
+    structuredOutput: {mode: json_schema, strict: true}
+    models:
+      - name: gpt-5.5
+        vision: true
+```
+
+**这个种类下行为不同的地方：**
+
+- **带工具的发布件可以设思考强度**（`off`、`low`、`medium`、`high`）。发布件不设时什么都不发，用提供方的缺省（gpt-5.5 是 `medium`）。别的种类的规则不变：一个发布件的候选里只要混着一个 `openai` 种类的，带工具又设强度仍然会被拒绝。
+- **思考开着时不发 `temperature`**（提供方不接受）。发布件设了温度而思考没关的，温度被丢掉，不报错。
+- **`maxOutputTokens` 包含思考用掉的 token**；小于 16 的按 16 发（提供方的下限）。上限太小时，思考可能把它用完、看得见的输出是空的——按"被截断"处理。
+- 结构化输出与思考可以同时用（不再强制关掉思考）。
+- 设置片段只能写这几样：`reasoning.effort`、`text.verbosity`、`service_tier`；`dropParams` 只能写 `service_tier`。别的一律拒绝——尤其是 `store`。`top_p` 不在其中：思考开着时提供方不接受它。
+- 空闲超时用通用的缺省（60 秒）：长思考期间提供方会发保活。
+
+**数据边界：** 每个请求都带 `store: false`，从不带 `previous_response_id`、`conversation`、`user`、`safety_identifier`、`metadata`、`prompt_cache_key`。这由一条测试钉住，配置改不掉。
+
+**思考的内容怎么带到下一步：** 提供方把每一步的思考以加密的形式交回来；idp-host 在**同一次认领的内存里**留着，下一步原样带回去（模型就不用把上一步重新想一遍）。**不落库**。运行被恢复、换了 worker、换了候选之后没有它，模型重新想一遍，请求仍然是合法的。提供方拒绝带回去的内容时，去掉它重试一次，之后这次认领里不再带。
+
+**回滚：** 旧版本不认识这个种类，带着它启动不了——**先把配置改回 `openai`**，再回滚。改回之后，带工具又设了思考强度的发布件会失去工具（旧规则）。
+
+**这一版顺带修的一个旧问题（所有读请求体的路由）：** 以前请求体读完 JSON 就不读了。分块传输的请求体最后一块来得晚时，服务端没在监视连接，**客户端这时断开它察觉不到**——第二十一批承诺的"客户端走了不留运行"在这个窗口里不成立。现在读到请求体的末尾。两处看得见的变化：JSON 之后还跟着超过 4 MiB 多余内容的请求体答 400；一直不结束请求体的客户端最多等 30 秒的读超时。
+
+**用真实请求核实过的**（gpt-5.5，共约四十次很小的调用；设计 `host-openai-responses-design.md` 里逐条列着）：带工具可以设强度；加密的思考不带回去也不报错，带回被改动过的会被拒绝；长思考期间流里有保活（302 秒的一次思考里最长静默 10.6 秒）；被输出上限截断的工具调用会以"未完成"的状态到达。**没核实的**：输入超出上下文窗口时的错误代码；模型拒绝回答时的样子。
+
+## 升级须知（第二十五批：Workspace 的请求指标与告警，2026-12-23）
+
+idp-workspace（D97–D100）。没有迁移，契约不变。回滚退回上一版镜像即可（**回滚之前先卸掉下面的告警规则**）。
+
+**新的指标**（都在指标端口 9566 上）：
+
+| 系列 | 是什么 |
+|---|---|
+| `idp_workspace_http_requests_total{route,status}` | 每个请求一次。`route` 是路由的模板（带方法），从来不是路径；没匹配到任何路由的是 `unmatched` |
+| `idp_workspace_http_request_duration_seconds{route}` | 延迟。**事件流和 401 不计时**（事件流的时长是"连接开了多久"） |
+| `idp_workspace_http_in_flight_requests` | 现在正在处理的请求，含开着的事件流 |
+| `idp_workspace_http_open_streams` | 现在开着的事件流。事件流到结束时才计入请求数 |
+| `idp_workspace_info{version}` | 恒为 1 |
+| `idp_workspace_db_up` | 数据库通不通 |
+
+- **状态 499**：调用方在服务端来得及答 5xx 之前就走了（关了页面、断了网）。以前这种请求被记成 500 或 502。
+- 处理函数崩溃的请求记成 500（以前不计数）。
+- 被认证拒绝的请求（401）记在它所请求的那个路由下；**追踪里 401 的跨度名也从 `方法 (unmatched)` 变成了路由模板**。
+- 内部的文件端点是另一个监听，**不在**这些指标里。
+
+**已有的系列多了一个标签**：`idp_workspace_invocations_total` 新增 `outcome`（`succeeded`、`refused`、`unavailable`）。按 `target`、`status` 看它的查询要加 `sum by (...)`，否则会多出几条线。`unavailable` 是目标连不上或答了 5xx（webhook 的 5xx 也算）。
+
+**七条告警**（`idp-workspace/deploy/observability/alerts.yaml`）：
+
+| 告警 | 意思 | 级别 |
+|---|---|---|
+| `IdpWorkspaceErrorBudgetBurnFast` / `Slow` | **Workspace 自己的** 500 太多 | 严重 / 警告 |
+| `IdpWorkspaceDownstreamErrors` | 某个路由上 502 太多：**下游**（idp-host、idp-cmi、外联桥）有问题 | 警告 |
+| `IdpWorkspaceTargetFailing` | 某个目标的调用大半是 `unavailable` | 警告 |
+| `IdpWorkspaceInvokeSlow` | 发起动作的 p95 超过 5 秒 | 警告 |
+| `IdpWorkspaceDatabaseDown` | 数据库不通 | 严重 |
+| `IdpWorkspaceMetricsMissing` | 指标没了 | 严重 |
+
+- **规则要在新版本上线之后再装**：旧版本没有 `idp_workspace_info`，早装 `MetricsMissing` 会先响。
+- 分清两种 5xx：Workspace 里**下游出问题答 502，它自己的毛病答 500**。预算告警只看 500，所以下游的故障不会为 Workspace 呼人。例外：界面的几个路由会把 idp-host 自己的 500 原样转出来，会算进预算。
+- 三个探针的路由（`/healthz`、`/readyz`、`/version`）不算流量。
+- Workspace 自己卡住、调用方先走了的请求记成 499，预算告警看不到——它们仍然计入延迟，`InvokeSlow` 看得到。
+- 已知的不准：签文件票据失败答的是 502，会被算成下游的问题，其实是 Workspace 自己的。
+
+**compose**：workspace 服务打开了指标监听，发布在 `127.0.0.1:19566`；PATH A 末尾读它。
 
 ## 升级须知（第二十四批：高可用 PostgreSQL 的镜像不再跟着软件源走；追踪里不带路径；kind 的脚本不再碰别的集群的东西，2026-12-22）
 
