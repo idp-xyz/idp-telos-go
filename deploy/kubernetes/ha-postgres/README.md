@@ -21,6 +21,7 @@ failure and a maintenance outage; this is the HA option. Two ways to get it, in 
 | `platform.yaml` | the Service `postgresql` (always the primary: the name every component already connects to), the NetworkPolicy of the instances, default-deny for the operator's namespace with one policy per Deployment (the operator: DNS, the API server, the instances and the plugin out, the API server's webhook calls on 9443 in; the plugin: the API server out, the operator on 9090 in), and default-deny for cert-manager's (the API server out, its webhook on 10250 in) |
 | `../../images/postgres-ha/` | the PostgreSQL image: the CloudNativePG operand plus pgvector, no backup tool (the plugin's sidecar has it) |
 | `../../../tools/ha_plugin_manifest.py` | the plugin's release manifest limited to the namespace `databases`, with two replicas on different nodes (see below) |
+| `../../../tools/ha_target.py` | `pitr.yaml` and `platform.yaml` with a run's addresses: the archive's endpoint and the store the policy opens come from one URL |
 | `../../../tools/ha_render.py` | `cluster.yaml` as the kind tests apply it: merge patches (`pitr.yaml`), the namespace, the one-node relaxation |
 | `../../../tests/kind/ha-operators.sh` | the operator, cert-manager and the plugin installed as production runs them (`full.sh` and `ha-postgres.sh` use it) |
 | `../../../tests/kind/multinode-cluster.sh` | a second kind cluster `ha`: a control plane and three workers in the zones zone-a, zone-b, zone-c, Calico |
@@ -78,7 +79,8 @@ notes said 1.31, the operator's documentation now says 1.32). Archiving, base ba
 | the `ObjectStore` `postgresql-backups` | `databases` (`pitr.yaml`) | the bucket, its credentials (Secret `pitr-s3`), compression, the 7-day retention |
 
 `tests/kind/full.sh` installs both from their release manifests, pinned by checksum, after the policies of their namespaces are in
-place, and before the cluster exists. As released, the plugin watches every namespace and its ClusterRole (read, create and delete
+place, and before the cluster exists. `tools/mirror_manifest.py` first gives every image in them (also the ones in arguments, variables and the
+plugin's Secret) its name in the mirror, and refuses a manifest with an image the mirror does not have. As released, the plugin watches every namespace and its ClusterRole (read, create and delete
 Secrets, create Roles and RoleBindings) is bound cluster-wide: whoever controls the plugin Pod reads every Secret in the cluster.
 `tools/ha_plugin_manifest.py databases` limits it to the namespace that holds the clusters (`WATCH_NAMESPACE`, and the ClusterRole bound by
 a RoleBinding there); the plugin logs `restricting to watched namespaces ["databases"]` and works with no `forbidden` error. A cluster in
@@ -279,6 +281,7 @@ hook asks for it without a delay"), merged after 1.30.1 and in no release yet: t
     bash tests/kind/multinode-cluster.sh                     # 1 control plane, 3 workers in 3 zones, Calico
     KIND_CLUSTER=ha ARCHIVE=1 bash tests/kind/ha-postgres.sh # as production: spread, two operator and plugin replicas, archiving
     bash tests/kind/ha-maintenance.sh                        # drain the primary's node, a second drain refused, lose a node
-    KIND_CLUSTER=ha PG_HA=1 SKIP_BUILD=1 bash tests/kind/full.sh   # the whole platform there (it takes over the backup target and the local ports of the main cluster: run full.sh on that again afterwards)
+    # the whole platform there, with object stores of its own (refused with the main cluster's); it takes over the local ports and .local/kind-full: run full.sh on the main cluster again afterwards
+    KIND_CLUSTER=ha KIND_BACKUP_TARGET=idp-ha-backup KIND_BACKUP_PORT=19001 KIND_KB_S3_NAME=idp-ha-originals KIND_KB_S3_PORT=19511 PG_HA=1 SKIP_BUILD=1 bash tests/kind/full.sh
     NODELOSS=1 KIND_CLUSTER=ha bash tests/kind/failover-drill.sh   # stop the primary's node under the CMI's writer
     kind delete cluster --name ha; docker rm -f idp-kind-ha-s3

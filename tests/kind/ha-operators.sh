@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # What runs the HA PostgreSQL, installed on a kind cluster as production runs it (deploy/kubernetes/ha-postgres/README.md): CloudNativePG
 # with two replicas (operator-ha.yaml), cert-manager (the plugin's certificates), and the Barman Cloud plugin with two replicas, limited
-# to the namespaces whose clusters use it (tools/ha_plugin_manifest.py). Release manifests pinned by checksum; the images loaded into every
+# to the namespaces whose clusters use it (tools/ha_plugin_manifest.py). Release manifests pinned by checksum, applied with the images named
+# as the mirror names them (tools/mirror_manifest.py: the names under which they are loaded here); the images loaded into every
 # node (from the Docker daemon, else crane through the shell's proxy). The network policies are the caller's: tests/kind/full.sh
 # applies deploy/kubernetes/ha-postgres/platform.yaml before this, so that everything here starts under them.
 #
@@ -38,7 +39,8 @@ done
 # CloudNativePG: the release manifest says imagePullPolicy: Always and one replica
 pinned https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.1/cnpg-1.30.1.yaml "$L/cnpg.yaml" \
   37237f145d8138256ea25ae830f87759255665ff08f8d552fdd8224a5ec032fb
-kubectl apply --server-side --force-conflicts -f "$L/cnpg.yaml" >/dev/null
+python3 -I tools/mirror_manifest.py < "$L/cnpg.yaml" > "$L/cnpg-mirror.yaml"
+kubectl apply --server-side --force-conflicts -f "$L/cnpg-mirror.yaml" >/dev/null
 kubectl -n cnpg-system patch deploy cnpg-controller-manager --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]' >/dev/null
 kubectl -n cnpg-system patch deploy cnpg-controller-manager --patch-file deploy/kubernetes/ha-postgres/operator-ha.yaml >/dev/null
 kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s >/dev/null
@@ -46,14 +48,15 @@ kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=3
 # cert-manager: the plugin's gRPC certificates (a self-signed issuer in cnpg-system)
 pinned https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml "$L/cert-manager-1.21.3.yaml" \
   c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74
-kubectl apply --server-side --force-conflicts -f "$L/cert-manager-1.21.3.yaml" >/dev/null
+python3 -I tools/mirror_manifest.py < "$L/cert-manager-1.21.3.yaml" > "$L/cert-manager-mirror.yaml"
+kubectl apply --server-side --force-conflicts -f "$L/cert-manager-mirror.yaml" >/dev/null
 for d in cert-manager cert-manager-cainjector cert-manager-webhook; do kubectl -n cert-manager rollout status deploy/$d --timeout=300s >/dev/null; done
 
 # the Barman Cloud plugin (WAL archiving, base backups, recovery; deploy/kubernetes/ha-postgres/pitr.yaml); cert-manager's webhook takes a
 # few seconds to serve after its rollout
 pinned https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml "$L/plugin-barman-cloud-0.16.0.yaml" \
   aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
-python3 -I tools/ha_plugin_manifest.py "$@" < "$L/plugin-barman-cloud-0.16.0.yaml" > "$L/plugin-barman-cloud-$CLUSTER.yaml"
+python3 -I tools/mirror_manifest.py < "$L/plugin-barman-cloud-0.16.0.yaml" | python3 -I tools/ha_plugin_manifest.py "$@" > "$L/plugin-barman-cloud-$CLUSTER.yaml"
 for _ in $(seq 1 40); do kubectl apply --server-side --force-conflicts -f "$L/plugin-barman-cloud-$CLUSTER.yaml" >/dev/null 2>"$L/plugin-apply.err" && break; sleep 3; done
 kubectl apply --server-side --force-conflicts -f "$L/plugin-barman-cloud-$CLUSTER.yaml" >/dev/null || { cat "$L/plugin-apply.err" >&2; echo "FAIL: the Barman Cloud plugin could not be installed" >&2; exit 1; }
 kubectl delete clusterrolebinding plugin-barman-cloud-binding --ignore-not-found >/dev/null   # an unscoped installation's

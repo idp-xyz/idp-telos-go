@@ -43,7 +43,7 @@ KIND_GW="$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{
 [[ -n "$KIND_GW" ]] || { echo "BLOCKED: no IPv4 gateway on the kind network" >&2; exit 2; }
 KB_NAME="${KIND_KB_S3_NAME:-idp-kind-knowledge-originals}"
 KB_AK="kb$(openssl rand -hex 8)"; KB_SK="$(openssl rand -hex 16)"
-S3_BUCKET=knowledge-originals S3_ACCESS_KEY="$KB_AK" S3_SECRET_KEY="$KB_SK" bash tests/kind/s3-target.sh "$KB_NAME" "$KIND_GW" 19510
+KIND_CLUSTER="$CLUSTER" S3_BUCKET=knowledge-originals S3_ACCESS_KEY="$KB_AK" S3_SECRET_KEY="$KB_SK" bash tests/kind/s3-target.sh "$KB_NAME" "$KIND_GW" 19510
 sed -i "s#203.0.113.40#$KIND_GW#g" "$OUT/platform.yaml"
 python3 - "$OUT/platform.yaml" "$OUT" <<'PY'
 import sys, yaml

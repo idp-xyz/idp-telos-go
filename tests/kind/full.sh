@@ -58,7 +58,7 @@
 #                                       eer-runtime:dev idp-mcp:dev idp-sandbox:dev idp-sandbox-egress:dev idp-sandbox-filecheck:dev idp-web:dev idp-mcp-bridge:dev)
 #   KIND_CLUSTER=kind ...               the cluster (default kind; kubectl context kind-$KIND_CLUSTER)
 #   KIND_BACKUP_TARGET=NAME KIND_BACKUP_PORT=N ...   the backup target container and its port (default idp-kind-backup-target, 19000): the script
-#                                       recreates the container, so a cluster that runs beside another one on this host names its own
+#                                       recreates the container, so a cluster that runs beside another one on this host names its own (else BLOCKED: tests/kind/s3-owner.sh)
 #   KIND_KB_S3_NAME=NAME KIND_KB_S3_PORT=N ...   the knowledge originals' RustFS container and its port (default idp-kind-knowledge-originals, 19510), likewise
 #   TEARDOWN=1 ...                      delete the platform's namespaces at the end (default: leave it running)
 #   PATHS="A P2 P3" ...                 run only these paths (setup always runs; the others print SKIPPED: PATH X (not selected)); default all (tests/ACCEPTANCE.md, tests/paths.yaml)
@@ -120,6 +120,17 @@ done
 for tool in kubectl kind docker openssl python3 curl; do command -v "$tool" >/dev/null || { echo "BLOCKED: $tool not found" >&2; exit 2; }; done
 bash tests/kind/inotify-check.sh || exit 2
 kubectl get nodes >/dev/null || { echo "BLOCKED: no cluster (kubectl context kind-$CLUSTER)" >&2; exit 2; }
+# the backup target is a container on this host (tests/kind/s3-target.sh, which recreates it): a second cluster on the same host names its own
+BACKUP_NAME="${KIND_BACKUP_TARGET:-idp-kind-backup-target}" BACKUP_PORT="${KIND_BACKUP_PORT:-19000}"
+# the knowledge originals' RustFS (idp-cmi D47 to D58) is another such container; a second cluster on the same host names its own and takes its own port
+KB_NAME="${KIND_KB_S3_NAME:-idp-kind-knowledge-originals}" KB_PORT="${KIND_KB_S3_PORT:-19510}"
+BACKUP_GW="$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -1)"
+[[ -n "$BACKUP_GW" ]] || { echo "BLOCKED: no IPv4 gateway on the kind network (the backup bucket is reached through it)" >&2; exit 2; }
+BACKUP_URL="http://$BACKUP_GW:$BACKUP_PORT"   # the one source: the Secret backup-target, the HA cluster's ObjectStore and its policy
+[[ "$BACKUP_NAME" != "$KB_NAME" && "$BACKUP_PORT" != "$KB_PORT" ]] || { echo "BLOCKED: the backup target ($BACKUP_NAME, $BACKUP_PORT) and the knowledge originals' store ($KB_NAME, $KB_PORT) need a name and a port each" >&2; exit 2; }
+# both are this cluster's own, asked before anything is touched
+bash tests/kind/s3-owner.sh "$CLUSTER" "$BACKUP_NAME" "$BACKUP_GW" "$BACKUP_PORT" || exit 2
+bash tests/kind/s3-owner.sh "$CLUSTER" "$KB_NAME" "$BACKUP_GW" "$KB_PORT" || exit 2
 # the API server's address goes into NetworkPolicies below: the node's must not move when Docker restarts
 KIND_CLUSTER="$CLUSTER" bash tests/kind/pin-node-ips.sh >/dev/null
 MODEL="${MODEL:-fake}"
@@ -270,16 +281,10 @@ user_token() { "${KC[@]}" "$ISSUER/protocol/openid-connect/token" -d grant_type=
 rnd() { openssl rand -hex 16; }
 PG=$(rnd) CMI_DB=$(rnd) HOST_DB=$(rnd) WS_DB=$(rnd) MCP_DB=$(rnd) WEB_DB=$(rnd) BRIDGE_DB=$(rnd) EER_OWNER=$(rnd) EER_APP=$(rnd) EER_RO=$(rnd) EER_IOWN=$(rnd) EER_IAPP=$(rnd) HOST_ER=$(rnd) WS_ER=$(rnd) MCP_ER=$(rnd) MCP_RET=$(rnd) MCP_ADMIN="$(openssl rand -hex 32)"
 PGH=postgresql.databases.svc.cluster.local:5432
-# the backup target is a container on this host (tests/kind/s3-target.sh, which recreates it): a second cluster on the same host names its own
-BACKUP_NAME="${KIND_BACKUP_TARGET:-idp-kind-backup-target}" BACKUP_PORT="${KIND_BACKUP_PORT:-19000}"
-# the knowledge originals' RustFS (idp-cmi D47 to D58) is another such container; a second cluster on the same host names its own and takes its own port
-KB_NAME="${KIND_KB_S3_NAME:-idp-kind-knowledge-originals}" KB_PORT="${KIND_KB_S3_PORT:-19510}"
 
 # ---------------------------------------------------------------- render
 log "render"
 APIIP="$(kubectl get endpointslices -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]}')"
-BACKUP_GW="$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -1)"
-[[ -n "$BACKUP_GW" ]] || { echo "BLOCKED: no IPv4 gateway on the kind network (the backup bucket is reached through it)" >&2; exit 2; }
 mkdir -p "$L/overlay"
 # PATH L: the allow-list of the sandbox's egress proxy for this run. The tenant (new every run) may reach one host, a web
 # server in the cluster (tests/kind/egress-origin.yaml); everyone else nothing. The origin has a private address, so the
@@ -523,7 +528,8 @@ for n in json.load(sys.stdin)["items"]:
     if any(a["address"] == sys.argv[1] for a in n["status"]["addresses"]):
         ann = n["metadata"].get("annotations", {})
         print(ann.get("projectcalico.org/IPv4IPIPTunnelAddr") or ann.get("projectcalico.org/IPv4VXLANTunnelAddr") or sys.argv[1])' "$APIIP")"
-  sed -e "s#203.0.113.10/32#$APIIP/32#" -e "s#203.0.113.11/32#${APITUN:-$APIIP}/32#" -e "s#203.0.113.20/32#$BACKUP_GW/32#" deploy/kubernetes/ha-postgres/platform.yaml | kubectl apply -f - >/dev/null
+  python3 -I tools/ha_target.py policies --store "$BACKUP_URL" --api "$APIIP" --api-pod "${APITUN:-$APIIP}" < deploy/kubernetes/ha-postgres/platform.yaml > "$L/ha-platform.yaml"
+  kubectl apply -f "$L/ha-platform.yaml" >/dev/null
   KIND_CLUSTER="$CLUSTER" bash tests/kind/ha-operators.sh databases >/dev/null
   kubectl -n databases create secret generic postgres-superuser --type=kubernetes.io/basic-auth --from-literal=username=postgres --from-literal=password="$PG" >/dev/null
   kubectl -n databases create secret generic postgres-server-ca --from-file=ca.crt="$L/tls/ca.crt" >/dev/null
@@ -537,10 +543,10 @@ for ns_ in databases idp-cmi idp-host idp-workspace idp-mcp idp-eer idp-web idp-
 # the backup target: an S3-compatible store on the HOST (outside the cluster), reached through the kind network's gateway (RustFS:
 # tests/kind/s3-target.sh), and the age key pair whose private half stays in $L and never enters the cluster
 BK_AK="backup$(openssl rand -hex 4)"; BK_SK="$(openssl rand -hex 16)"
-S3_ACCESS_KEY="$BK_AK" S3_SECRET_KEY="$BK_SK" bash tests/kind/s3-target.sh "$BACKUP_NAME" "$BACKUP_GW" "$BACKUP_PORT"
+KIND_CLUSTER="$CLUSTER" S3_ACCESS_KEY="$BK_AK" S3_SECRET_KEY="$BK_SK" bash tests/kind/s3-target.sh "$BACKUP_NAME" "$BACKUP_GW" "$BACKUP_PORT"
 docker run --rm --network host idp-pg-backup:dev age-keygen 2>"$L/backup-age.pub" >"$L/backup-identity.txt"
 sed -n 's/^Public key: //p' "$L/backup-age.pub" > "$L/backup-recipients.txt"; rm -f "$L/backup-age.pub"
-kubectl -n databases create secret generic backup-target --from-literal=S3_ENDPOINT="http://$BACKUP_GW:$BACKUP_PORT" --from-literal=S3_BUCKET=backups \
+kubectl -n databases create secret generic backup-target --from-literal=S3_ENDPOINT="$BACKUP_URL" --from-literal=S3_BUCKET=backups \
   --from-literal=S3_ACCESS_KEY="$BK_AK" --from-literal=S3_SECRET_KEY="$BK_SK" >/dev/null
 kubectl -n databases create configmap backup-recipients --from-file=recipients.txt="$L/backup-recipients.txt" >/dev/null
 KC_ADMIN_PASSWORD="$(rnd)"
@@ -554,12 +560,8 @@ if [[ "$PG_HA" == 1 ]]; then
   # cluster has the plugin from its first instance; the patch on its own is how a running cluster moves), then the ScheduledBackup.
   # The policies are in place (above).
   kubectl -n databases create secret generic pitr-s3 --from-literal=ACCESS_KEY_ID="$BK_AK" --from-literal=ACCESS_SECRET_KEY="$BK_SK" >/dev/null
-  python3 - "$BACKUP_GW" deploy/kubernetes/ha-postgres/pitr.yaml "$L" <<'PY'
-import sys, yaml
-by = {d.get("kind", "patch"): d for d in yaml.safe_load_all(open(sys.argv[2]).read().replace("203.0.113.20", sys.argv[1])) if d}
-open(f"{sys.argv[3]}/pitr-objectstore.yaml", "w").write(yaml.safe_dump(by["ObjectStore"]))
-open(f"{sys.argv[3]}/pitr-schedule.yaml", "w").write(yaml.safe_dump(by["ScheduledBackup"]))
-PY
+  python3 -I tools/ha_target.py archive --store "$BACKUP_URL" --only ObjectStore < deploy/kubernetes/ha-postgres/pitr.yaml > "$L/pitr-objectstore.yaml"
+  python3 -I tools/ha_target.py archive --store "$BACKUP_URL" --only ScheduledBackup < deploy/kubernetes/ha-postgres/pitr.yaml > "$L/pitr-schedule.yaml"
   # one node: the instances share it (tools/ha_render.py merges deploy/kubernetes/ha-postgres/single-node.yaml and says so)
   kubectl get nodes -o json | python3 -I tools/ha_render.py --merge deploy/kubernetes/ha-postgres/pitr.yaml --nodes - > "$L/pitr-cluster.yaml"
   kubectl apply -f "$L/pitr-objectstore.yaml" >/dev/null
@@ -596,7 +598,7 @@ dbsecret() { # dbsecret NAMESPACE SECRET DATABASE OWNER-LOGIN SERVICE-LOGIN APP-
     --from-literal=service-url="postgres://$5:$6@$PGH/$3?sslmode=verify-full" --from-literal=app-password="$6" "${@:7}"; }
 dbsecret idp-cmi idp-cmi-db idp_cmi x idp_cmi_svc "$CMI_DB"
 KB_AK="kb$(openssl rand -hex 8)"; KB_SK="$(openssl rand -hex 16)"
-S3_BUCKET=knowledge-originals S3_ACCESS_KEY="$KB_AK" S3_SECRET_KEY="$KB_SK" bash tests/kind/s3-target.sh "$KB_NAME" "$BACKUP_GW" "$KB_PORT"
+KIND_CLUSTER="$CLUSTER" S3_BUCKET=knowledge-originals S3_ACCESS_KEY="$KB_AK" S3_SECRET_KEY="$KB_SK" bash tests/kind/s3-target.sh "$KB_NAME" "$BACKUP_GW" "$KB_PORT"
 mksecret idp-cmi idp-cmi-originals --from-literal=access="$KB_AK" --from-literal=secret="$KB_SK"
 # the embedding service's API key: the service (idp-embedding) and the CMI (embedding.apiKeyFile) hold the same key, each in its own namespace
 EMB_KEY="$(openssl rand -hex 24)"

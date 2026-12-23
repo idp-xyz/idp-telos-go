@@ -51,7 +51,8 @@ else
   load "$OPERATOR_IMG"   # into every node (on several nodes the operator may run on any of them)
   [[ -f "$L/cnpg.yaml" ]] || curl -sSL --retry 5 --retry-all-errors -m 180 -o "$L/cnpg.yaml" "$MANIFEST_URL"
   [[ "$(sha256sum "$L/cnpg.yaml" | cut -d' ' -f1)" == "$MANIFEST_SHA256" ]] || { echo "FAIL: the operator manifest does not match its pinned checksum" >&2; rm -f "$L/cnpg.yaml"; exit 1; }
-  kubectl apply --server-side --force-conflicts -f "$L/cnpg.yaml" >/dev/null   # the pull-policy patch below is ours
+  python3 -I tools/mirror_manifest.py < "$L/cnpg.yaml" > "$L/cnpg-mirror.yaml"   # the image under the name it was loaded with
+  kubectl apply --server-side --force-conflicts -f "$L/cnpg-mirror.yaml" >/dev/null   # the pull-policy patch below is ours
   # the release manifest says imagePullPolicy: Always; the images were loaded into the node (a kind node has no route to the registry)
   kubectl -n cnpg-system patch deploy cnpg-controller-manager --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]' >/dev/null
   kubectl -n cnpg-system patch deploy cnpg-controller-manager --patch-file deploy/kubernetes/ha-postgres/operator-ha.yaml >/dev/null   # two replicas, a leader
@@ -94,15 +95,12 @@ MERGE=()
 if [[ -n "$ARCHIVE" ]]; then   # WAL archiving and a base backup through the plugin, as deploy/kubernetes/ha-postgres/pitr.yaml says
   GW="$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -1)"
   AK="ha$(openssl rand -hex 4)"; SK="$(openssl rand -hex 16)"
-  S3_ACCESS_KEY="$AK" S3_SECRET_KEY="$SK" bash tests/kind/s3-target.sh "idp-kind-$CLUSTER-s3" "$GW" 19100
+  S3_PORT=19100; S3_URL="http://$GW:$S3_PORT"
+  KIND_CLUSTER="$CLUSTER" S3_ACCESS_KEY="$AK" S3_SECRET_KEY="$SK" bash tests/kind/s3-target.sh "idp-kind-$CLUSTER-s3" "$GW" "$S3_PORT"
   kubectl -n "$NS" create secret generic pitr-s3 --from-literal=ACCESS_KEY_ID="$AK" --from-literal=ACCESS_SECRET_KEY="$SK" >/dev/null
-  python3 - "$GW:19100" "$NS" deploy/kubernetes/ha-postgres/pitr.yaml "$L" <<'PY'
-import sys, yaml
-by = {d.get("kind", "patch"): d for d in yaml.safe_load_all(open(sys.argv[3]).read().replace("203.0.113.20:19000", sys.argv[1])) if d}
-for kind in ("ObjectStore", "ScheduledBackup"):
-    by[kind]["metadata"]["namespace"] = sys.argv[2]
-    open(f"{sys.argv[4]}/pitr-{kind}.yaml", "w").write(yaml.safe_dump(by[kind]))
-PY
+  for kind in ObjectStore ScheduledBackup; do
+    python3 -I tools/ha_target.py archive --store "$S3_URL" --namespace "$NS" --only "$kind" < deploy/kubernetes/ha-postgres/pitr.yaml > "$L/pitr-$kind.yaml"
+  done
   kubectl apply -f "$L/pitr-ObjectStore.yaml" >/dev/null
   MERGE=(--merge deploy/kubernetes/ha-postgres/pitr.yaml)
 fi

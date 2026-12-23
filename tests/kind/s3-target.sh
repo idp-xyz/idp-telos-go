@@ -5,7 +5,8 @@
 # (generated here, it lives and dies with the container: the WAL archive asks for AES256). The container and its volume are created afresh;
 # the bucket named by S3_BUCKET (default backups) exists when this returns (exit 2 when it does not).
 #
-#   S3_ACCESS_KEY=... S3_SECRET_KEY=... bash tests/kind/s3-target.sh NAME ADDRESS PORT
+#   KIND_CLUSTER=... S3_ACCESS_KEY=... S3_SECRET_KEY=... bash tests/kind/s3-target.sh NAME ADDRESS PORT
+# KIND_CLUSTER (default kind): whose store it is, kept in a label. Another cluster's store is not removed and its port not taken: exit 2 (s3-owner.sh).
 #
 # tests/kind/full.sh: idp-kind-backup-target on <gateway>:19000; tests/kind/ha-postgres.sh (ARCHIVE=1): idp-kind-<cluster>-s3 on 19100.
 # tests/kind/smoke.sh and full.sh: knowledge originals, S3_BUCKET=knowledge-originals on 19510.
@@ -17,13 +18,14 @@ NAME="$1" ADDR="$2" PORT="$3"
 : "${S3_ACCESS_KEY:?}" "${S3_SECRET_KEY:?}"
 S3_IMG=ghcr.io/idp-xyz/mirror:docker.io__rustfs__rustfs__1.0.4-glibc S3_DIGEST=sha256:a9b705b9256be756802a60f3498abdc543918b5b5a4437a57a541e89e733c74d
 BUCKET="${S3_BUCKET:-backups}"
+bash tests/kind/s3-owner.sh "${KIND_CLUSTER:-kind}" "$NAME" "$ADDR" "$PORT" || exit 2   # before the removal
 docker rm -f "$NAME" >/dev/null 2>&1 || true; docker volume rm -f "$NAME" >/dev/null 2>&1 || true
 if ! docker image inspect "$S3_IMG" >/dev/null 2>&1; then   # loaded by digest, named by its tag
   tar="$(mktemp --suffix=.tar)"
   bash tests/kind/crane-pull.sh "${S3_IMG%%:*}@$S3_DIGEST" "$tar" && docker tag "$(docker load -i "$tar" | sed -n 's/^Loaded image: //p' | tail -1)" "$S3_IMG"
   rm -f "$tar"
 fi
-docker run -d --name "$NAME" --restart unless-stopped -p "$ADDR:$PORT:9000" -v "$NAME:/data" \
+docker run -d --name "$NAME" --label "idp.kind.cluster=${KIND_CLUSTER:-kind}" --restart unless-stopped -p "$ADDR:$PORT:9000" -v "$NAME:/data" \
   -e RUSTFS_ACCESS_KEY="$S3_ACCESS_KEY" -e RUSTFS_SECRET_KEY="$S3_SECRET_KEY" -e RUSTFS_REGION=us-east-1 -e RUSTFS_CONSOLE_ENABLE=false \
   -e RUSTFS_SSE_S3_MASTER_KEY="$(openssl rand -base64 32)" "$S3_IMG" >/dev/null   # server-side encryption (SSE-S3) for whoever asks for it
 for _ in $(seq 1 30); do

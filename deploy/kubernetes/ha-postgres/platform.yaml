@@ -38,8 +38,8 @@ spec:
         - ipBlock: {cidr: 203.0.113.10/32}   # the Kubernetes API server (kubectl get endpoints kubernetes); tests/kind/full.sh replaces it
       ports: [{protocol: TCP, port: 6443}, {protocol: TCP, port: 443}]
     - to:
-        - ipBlock: {cidr: 203.0.113.20/32}   # the object store of WAL archive and base backups; tests/kind/full.sh replaces it
-      ports: [{protocol: TCP, port: 19000}, {protocol: TCP, port: 443}]
+        - ipBlock: {cidr: 203.0.113.20/32}   # the object store of WAL archive and base backups; tests/kind/full.sh replaces the address and the ports with its own store's (tools/ha_target.py)
+      ports: [{protocol: TCP, port: 19000}, {protocol: TCP, port: 443}]   # RustFS as the kind tests run it; 443: a provider's S3 over https
 ---
 # The operator's namespace: default deny, then only what each of its two Deployments does. The operator reads and writes the
 # Kubernetes API (the address is replaced by tests/kind/full.sh), asks every instance for its status on 8000 and talks SQL to it on
