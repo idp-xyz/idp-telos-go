@@ -440,6 +440,7 @@ idp-web 若要用每日配额，要先给它建库（`idp-web migrate`、`ensure
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | compose：所有令牌都被拒（`UNAUTHENTICATED … invalid token`），各服务取 Keycloak 的 JWKS 超时；`edge` 上别的容器连 Keycloak 的 `edge` 地址超时，经 `upstream` 却通，Keycloak 的网卡收不到任何包 | Docker 留下的 raw 表 PREROUTING 规则（"direct routing" 保护：`ip daddr <地址> iifname != "br-…" drop`）属于一个已经不存在的网桥，却还卡着这个地址（2026-12-15：`192.168.80.4`，Docker 重启也不清）；新网络碰巧分到同一个地址，发往它的包被丢 | `sudo iptables-save -t raw \| grep <Keycloak 的 edge 地址>`（`docker inspect` 看地址），**只有规则里的 `-i br-…` 网桥已经不存在时**才删（`sudo iptables -t raw -D PREROUTING …`）；别碰别的项目的规则（如 `idp-dev` 的 `172.18.x`）。预防：compose 的 `edge`（唯一有发布端口的网络）固定用 `10.253.80.0/24`（和 `ingestnet` 一样），不再用默认地址池，免得和别处留下的规则撞地址。**2026-12-23 又出过一次，这回在专用子网自己里面**（`10.253.80.4`）：机器在一次 compose 验收跑到一半时重启，重启后清理那次的网络时 Docker 漏掉了一条规则，新建的网络把同一个地址分给了 Keycloak。`deploy/compose/e2e.sh` 现在在取令牌之前先从 `edge` 上探一次 Keycloak，不通就 `BLOCKED` 并指到这一行。没有 sudo 时可以经一个特权容器、用主机的网络来看和删——**先列出来，确认那个网桥不存在、且只有这一条**，再删这一条 |
+| compose：沙箱的运行失败，`sandbox_run` 答 `the sandbox failed to complete the request`，沙箱日志里 `docker: HTTP 400: all predefined address pools have been fully subnetted`；或 `docker compose up` 建网络时同样的报错 | Docker 的默认地址池在整台机器上只够约三十个网络（`172.17`–`172.31` 各一个 /16，`192.168.0.0/16` 切成 16 个 /20，与宿主网卡同段的不能用）。别的 compose 项目占着（停了的项目也占着，直到 `down`），沙箱给每个带网络的运行临时建的网络就没有网段了。平台自己的 compose 从第 28、29 批起每个网络都有固定网段（`10.253.77`、`10.253.80`–`10.253.87`），不再占默认池；沙箱的运行网络仍然从默认池取 | `docker network ls` 看有多少个；对不再用的项目 `docker compose -p <项目> down`（只动你自己的项目），或 `docker network prune` 清掉没有容器的网络（会清掉所有项目的空网络，那些项目下次 `up` 时重建）。要根治，在 `/etc/docker/daemon.json` 里配更大的 `default-address-pools` 并重启 Docker |
 | Pod `ImagePullBackOff`，日志 `proxyconnect tcp: 127.0.0.1:45221 … refused` | 节点继承了宿主的代理 | 把镜像加载进节点；`imagePullPolicy: IfNotPresent` 或 `:dev` 标签 |
 | `check.py`：`nothing-left-behind` 失败，列出 `persistentvolumeclaim/…` | 上一次检查崩了或被中断，留下了工作区 | `kubectl -n idp-sandbox-runs delete pvc --all`，或等 30 分钟空闲回收 |
 | `kind load docker-image`：`ctr … images import … failed` | containerd 镜像存储保存了全平台 | `docker save --platform linux/amd64` 再 `kind load image-archive` |
@@ -1143,6 +1144,40 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 **残留（ADR D236–D266）：** 调用方（frontend）工具的参数宿主不判；终态运行的刷新令牌没有吊销（只清库里的密封列，不通知网关）；其他工具（不是成员文字、不交付文件的）的参数与结果原样写入，是否也要遮蔽等决定人回答；升级前已写入的被拒文字仍留在 `run_events`，不回溯清理；去掉不显示的字符会损伤交付文字里合法的 ZWJ/ZWNJ 与表情的 U+FE0F。
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
+
+## 升级须知（第二十八、二十九批：idp-cmi 不丢也不重写记忆；告警规则与写入计数做到它们自己说的事，2026-12-23）
+
+idp-cmi（D99、D100）。没有迁移，没有改清单，契约不变。**规则文件 `idp-cmi/deploy/observability/alerts.yaml` 要重新加载。**
+
+**先说一处不是告警的：写入时数据库出错，以前有可能被答成"来源未登记"（409）。** idp-cmi 查"这个来源登记了没有"的那一步，把数据库的任何错误都当成了"没登记"。而 idp-host 把 409 当作"这条已经写过"，不再重试——恰好在那一步断了连接的那条记忆就悄悄丢了。现在只有真的没登记才是 409，别的错误是 5xx，idp-host 会重试。记忆、事实、撤回、连接器、知识文档、知识库的写入都改了。
+
+**带同一个幂等键重试，不再写出第二条记忆（D100）。** idp-host 写记忆和事实时带着键（运行的标识），超时后带同一个键重试。以前 idp-cmi 查键、写入、存键是三个事务：记录提交之后、键存下之前出错，或调用方恰好在那时超时，重试查不到键，就再写一条（实测：记忆 2 行；事实按键合并不受影响）；同一个键的两个请求同时到，也各写一条。数据库越慢，这个窗口越大。现在这两条路由上记录和键在一个事务里提交，同一个键同时来的请求排队，第二个重放第一个的结果。
+
+- **滚动升级和回滚的那一会儿仍有旧行为。** 新旧副本并存时，旧副本不排队、也先提交记录再存键：一个键一边打到旧副本、一边打到新副本，仍可能两条。从新版本这一侧修不了；升级完成后就没有了。不要为此改成先停后起——idp-host 四次尝试之间一共只等几秒，几秒钟连不上就会丢记忆，更糟。
+- **一个取舍。** idp-host 的最后一次尝试恰好在存键时超时：以前记录留下了，现在整个回滚，这条记忆没写成（idp-host 记 `failed`）。宁可这样，也不要悄悄多一条。
+- **节点凭空消失（断电、网络分区）时**，PostgreSQL 要等 TCP 保活超时（Linux 缺省 2 小时）才释放那个键的锁，这期间带这个键的重试都会超时。进程崩溃或被杀没有这个问题。可以把服务端一侧的保活调短：在 idp-cmi 的数据库连接串里加 `tcp_keepalives_idle=30&tcp_keepalives_interval=10&tcp_keepalives_count=3`（这三个是 PostgreSQL 的会话参数，连接时带上即可；注意名字带 `tcp_` 前缀，不是 libpq 客户端的 `keepalives_idle`——后者 idp-cmi 的驱动会当成服务端参数发过去，连接会被拒绝），或者在数据库上给 idp-cmi 的角色设同样的值。
+- **文档写入的键仍是老行为**：文档已提交、键没存成时，同一个键重试会写出同一个 `uri` 的第二个版本（读的人只看到新的那个）。平台里没有任何组件给文档写入带键；你自己的工具若带了键并自动重试，要知道这一点。
+- **已经存在的重复记忆不会被这次升级清掉。**
+
+**升级顺序：规则与镜像谁先都行**，回滚镜像也安全。新规则配旧镜像：探针已经不算了，但下面"写入计数"的变化还没有；旧规则配新镜像：新的结果 `failed` 进了比例告警的分母，配额告警已经修好。
+
+**面板和告警会看到的变化：**
+
+- **请求率低了约 0.5 次/秒，低流量时可用率比以前"难看"。** 以前存活探针和就绪探针（打在业务端口上）、`/version`、没匹配上路由的请求（401、404）都算在"请求"里：两个副本的探针约每秒 0.5 次，是告警流量下限的十倍，而且全是成功——真实请求的失败被冲淡，下限形同虚设。现在可用率和流量只算调用方的请求。数据库断开时 `/readyz` 的 503 不再算进错误预算（那是 `IdpCmiDatabaseDown` 的事）。
+- **真实请求少于每分钟 3 个时，没有错误告警会触发，哪怕全部失败。** 以前会触发只是因为探针撑着下限。
+- **`IdpCmiErrorBudgetBurnSlow` 的流量下限改看一小时**（和它判断的比例同一个窗口）。否则一阵一阵来的流量在两阵之间掉到下限以下，等待时间每次重来，全部失败也不触发。
+- **从没出过 5xx 的 CMI，可用率显示 100%**（以前是"无数据"）；完全没有请求时没有值。
+- **`idp_cmi_memory_writes_total` 现在数的是"每个写入请求最后怎样了"**，每个请求一次：
+  - 六种结果从进程启动起就都在（值为 0）：`stored`、`flagged`、`quota`、`rate_limited`、`rejected`，和新的 **`failed`**（CMI 自己出的错，5xx）。以前一种结果要到第一次发生才有序列，而那第一次恰恰不被 `rate()` / `increase()` 看到——配额告警看不到进程启动后的第一批拒绝。
+  - **`rejected` 会比以前多**：载荷有未知字段或解不开、不是成员、没有写入角色、被策略拒绝、幂等键被重用，以前在计数之前就返回了，现在都算。`IdpCmiWritesRejectedHigh` 的说明"常见于写入方改了载荷的部署之后"以前恰恰是它看不到的情形。
+  - 数据库出错以前记成 `rejected`，现在是 `failed`。幂等重放和中途离开的调用方不计。
+- **调用方中途离开的请求是 499，不再是 500**（策略决策期间离开的以前是 503）。它们不进错误预算。**所以只让 CMI 变慢的故障不会烧预算**：看 `IdpCmiResolveSlow`（只管解析）和 `IdpCmiDatabaseDown`。
+- **处理器 panic 现在按 500 计入**（以前哪里都不算）。
+- **数据库挂住（不答也不拒，比如网络策略丢包）时，`/metrics` 约 2 秒答完，`idp_cmi_db_up` 为 0。** 以前五个量各等 2 秒，合计约 10 秒，正好是 Prometheus 缺省的抓取超时：整次抓取失败，触发的是"没有 API 了"（`IdpCmiMetricsMissing`），而不是 `IdpCmiDatabaseDown`。数据库不通时另外四个量（投影积压、等待的擦除）没有值，而不是错的 0。
+
+**已知的限度**（全文在 `idp-cmi/deploy/observability/README.md` 的 "Known limits"）：`BurnSlow` 在短暂中断之后很久才触发（两分钟的完全中断，约 35 分钟时触发）；没有配嵌入的部署里 `IdpCmiProjectionBacklog` 在第一次写入之后永远触发（随附的配置有嵌入）；身份提供方不通任何规则都看不到（每个验证不了的令牌都是 401）；写入告警只管记忆和事实两条路由。
+
+**idp-cmi 的 CI 现在跑规则检查**：10 条告警每条都有"触发"和"不触发"的用例（以前只测了 6 条，CI 里一步都不跑），加新告警而不写两种用例，测试不过。
 
 ## 升级须知（第二十七批：看图的后续——追问时模型还能看到以前的图，2026-12-23）
 
