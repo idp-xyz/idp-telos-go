@@ -10,10 +10,13 @@
 #   4  a new cluster postgresql-restore is bootstrapped from the object store with recoveryTarget.targetTime = T
 #   5  the restored database has the 50 rows of before T, none of the 20 after it, and the original cluster has 0 rows (the mistake was real)
 #   6  the recovery time is reported; the restored cluster is removed
+#
+#   KIND_CLUSTER=NAME bash tests/kind/pitr-drill.sh   the cluster (default kind; kubectl's context kind-NAME, whatever the current one is)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export PATH="$HOME/.local/bin:$PATH"
 N=databases
+kubectl() { command kubectl --context "kind-${KIND_CLUSTER:-kind}" "$@"; }   # the cluster of the drill, not the current context
 log() { echo "== $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 primary() { kubectl -n $N get cluster postgresql -o jsonpath='{.status.currentPrimary}'; }

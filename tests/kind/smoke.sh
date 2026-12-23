@@ -8,6 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 CLUSTER="${KIND_CLUSTER:-idp-telos}"
+kubectl() { command kubectl --context "kind-$CLUSTER" "$@"; }   # not the current context
 TENANT=7d1c6a52-0000-4000-8000-00000000c1d1   # the tenant deploy/kubernetes/kind/setup-jobs.yaml seeds
 OUT=.local/kind
 mkdir -p "$OUT"
@@ -118,9 +119,10 @@ diagnose() {
 trap 'status=$?; [[ $status -ne 0 ]] && diagnose; exit $status' EXIT
 
 log "PATH A through port-forwards"
-kubectl -n idp-workspace port-forward svc/idp-workspace 18560:8560 >/dev/null 2>&1 & PF1=$!
-kubectl -n idp-host port-forward svc/idp-host 18450:8450 >/dev/null 2>&1 & PF2=$!
-kubectl -n idp-cmi port-forward svc/idp-cmi 18550:8550 >/dev/null 2>&1 & PF3=$!
+# not through the function above: in the background $! would be the subshell that runs it, and the kill at the end would leave kubectl itself behind, holding the port
+command kubectl --context "kind-$CLUSTER" -n idp-workspace port-forward svc/idp-workspace 18560:8560 >/dev/null 2>&1 & PF1=$!
+command kubectl --context "kind-$CLUSTER" -n idp-host port-forward svc/idp-host 18450:8450 >/dev/null 2>&1 & PF2=$!
+command kubectl --context "kind-$CLUSTER" -n idp-cmi port-forward svc/idp-cmi 18550:8550 >/dev/null 2>&1 & PF3=$!
 trap 'status=$?; kill $PF1 $PF2 $PF3 2>/dev/null || true; [[ $status -ne 0 ]] && diagnose; exit $status' EXIT
 WS=http://127.0.0.1:18560 HOST=http://127.0.0.1:18450 CMI=http://127.0.0.1:18550
 for url in "$WS/readyz" "$HOST/readyz" "$CMI/readyz"; do

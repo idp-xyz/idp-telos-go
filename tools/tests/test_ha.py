@@ -1,5 +1,6 @@
-"""Tests of tools/ha_check.py (every weakening of the HA PostgreSQL manifests is caught), tools/ha_plugin_manifest.py and tools/ha_render.py."""
+"""Tests of tools/ha_check.py (every weakening of the HA PostgreSQL manifests is caught), tools/ha_plugin_manifest.py and tools/ha_render.py; the pgvector of the HA image; the cluster the scripts under tests/kind/ talk to."""
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -171,6 +172,88 @@ class Render(unittest.TestCase):
         self.assertTrue(c["spec"]["plugins"][0]["isWALArchiver"])
         self.assertEqual(c["spec"]["postgresql"]["parameters"]["archive_timeout"], "60")
         self.assertEqual(c["spec"]["postgresql"]["parameters"]["password_encryption"], "scram-sha-256")   # merged, not replaced
+
+
+class ImagePgvector(unittest.TestCase):
+    """deploy/images/postgres-ha: the image keeps the pgvector the platform is tested with (the tag of its PostgreSQL in the mirror list), whatever the package repository has by now"""
+    ROOT = TOOLS.parent
+    PACKAGE = "postgresql-17-pgvector"
+
+    def setUp(self):
+        text = (self.ROOT / "deploy" / "images" / "postgres-ha" / "Dockerfile").read_text()
+        self.lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+        # the commands of the RUN instructions, in order
+        self.commands = [c.strip() for run in re.findall(r"^RUN (.*)", "\n".join(self.lines).replace("\\\n", " "), re.M) for c in re.split(r"&&|\|\||;", run)]
+
+    def test_the_expected_version_is_the_platforms(self):
+        images = yaml.safe_load((self.ROOT / "releases" / "mirror-images.yaml").read_text())["images"]
+        tags = [i["tag"] for i in images if i["source"].startswith("docker.io/pgvector/pgvector@")]
+        self.assertEqual(len(tags), 1, tags)
+        expected = [line.removeprefix("ARG PGVECTOR_VERSION=") for line in self.lines if line.startswith("ARG PGVECTOR_VERSION=")]
+        self.assertEqual(expected, [tags[0].removesuffix("-pg17")])
+
+    def test_pgvector_is_not_installed(self):
+        self.assertEqual([c for c in self.commands if re.match(r"apt(-get)?\b.*\binstall\b", c) and "pgvector" in c], [])
+
+    def test_pgvector_is_held_before_the_upgrade(self):
+        hold = [i for i, c in enumerate(self.commands) if c == f"apt-mark hold {self.PACKAGE}"]
+        upgrade = [i for i, c in enumerate(self.commands) if re.match(r"apt(-get)?\b.*\b(dist-|full-)?upgrade\b", c)]
+        self.assertEqual((len(hold), len(upgrade)), (1, 1), self.commands)
+        self.assertLess(hold[0], upgrade[0])
+        self.assertFalse([c for c in self.commands if c.startswith("apt-mark unhold") or "--ignore-hold" in c])
+
+
+class KindContext(unittest.TestCase):
+    """No script under tests/kind/ talks to whatever cluster kubectl's current context names. A script either defines the wrapper, kubectl() { command kubectl --context "kind-$..." "$@"; },
+    before its first call, or gives --context "kind-$..." on every call. In a script with the wrapper too, a call that a function does not reach (timeout, xargs, env, command...) names it itself.
+    Exempt: `kubectl config`, which reads and writes the kubeconfig and asks no cluster (multinode-cluster.sh puts the current context back after `kind create cluster`)."""
+    KIND = TOOLS.parent / "tests" / "kind"
+    WRAPPER = re.compile(r'^kubectl\(\) \{ command kubectl --context "kind-\$[^"]+" "\$@"; \}', re.M)
+    CALL = re.compile(r"(?<![\w./-])kubectl(?=\s+(\S+)(?:\s+(\S+))?)")
+    PAST_THE_FUNCTION = re.compile(r"\b(command|exec|env|xargs|timeout|nohup|setsid)\b[^|;&()]*$")
+    # names the main cluster's node on purpose: it borrows that node's Calico images (and is there to run beside it)
+    MAIN_NODE = {"multinode-cluster.sh"}
+
+    @staticmethod
+    def code(text):
+        return "\n".join("" if line.lstrip().startswith("#") else line for line in text.splitlines())
+
+    def without_context(self, text):
+        code = self.code(text)
+        wrapper = self.WRAPPER.search(code)
+        bad = []
+        for m in self.CALL.finditer(code):
+            if m[1] == "config" or (m[1] == "--context" and (m[2] or "").startswith('"kind-$')):
+                continue
+            line = code[code.rfind("\n", 0, m.start()) + 1:m.start()]
+            if wrapper and m.start() > wrapper.end() and not self.PAST_THE_FUNCTION.search(line):
+                continue
+            bad.append(code.count("\n", 0, m.start()) + 1)
+        return bad
+
+    def test_every_call_names_the_cluster(self):
+        callers = set()
+        for script in sorted(self.KIND.glob("*.sh")):
+            text = script.read_text()
+            if self.CALL.search(self.code(text)):
+                callers.add(script.name)
+            with self.subTest(script.name):
+                self.assertEqual(self.without_context(text), [], f"{script.name}: kubectl without a context on these lines")
+        self.assertLessEqual({"backup-drill.sh", "failover-drill.sh", "pitr-drill.sh", "smoke.sh", "forward.sh", "full.sh", "multinode-cluster.sh"}, callers)   # the test sees the calls
+
+    def test_no_script_names_the_main_clusters_node(self):
+        for script in sorted(self.KIND.glob("*.sh")):
+            if script.name not in self.MAIN_NODE:
+                with self.subTest(script.name):
+                    self.assertNotIn("kind-control-plane", self.code(script.read_text()))
+
+    def test_the_rule_itself(self):
+        wrapper = 'kubectl() { command kubectl --context "kind-$CLUSTER" "$@"; }\n'
+        for text, bad in ((wrapper + "kubectl get ns\n", []), ("kubectl get ns\n" + wrapper, [1]), (wrapper + "timeout 5 kubectl get ns\n", [2]), (wrapper + "x | xargs kubectl delete\n", [2]),
+                          ('K=(kubectl --context "kind-$CLUSTER")\n', []), ("kubectl --context kind-ha get ns\n", [1]), ("kubectl config current-context\n# kubectl get ns\n", []),
+                          ('kubectl() { command kubectl "$@"; }\nkubectl get ns\n', [1, 2])):
+            with self.subTest(text):
+                self.assertEqual(self.without_context(text), bad)
 
 
 class InotifyCheck(unittest.TestCase):

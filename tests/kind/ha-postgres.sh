@@ -28,6 +28,8 @@ kubectl() { command kubectl --context "kind-$CLUSTER" "$@"; }   # not the global
 mkdir -p "$L"; umask 077
 
 log "the PostgreSQL image with pgvector"
+PGV_WANT="$(sed -n 's/^ARG PGVECTOR_VERSION=//p' deploy/images/postgres-ha/Dockerfile)"   # the version the platform is tested with
+[[ -n "$PGV_WANT" ]] || { echo "FAIL: deploy/images/postgres-ha/Dockerfile names no PGVECTOR_VERSION" >&2; exit 1; }
 load() { local tar; tar="$(mktemp --suffix=.tar)"; docker save --platform linux/amd64 "$1" -o "$tar" 2>/dev/null || docker save "$1" -o "$tar"; kind load image-archive "$tar" --name "$CLUSTER" >/dev/null; rm -f "$tar"; }
 docker image inspect "$OPERAND_BASE" >/dev/null 2>&1 || { echo "BLOCKED: $OPERAND_BASE is not in the Docker daemon (crane pull --platform linux/amd64 $OPERAND_BASE x.tar && docker load -i x.tar)" >&2; exit 2; }
 bash deploy/images/postgres-ha/build.sh "$IMG" >/dev/null   # cached: quick when the Dockerfile has not changed
@@ -140,11 +142,13 @@ fi
 psql_primary() { kubectl -n "$NS" exec -c postgres "$(kubectl -n "$NS" get cluster postgresql -o jsonpath='{.status.currentPrimary}')" -- psql -U postgres -d "${2:-postgres}" -tAc "$1"; }
 log "pgvector, synchronous replication, TLS"
 psql_primary "CREATE DATABASE ha_test" >/dev/null
-[[ "$(psql_primary "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname='vector'" ha_test | tail -1)" =~ ^0\.8 ]] || { echo "FAIL: pgvector is not available in the image" >&2; exit 1; }
+OUT="$(psql_primary "CREATE EXTENSION IF NOT EXISTS vector" ha_test 2>&1)" || { echo "FAIL: the extension vector (pgvector) could not be created: $OUT" >&2; exit 1; }
+PGV="$(psql_primary "SELECT extversion FROM pg_extension WHERE extname='vector'" ha_test)"
+[[ "$PGV" == "$PGV_WANT" ]] || { echo "FAIL: the image has pgvector ${PGV:-(none)}, expected $PGV_WANT (deploy/images/postgres-ha/Dockerfile)" >&2; exit 1; }
 SYNC="$(psql_primary "SELECT count(*) FROM pg_stat_replication WHERE sync_state IN ('sync','quorum')")"
 [[ "$SYNC" -ge 1 ]] || { psql_primary "SELECT application_name, state, sync_state FROM pg_stat_replication"; echo "FAIL: no synchronous standby" >&2; exit 1; }
 psql_primary "CREATE TABLE ha_log (n bigint PRIMARY KEY, at timestamptz DEFAULT now())" ha_test >/dev/null
-echo "PASS: pgvector $(psql_primary "SELECT extversion FROM pg_extension WHERE extname='vector'" ha_test), $SYNC synchronous standby, ssl on: $(psql_primary 'SHOW ssl')"
+echo "PASS: pgvector $PGV, $SYNC synchronous standby, ssl on: $(psql_primary 'SHOW ssl')"
 
 log "a writer through the read-write Service (verify-full), inserting numbered rows"
 kubectl -n "$NS" delete pod writer --ignore-not-found --wait=true >/dev/null

@@ -3,9 +3,11 @@
 #   Keycloak https://127.0.0.1:17443 (the issuer), the shell http://127.0.0.1:17560, the assistant page http://127.0.0.1:17561
 # Starts them in the background (they restart themselves when a pod is replaced) and prints how to sign in.
 #   bash tests/kind/forward.sh          start (idempotent)        bash tests/kind/forward.sh stop
+#   KIND_CLUSTER=NAME ...               the cluster (default kind; kubectl's context kind-NAME, whatever the current one is)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 PIDF=.local/kind-full/forward.pids
+kubectl() { command kubectl --context "kind-${KIND_CLUSTER:-kind}" "$@"; }   # not the current context
 if [[ "${1:-}" == stop ]]; then
   [[ -f "$PIDF" ]] && while read -r p; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done < "$PIDF" || true
   rm -f "$PIDF"; echo "stopped"; exit 0

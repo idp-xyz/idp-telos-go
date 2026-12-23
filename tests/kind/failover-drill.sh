@@ -45,6 +45,8 @@ ensure_forward() { # ensure_forward NAMESPACE SERVICE LOCAL:REMOTE
     ( while true; do kubectl -n "$1" port-forward "svc/$2" "$3" >/dev/null 2>&1 || true; sleep 1; done ) & PFPIDS+=($!)
     for _ in $(seq 1 360); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && return 0; sleep 0.5; done   # after a node restart the API server is away for a minute
     echo "BLOCKED: no forward to $2" >&2; exit 2
+  elif [[ "${KIND_CLUSTER:-kind}" != kind ]]; then   # beside another cluster: what listens there may be that one's
+    echo "BLOCKED: 127.0.0.1:$port is taken, perhaps by a forward to another cluster: stop it (tests/kind/forward.sh stop), this drill makes its own to kind-$KIND_CLUSTER" >&2; exit 2
   fi
 }
 secret_of() { python3 -c "import json,sys; d=json.load(open('$L/clients.json')); print(d['users'].get(sys.argv[1]) or d[sys.argv[1]])" "$1"; }

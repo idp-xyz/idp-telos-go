@@ -11,6 +11,10 @@
 #   5  lose the CMI database (DROP DATABASE), see that the memory is gone, restore it FROM THE BUCKET with the private key
 #      (which lives only in .local/kind-full and is put into the cluster just for this Job; DRILL_SOURCE=local restores from
 #      the volume instead), restart the CMI Pods, and read the memory back as bob
+#
+#   KIND_CLUSTER=NAME bash tests/kind/backup-drill.sh   the cluster (default kind): kubectl's context kind-NAME, whatever the current one is, and
+#      the node NAME-control-plane in 4. Nothing else to set: the bucket's address and keys come from the cluster's Secret backup-target,
+#      as full.sh made it. .local/kind-full must be that cluster's: run this from the checkout that full.sh ran in
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export PATH="$HOME/.local/bin:$PATH"
@@ -20,6 +24,8 @@ ISSUER=https://127.0.0.1:17443/realms/idp
 [[ -f $L/clients.json ]] || { echo "BLOCKED: no $L/clients.json: run tests/kind/full.sh first" >&2; exit 2; }
 log() { echo "== $*"; }
 PFPIDS=()
+NODE="${KIND_CLUSTER:-kind}-control-plane"
+kubectl() { command kubectl --context "kind-${KIND_CLUSTER:-kind}" "$@"; }   # the cluster of the drill, not the current context
 cleanup() { for p in "${PFPIDS[@]:-}"; do [[ -n "$p" ]] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; } || true; done; }
 trap cleanup EXIT
 # a port-forward that is there when we need it (the platform's own forwards may or may not be running)
@@ -29,6 +35,8 @@ ensure_forward() { # ensure_forward NAMESPACE SERVICE LOCAL:REMOTE
     ( while true; do kubectl -n "$1" port-forward "svc/$2" "$3" >/dev/null 2>&1 || true; sleep 1; done ) & PFPIDS+=($!)
     for _ in $(seq 1 360); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && return 0; sleep 0.5; done   # after a node restart the API server is away for a minute
     echo "BLOCKED: no forward to $2" >&2; exit 2
+  elif [[ "${KIND_CLUSTER:-kind}" != kind ]]; then   # beside another cluster: what listens there may be that one's
+    echo "BLOCKED: 127.0.0.1:$port is taken, perhaps by a forward to another cluster: stop it (tests/kind/forward.sh stop), this drill makes its own to kind-$KIND_CLUSTER" >&2; exit 2
   fi
 }
 secret_of() { python3 -c "import json,sys; d=json.load(open('$L/clients.json')); print(d['users'].get(sys.argv[1]) or d[sys.argv[1]])" "$1"; }
@@ -112,7 +120,7 @@ echo "PASS: the memory survives a PostgreSQL Pod restart ($BEFORE records, the m
 if [[ "${NODE_RESTART:-0}" == 1 ]]; then
   log "4 the node restarts"
   cleanup; PFPIDS=()
-  docker restart kind-control-plane >/dev/null
+  docker restart "$NODE" >/dev/null
   for _ in $(seq 1 120); do kubectl get nodes 2>/dev/null | grep -q " Ready" && break; sleep 2; done
   for _ in $(seq 1 90); do kubectl get nodes >/dev/null 2>&1 && break; sleep 2; done
   wait_pg
