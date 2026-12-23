@@ -558,7 +558,7 @@ docker rm -f sbx-dind sbx-dind2                   # gVisor 的 docker-in-docker�
 | **CMI 要委派并 `sessionBound`**（idp-host D68） | 三个工具**只用成员的令牌**，从不用 HOST 自己的 CMI 密钥或自己签发的服务令牌（CMI 让写入服务与管理员凭文档 id 读任何成员的个人库，服务令牌一旦被工具用上，每个成员的个人库就对模型开着）。所以 `cmi.auth.mode` 必须是 `delegation`（RFC 8693 令牌交换，受众 `idp-cmi`）；**`cmi.auth.sessionBound: true`**：交换带 refresh token（`standard.token.exchange.enableRefreshRequestedTokenType: SAME_SESSION`），worker 在过期前续期、CMI 回 401 时续期一次再发，续期后存回；不是 sessionBound 时令牌到期后工具回"不可用"，运行照常做完。CMI 是静态密钥或 `client_credentials` 接入时，这三个工具不提供，开头那次解析、D24 的复验与 D33 的写回仍照旧用 HOST 自己的凭据。令牌存不下或解不开（密钥轮换、损坏）时工具不提供，运行不挂（D69-4）。**Keycloak（只在 dev/test）**：HOST 的客户端 `idp-host` 本来就有 `standard.token.exchange.enableRefreshRequestedTokenType: SAME_SESSION`、受众 `idp-cmi` 与成员的 `tenant_id`、`roles` 映射，**`deploy/keycloak/realm.py` 没有为此改客户端**；只多了两个成员用户 `dave`、`erin`（`ws-member`、`host-user`、`cmi-reader`），给 PATH P3 用（bob 与 carol 被 P0、P2 擦除） | PATH P3a（CMI 记的请求者是成员，不是 HOST 的服务账号）、P3e（运行结束后 `runs.cmi_credential` 为空） | 换身份提供方时：支持"带 refresh token 的、绑定会话的令牌交换"（RFC 8693 的 SAME_SESSION 的对应物），否则只能不绑定会话 |
 | **调到 HOST 的令牌也要带会话**（2026-11-26 kind 验收发现） | HOST 的 `cmi.auth.sessionBound` 要求它收到的令牌属于一个会话；上游（Workspace 给 HOST 的令牌交换）不带会话时，身份系统拒绝交换（Keycloak 报 `Refresh token not valid as requested_token_type`） | HOST 照 `onError: skip` 跳过运行开始那次检索，运行上没有 `contextPackageId`，三个知识工具也不可用；HOST 日志有 `CMI context skipped … token exchange refused` | Workspace 给 HOST 的交换同样设 `sessionBound: true`（`deploy/kubernetes/full/kustomization.yaml`、compose 的 Workspace 配置都已设）；换身份系统时，确认它能为会话内的令牌换出带刷新令牌的令牌（RFC 8693） |
 | 发布件的 `context.tools` 与 `context.rewrite`（idp-host D65、D66，契约 1.12.0） | `context.tools`：`knowledge__search {query, entities?, asOf?, knowledgeBases?, docTypes?}`、`knowledge__read {documentId, locator?}`、`knowledge__find {documentId, text}`，要 `context.cmi: true`，至多三项、不重复；工具不经网关、前缀 `knowledge__` 归 HOST（允许列表不能写，网关同名的工具也不提供）；参数严格校验（键名逐字符、类型、长度），校验不过不发给 CMI；CMI 的错误只映射成 HOST 自己的话（404 = "not found or not visible"，401/403 = 不可用或无权，422 = 请求被拒，429 = 忙，其余 = 服务不可用），CMI 的正文、地址、令牌不进结果；`toolExecution: caller` 的运行不提供。每次调用一个包、一条事件 `idp.host/context.package {packageId, digest, tool, query | documentId+locator | documentId+text, itemCount, firstIndex, returned}`；**引用编号在一次运行里连续**（开头的包的知识条目编 `[1]…`，工具的包接着编，计数器就是运行自己事件里最后一个编号之后的数，所以接手与重启都接着编）；**D44**：带对外工具或可能用外部模型的运行，结果按租户上限筛，扣下的记 `idp.host/context.withheld`，**HOST 不把敏感上限传给 CMI**（传了条目会在 CMI 那里悄悄消失，记不到、也告诉不了模型）；**没有记下上限而带对外工具的运行，知识工具的结果全部扣下**（`noCeiling: true`）；工具结果在线程历史里一律包成不可信。`context.sources` 对 read 与 find 同样有效（交给 CMI，范围外的文档答 404）。`context.rewrite: off`（缺省）或 `model`：线程里已有前文时，运行开始那次解析之前，由发布件自己的模型（HOST 受管的模型调用：低思考强度、温度 0、输出上限 128 token、只给最近 6 条前文各截 600 字符；回答必须是非空的一行、至多 300 字符、不被输出禁用模式命中，否则用原话）把问题改写成不依赖上文的一句；事件 `idp.host/context.rewrite {mode, outcome: rewritten | unchanged | fallback, original, query, reason?, provider, model, promptTokens, completionTokens, latencyMs}` 在 `context.resolved` 之前，`resolved` 也带 `query`；改写先问 D15 的额度，token 记进运行的第 0 步与 `runs.tokens_used`；读租户策略失败时不改写；幂等重放在改写之前返回已存的运行。**平台验收用的发布件**（PATH P3 自己创建）：三个工具全开加 `rewrite: model`、同样但 `rewrite` 关、限定来源、用外部模型、没有工具 | PATH P3a、P3c、P3d、P3f | 发布件按需开；**已有发布件不用改** |
-| `IDP_HOST_REWRITE_TIMEOUT` 与 `providers[].reasoningEffort` | `IDP_HOST_REWRITE_TIMEOUT`：改写那次模型调用的总时限，缺省 `8s`（创建运行的请求因此最多多等这么久，只在有前文且发布件开了改写时）；超时用原话，事件 `outcome: fallback`、`reason: timeout`。`providers[].reasoningEffort: true`：声明这个提供者认 OpenAI 兼容的 `reasoning_effort`，改写才把"低"发给它；没有声明就不发，OpenAI 的非推理模型不会因此拒绝。平台的模型替身两处都设了（compose 的 `host.yaml` 由 `e2e.sh` 写，kind 在 `deploy/kubernetes/full/kustomization.yaml` 的 `idp-host-providers`），另有一个同样的提供者 `local-ext`（没有 `external: false`，即对外的模型），只有 PATH P3c 的发布件用它 | PATH P3d（`run_steps` 第 0 步在改写开着时有一行、关着时没有） | 其它适配器忽略思考强度；D63-2 的其余部分没有做 |
+| `IDP_HOST_REWRITE_TIMEOUT` 与 `providers[].reasoningEffort` | `IDP_HOST_REWRITE_TIMEOUT`：改写那次模型调用的总时限，缺省 `8s`（创建运行的请求因此最多多等这么久，只在有前文且发布件开了改写时）；超时用原话，事件 `outcome: fallback`、`reason: timeout`。`providers[].reasoningEffort: true`：声明这个提供者认 OpenAI 兼容的 `reasoning_effort`，问题改写和事实提取（第三十一批起）才把"不思考"（`none`）发给它；没有声明就不发，OpenAI 的非推理模型不会因此拒绝。平台的模型替身两处都设了（compose 的 `host.yaml` 由 `e2e.sh` 写，kind 在 `deploy/kubernetes/full/kustomization.yaml` 的 `idp-host-providers`），另有一个同样的提供者 `local-ext`（没有 `external: false`，即对外的模型），只有 PATH P3c 的发布件用它 | PATH P3d（`run_steps` 第 0 步在改写开着时有一行、关着时没有） | 其它适配器忽略思考强度；D63-2 的其余部分没有做 |
 | 契约版本 | `idp.telos.cmi` **1.7.0**（只做新增：`ContextItem.match` 增 `exact`、增 `hits`、`hitCount`，`KnowledgeDocument` 增写入字段 `awaitsOriginal`；**行为差别在契约之外**：见上面 409）；`idp.telos.host` **1.12.0**（只做新增：`ContextPolicy.tools`、`ContextPolicy.rewrite`；事件 `context.package`、`context.rewrite` 与 `context.resolved` 的新字段不属于 schema）。`idp-contracts` 里的副本与组件仓库的 `api/contracts` 逐字节相同（`validate.py`：362 个用例、51 条不变量）；旧版本文件保留；**HOST 钉着的 CMI 契约副本还是旧版本，矩阵里记为"落后但向后兼容"**，HOST 之后在自己的仓库里加 1.7.0 的副本 | `idp-contracts/registry.json`；`python3 tools/platform.py matrix` | 消费者按需升级 |
 | 平台（验收，PATH P3） | compose 与 kind 的验收新增 PATH P3（同一份 `deploy/compose/path_p3.sh`，在 P2 之后、PATH C 之前；成员是 dave 与 erin，管理员是 alice；用 HOST 的模型替身的 `know:`、`know-dig:`、`know-read:`、`call:` 流与它的改写，没有任何别的模型调用）：**P3a** dave 的运行先搜再在第一个结果的文档里找一段话、另一次先搜再读第 2 页，每次调用一个包事件，编号接着开头的包往下编，回答引用的编号都是给过的，CMI 记的请求者是 dave 而不是 HOST 的服务账号；**P3b** dave 读自己的个人笔记可以，读 erin 的是 "not found or not visible"，alice（`ws-admin`）经 HOST 的工具读 dave 的笔记也是（read 与 find），alice 直接调 CMI：不点名 404、点名 dave 的主体作用域读到并记 `knowledge.read_other`；**P3c** 同一个问题，外部模型的运行里机密段落被扣下（`context.withheld`，byLevel 机密），企业自己的模型的运行里给出（这一步里租户的 `readerCeiling` 临时升到 `confidential`，用后放回，同 PATH N (d)）；**P3d** 追问被改写，CMI 收到的是改写后的问句，关掉改写时没有改写事件、CMI 收到原话、运行没有第 0 步（改写的那次模型调用）；**P3e** 运行结束后这条路径的运行没有一个还留着 `runs.cmi_credential`；**P3f** `context.sources` 限定时 read 与 find 别的来源的文档是 "not found or not visible"，没有来源规则的发布件读得到；**P3g** 擦除文档后读与找做的包（包括一次没找到的 find）被擦掉，`knowledge__read` 找不到它。CI 的必过清单里加了 P3a 到 P3g | `PASS: PATH P3a` 到 `P3g` | 模型替身没有按请求计数的接口，"没有多余的模型调用"靠运行的第 0 步与改写事件证明；没有在运行**进行中**检查令牌确实存着（要一个停在确认上的运行，没做） |
 
@@ -762,7 +762,7 @@ printf '%s\n' "$SUBJECT" | tools/erase_subject.py --config erase-eli.json --stat
 
 **`reasoningEffort: true`**（旧开关）
 - 仍然有效，等于给所有模型配置 `reasoning_effort` 四档，`off` 发 `none`。
-- **不认 `none` 的旧推理模型要单独配置片段**，否则问题改写（D66 请求 `off`）会失败，退回原问题。
+- **不认 `none` 的旧推理模型要单独配置片段**，否则问题改写（D66 请求 `off`）会失败，退回原问题；**事实提取（第三十一批起也请求 `off`）每次都会失败**（`extract_failed`，只有一条 Warn）。这个开关和按模型的片段不能同时写：这种模型要去掉开关，改成给它单独写 `effort` 片段。
 
 **`structured.validationBudget`**
 - 缺省 5 000 000 个工作单位，可设范围 1 000 到 50 000 000。
@@ -1145,6 +1145,37 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（第三十、三十一、三十二批：收工清单里剩下的几处，2026-12-23）
+
+idp-cmi（D101）、idp-host（D345）、idp-workspace（D103、D104）。三个组件都没有迁移、没有改清单、契约不变。**idp-workspace 的规则文件 `deploy/observability/alerts.yaml` 要重新加载**（七条告警变八条）。组件之间没有先后要求。
+
+### idp-cmi：写入不再在数据库事务里等嵌入端点；文档带键重试不再写出第二个版本
+
+- **记忆、事实、归并、共享的写入先提交，再去嵌入。** 以前这四种写入在事务里调嵌入端点：端点慢的时候事务、连接和锁一直开着，连接池（缺省只有几条）被占满之后 `/readyz` 和 `idp_cmi_db_up` 读起来就是"数据库断了"。现在记录提交之后，在不占任何连接的情况下嵌入，再用一个很短的事务把向量写上。
+- **正常情况下没有可见的变化**：写入被应答时它已经有向量。**嵌入端点慢或断的时候**：写入照样成功（201），向量由后台的投影稍后补上（缺省每 30 秒一轮）——在那之前这条记录只能按字面找到，按语义找不到。以前嵌入失败时也是这样。
+- **新的配置项 `embedding.writeTimeout`**（缺省 3 秒）：写入的调用方在记录提交之后最多等向量这么久。它比 idp-host 给一次写入的 5 秒短，所以端点挂住时 idp-host 在放弃之前就拿到应答。同时在嵌入的写入至多 8 个，多出来的不等、直接留给投影。
+- **不带幂等键的写入，重复的窗口变大了。** 以前调用方在嵌入期间超时，什么都没留下；现在记录已经提交，调用方若不带键重试，会再写一条。受影响的是不带键的 `POST /v1/memory/records` 和共享（它没有幂等键）。idp-host 总是带键，事实按键合并，都不受影响。你自己的工具若不带键写记忆并自动重试，给它带上键。
+- **文档（`POST /api/v1/knowledge/documents`、`POST /v1/knowledge/documents`）与它的幂等键现在一起提交**，带同一个键重试不再写出同一个地址的第二个版本（第二十九批须知里那一条不再成立）。重放不再重新分块和嵌入。
+- **调低外部模型的敏感级别上限更可靠了**：以前上限在一次嵌入期间被调低，那次嵌入的向量仍会写回去，直到下一次改策略才清；现在写向量的那一刻会核对当前的上限。**文档块的后台嵌入还有这个缺口**（没有改，记在 idp-cmi 的 README 里）。
+- 滚动升级与回滚期间新旧副本并存时的窗口，与第二十九批相同，现在文档也适用。
+
+### idp-host：事实提取不再让模型思考
+
+- **变化**：`cmi.remember` 的事实提取以前不说思考强度。在 `openai-responses` 类型的提供方上，模型就按缺省的强度思考——对着真实接口量过：一次提取输出 262 个 token，其中 137 个是思考；600 个 token 的上限里包含思考，不够的时候答案被截断，以前记成"答的不是 JSON"。现在提取明确要求不思考（与问题改写一样），同一轮对话输出 125 个 token，事实一样。
+- **新的结果值 `extract_truncated`**（`idp_host_memory_writes_total` 的 `outcome`）：答案到了上限而且 JSON 不完整。看到它就是 600 不够用了（事实很多很长）；日志里带着输出与思考的 token 数。写完了完整 JSON 又说到上限的答案照旧算成功。
+- **要动手的一种情况：不接受"不思考"（`none`）的模型。** 升级后这种模型的每次提取都会失败（提供方答 400；迹象只有一条 Warn 和 `extract_failed`）。`openai-responses` 的提供方：给这个模型写 `effort: {off: {reasoning: {effort: minimal}}}`（或 `low`）。`kind: openai` 且写了 `reasoningEffort: true` 的提供方同理——那个开关和按模型的片段不能同时写，要去掉开关、给模型单独写片段。没写 `reasoningEffort` 的本机模型：请求与以前逐字节相同，不受影响。
+- 没有量的：关掉思考后提取的质量只在一轮对话上看过（八条对八条）。
+
+### idp-workspace：自己的失败不记在别的系统头上；日志不带对象的地址
+
+- **签文件票据失败（Workspace 自己的签名密钥坏了）现在答 500**，以前答 502——"下游出错"的告警会响，说的却是"Workspace 自己没事"。新告警 **`IdpWorkspaceSigningFailed`**（15 分钟内出现过就响，warning）。它进了错误预算。
+- **`idp_workspace_invocations_total` 的 `outcome` 多了两个值**：`internal`（在调到目标之前 Workspace 自己失败了）和 `credential`（换不到令牌、凭据文件读不了、没配 webhook 的签名密钥）。以前这两种都记成目标的失败：身份提供方一断，`IdpWorkspaceTargetFailing` 会说所有目标都在失败。现在它不为这两种触发，分母里也不算它们；**对成员的应答没有变**（换不到凭据仍是 502 `TARGET_UNAVAILABLE`）。502 的那条告警照旧会响，它的说明里写了先看 `outcome="credential"` 的占比。按 `outcome` 画的面板会多出两条线。
+- **日志**：
+  - 通用的两条失败日志（"request failed"、"a call to another system failed"）字段 `path` 改名为 **`route`**，值是路由模板（如 `GET /v1/workspaces/{ws}/files/{id}/content`），不再是带着成员、运行、文件标识的原始路径。
+  - **调别的系统失败时，日志里只有对方的协议和主机**，不再有路径和查询串。以前下游连不上时会把完整的地址写进日志：运行的 id、文件的 id、`owner=<某人>`；擦除的日志在对象存储断开时会写下**被擦除者**的文件标识。一共改了七处。
+  - 代价：这两条通用日志和追踪都不再说"是哪个对象"。要知道是哪个，看那些本来就按字段记了标识的日志（调用、运行、文件各自的那几条）。
+- **已知的限度**：升级前记下的签名失败，带同一个幂等键重试时现在重放成 500（以前 502）；密钥修好之后同一个键仍然得到 500。新告警在 Prometheus 的数据断档超过 15 分钟之后，可能为一次旧的计数响一下。
+
 ## 升级须知（第二十八、二十九批：idp-cmi 不丢也不重写记忆；告警规则与写入计数做到它们自己说的事，2026-12-23）
 
 idp-cmi（D99、D100）。没有迁移，没有改清单，契约不变。**规则文件 `idp-cmi/deploy/observability/alerts.yaml` 要重新加载。**
@@ -1156,7 +1187,7 @@ idp-cmi（D99、D100）。没有迁移，没有改清单，契约不变。**规�
 - **滚动升级和回滚的那一会儿仍有旧行为。** 新旧副本并存时，旧副本不排队、也先提交记录再存键：一个键一边打到旧副本、一边打到新副本，仍可能两条。从新版本这一侧修不了；升级完成后就没有了。不要为此改成先停后起——idp-host 四次尝试之间一共只等几秒，几秒钟连不上就会丢记忆，更糟。
 - **一个取舍。** idp-host 的最后一次尝试恰好在存键时超时：以前记录留下了，现在整个回滚，这条记忆没写成（idp-host 记 `failed`）。宁可这样，也不要悄悄多一条。
 - **节点凭空消失（断电、网络分区）时**，PostgreSQL 要等 TCP 保活超时（Linux 缺省 2 小时）才释放那个键的锁，这期间带这个键的重试都会超时。进程崩溃或被杀没有这个问题。可以把服务端一侧的保活调短：在 idp-cmi 的数据库连接串里加 `tcp_keepalives_idle=30&tcp_keepalives_interval=10&tcp_keepalives_count=3`（这三个是 PostgreSQL 的会话参数，连接时带上即可；注意名字带 `tcp_` 前缀，不是 libpq 客户端的 `keepalives_idle`——后者 idp-cmi 的驱动会当成服务端参数发过去，连接会被拒绝），或者在数据库上给 idp-cmi 的角色设同样的值。
-- **文档写入的键仍是老行为**：文档已提交、键没存成时，同一个键重试会写出同一个 `uri` 的第二个版本（读的人只看到新的那个）。平台里没有任何组件给文档写入带键；你自己的工具若带了键并自动重试，要知道这一点。
+- **文档写入的键仍是老行为（第三十批改掉了，见上一节）**：文档已提交、键没存成时，同一个键重试会写出同一个 `uri` 的第二个版本（读的人只看到新的那个）。平台里没有任何组件给文档写入带键；你自己的工具若带了键并自动重试，要知道这一点。
 - **已经存在的重复记忆不会被这次升级清掉。**
 
 **升级顺序：规则与镜像谁先都行**，回滚镜像也安全。新规则配旧镜像：探针已经不算了，但下面"写入计数"的变化还没有；旧规则配新镜像：新的结果 `failed` 进了比例告警的分母，配额告警已经修好。
@@ -1285,7 +1316,7 @@ idp-workspace（D97–D100）。没有迁移，契约不变。回滚退回上一
 - 被认证拒绝的请求（401）记在它所请求的那个路由下；**追踪里 401 的跨度名也从 `方法 (unmatched)` 变成了路由模板**。
 - 内部的文件端点是另一个监听，**不在**这些指标里。
 
-**已有的系列多了一个标签**：`idp_workspace_invocations_total` 新增 `outcome`（`succeeded`、`refused`、`unavailable`）。按 `target`、`status` 看它的查询要加 `sum by (...)`，否则会多出几条线。`unavailable` 是目标连不上或答了 5xx（webhook 的 5xx 也算）。
+**已有的系列多了一个标签**：`idp_workspace_invocations_total` 新增 `outcome`（`succeeded`、`refused`、`unavailable`；第三十二批起还有 `internal` 与 `credential`，见那一批的须知）。按 `target`、`status` 看它的查询要加 `sum by (...)`，否则会多出几条线。`unavailable` 是目标连不上或答了 5xx（webhook 的 5xx 也算）。
 
 **七条告警**（`idp-workspace/deploy/observability/alerts.yaml`）：
 
@@ -1302,7 +1333,7 @@ idp-workspace（D97–D100）。没有迁移，契约不变。回滚退回上一
 - 分清两种 5xx：Workspace 里**下游出问题答 502，它自己的毛病答 500**。预算告警只看 500，所以下游的故障不会为 Workspace 呼人。例外：界面的几个路由会把 idp-host 自己的 500 原样转出来，会算进预算。
 - 三个探针的路由（`/healthz`、`/readyz`、`/version`）不算流量。
 - Workspace 自己卡住、调用方先走了的请求记成 499，预算告警看不到——它们仍然计入延迟，`InvokeSlow` 看得到。
-- 已知的不准：签文件票据失败答的是 502，会被算成下游的问题，其实是 Workspace 自己的。
+- ~~已知的不准：签文件票据失败答的是 502，会被算成下游的问题~~：第三十二批改了，答 500，调用结果记 `internal`，有自己的告警。
 
 **compose**：workspace 服务打开了指标监听，发布在 `127.0.0.1:19566`；PATH A 末尾读它。
 
