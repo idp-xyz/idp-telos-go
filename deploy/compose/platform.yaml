@@ -672,7 +672,7 @@ services:
     image: ${IDP_WORKSPACE_IMAGE:-idp-workspace:dev}
     command: [serve]
     networks: [edge, upstream, data, bridgenet]   # bridgenet: the bridge's internal API (connected services, idp-workspace D30)
-    ports: ['127.0.0.1:8560:8560']
+    ports: ['127.0.0.1:8560:8560', '127.0.0.1:19566:9566']   # 9566: Prometheus metrics (PATH A reads them there)
     environment:
       IDP_DEV_MODE: 'true'   # only for the ephemeral app-token key; tokens come from Keycloak (JWKS)
       IDP_DATABASE_URL: postgres://idp_ws_svc:${IDP_WORKSPACE_DB_PASSWORD}@postgres:5432/idp_workspace?sslmode=disable
@@ -680,6 +680,7 @@ services:
       IDP_ERASER_DATABASE_URL: postgres://idp_ws_eraser_svc:${IDP_WORKSPACE_ERASER_DB_PASSWORD}@postgres:5432/idp_workspace?sslmode=disable
       IDP_WORKSPACE_ERASURE_KEY: ${IDP_WORKSPACE_ERASURE_KEY:?run deploy/compose/e2e.sh}
       IDP_WORKSPACE_LISTEN: 0.0.0.0:8560
+      IDP_METRICS_LISTEN: 0.0.0.0:9566
       IDP_WORKSPACE_ISSUER: https://127.0.0.1:7443/realms/idp
       IDP_WORKSPACE_JWKS_URL: http://keycloak:7080/realms/idp/protocol/openid-connect/certs
       IDP_WORKSPACE_OIDC_CLIENT_ID: workspace-shell

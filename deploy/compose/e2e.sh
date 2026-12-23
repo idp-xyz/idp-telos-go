@@ -880,6 +880,24 @@ OWNER="$(echo "$RUNDOC" | field "['owner']")"
 INVLIST="$(call 200 GET "$WS/v1/workspaces/us-ops/invocations" "$BOB" | field "['invocations'][0]['result']['id']")"
 [[ "$INVLIST" == "$RUN" ]] || { echo "FAIL: the Workspace's invocation record names $INVLIST, not $RUN" >&2; exit 1; }
 echo "PASS: PATH A — bob (Keycloak) -> Workspace (token exchange) -> HOST run $RUN (owner $OWNER) -> CMI package $PKG with the pickup policy -> bob's inbox: $RESULT"
+# what the Workspace counted of it (idp-workspace D97): the route's pattern and nothing that names the workspace or the run
+WSMETRICS="$(curl -sf --max-time 10 --noproxy '*' http://127.0.0.1:19566/metrics)" || { echo "FAIL: the Workspace's metrics (127.0.0.1:19566) do not answer" >&2; exit 1; }
+WSCOUNTED="$(python3 -c "
+import re,sys
+text=sys.stdin.read()
+counts=re.findall(r'^idp_workspace_http_requests_total\{route=\"([^\"]*)\",status=\"(\d+)\"\} (\d+)$', text, re.M)
+invoked=[int(n) for route,status,n in counts if (route,status)==('POST /v1/workspaces/{ws}/actions/invoke','201')]
+assert invoked and invoked[0]>=1, ('the member\'s invoke is not counted under its route', counts)
+routes=set(re.findall(r'[{,]route=\"([^\"]*)\"', text))
+bad=[r for r in routes if r!='unmatched' and not re.fullmatch(r'(GET|POST|PUT|PATCH|DELETE) /\S*', r)]
+assert not bad, ('no pattern', bad)
+named=[l for l in text.splitlines() if 'us-ops' in l or '$RUN' in l]
+assert not named, ('a name of the path is in the metrics', named[:3])
+info=re.findall(r'^idp_workspace_info\{version=\"([^\"]*)\"\} 1$', text, re.M)
+assert info, 'no idp_workspace_info'
+print(f'{invoked[0]} invoke(s) with 201, {len(routes)} routes, every one a pattern, version {info[0]}')
+" <<<"$WSMETRICS")" || { echo "FAIL: the Workspace's metrics (above)" >&2; exit 1; }
+echo "PASS: PATH A — the Workspace's metrics count bob's invoke under its route, and name neither the workspace nor the run: $WSCOUNTED"
 path_end A; else path_skip A; fi
 
 if want B; then path_start B
