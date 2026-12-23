@@ -1,4 +1,5 @@
-"""PATH V1 (images a member attaches go to the models that can see them; idp-host ADR-0001 D202-D214, contract idp.telos.host 1.17.0; idp-workspace D40; docs/adr/image-input-design.md sections 8, 14.5 and 15).
+"""PATH V1 (images a member attaches go to the models that can see them, and are shown to them again in the later questions of the conversation; idp-host ADR-0001 D202-D214 and D339-D342, contracts idp.telos.host 1.17.0 and 1.23.0; idp-workspace D40 and D101;
+docs/adr/image-input-design.md sections 8, 14.5 and 15, docs/adr/vision-followups-design.md sections 2 and 7).
 
     python3 -I deploy/compose/v1_check.py CONFIG.json
 
@@ -11,7 +12,7 @@ The images are made here with the Python standard library only (nothing binary i
   internal-blocks.png, secret-blocks.png   plain four-block PNGs with a tEXt Author (the second is uploaded as confidential)
   giant.png           6000x6000 (36 million pixels: over images.maxPixels) of about 100 KB; side.png 8200x400 (over images.maxSide); thin.png 8200x8 (a shortest side under 16: shape); big.jpg over 5 MiB (images.maxBytes)
 The model double (idp-host tests/fixtures/fakemodel, vision mode) can see only with the model `vision-double`; it decodes what it is given, holds it to what the HOST promises to send (a broken promise is a 400 `vision_assert:<rule>` and a line `strict-400` in its log),
-answers `seen N: <type> <w>x<h> sha256:<12> meta:none` and writes each image it receives to its image directory.
+answers `seen N: <type> <w>x<h> sha256:<12> meta:none` and writes each image it receives to its image directory. An image of an earlier message it takes only when the HOST's note declares it as earlier:N, and says so apart: `seen 0; earlier 2: ...`.
 
 What this path needs of the double that its vision mode does not do today (it answers `seen N: ...` to the FIRST request of any run that has images, so a run with images never calls a tool): when the last user message starts with `edit ` or `call:` the
 double must run its flow as usual (the image checks still hold for every request) instead of answering `seen`. V1a (the sandbox import after image.shown) and V1i (a confirmation, then the resume) need it; V1d does not (its images are all refused: no image part).
@@ -447,15 +448,44 @@ ok('V1e', f'{EXT} (local-vision, with the external local-ext as fallback; tenant
 
 # ------------------------------------------------------------------------------------------------------------------------------- V1g
 STEP[0] = 'V1g'
-v_before = (views_of(f_jpg), views_of(f_png))
-run_g, _ = ask('vision', f'and what was in them? v1g{R}', thread=T_A)
-done(run_g)
-bg = bodies('fakemodel', f'v1g{R}')
-need(bg and all(image_parts(b) == 0 and 'data:image' not in json.dumps(b) for b in bg), 'a request of the follow-up turn has an image part')
-need(any('you cannot see it now' in json.dumps(b) for b in bg), 'the follow-up turn has no placeholder line for the earlier image')
-need((views_of(f_jpg), views_of(f_png)) == v_before, 'the follow-up turn fetched an image again')
-need(not custom(events(run_g), 'idp.host/image.shown'), 'the follow-up turn shows an image')
-ok('V1g', 'a follow-up question in the conversation of V1a: no image part in any request, one placeholder line per image after the first message ("shown only in the run that message started"), no new file.viewed, no image.shown')
+HINT = 'you cannot see it now'
+EARLIER = re.compile(r'earlier:\d')      # how the note on images names an image of an earlier message
+
+
+def user_digests(body):
+    """The images of each user message of a logged request, oldest first: the first 12 characters of the digest of each (the double logs `[<n> bytes sha256:<12>]` in place of a data URL)."""
+    return [re.findall(r' bytes sha256:([0-9a-f]{12})\]', json.dumps(m.get('content'))) for m in body['messages'] if m.get('role') == 'user']
+
+
+def hints(body):
+    return json.dumps(body, ensure_ascii=False).count(HINT)
+
+
+def follow_up(action, marker, thread=None):
+    """A question without files; returns its events and the requests it made of the double (a later question of the same conversation has the marker in its history: read them now)."""
+    run, _ = ask(action, f'and what was in them? {marker}{R}', thread=thread)
+    done(run)
+    bs = bodies('fakemodel', f'{marker}{R}')
+    need(bs, f'the double logged no request of {marker}')
+    return run, events(run), bs
+
+
+v_before, s_before = (views_of(f_jpg), views_of(f_png)), strict400s()
+run_g, evs_g, bg = follow_up('vision', 'v1g', T_A)
+was = [x[3] for x in seen]      # what the double was given in V1a: the JPEG, the PNG
+for b in bg:
+    got = user_digests(b)
+    need(len(got) == 2 and got[0] == was and got[1] == [], f'the images of the user messages of the follow-up: {got} (want {was} on the first message, as in the first run, and none on the last)')
+    need(hints(b) == 0, 'the follow-up says that an image it is shown cannot be seen')
+sh_g = custom(evs_g, 'idp.host/image.shown')
+need([x['ref'] for x in sh_g] == ['earlier:1', 'earlier:2'] and [x['mediaType'] for x in sh_g] == ['image/jpeg', 'image/png'], f'image.shown of the follow-up: {sh_g}')
+need(not custom(evs_g, 'idp.host/image.refused') and not custom(evs_g, 'idp.host/image.earlier_ignored') and not custom(evs_g, 'idp.host/image.unsupported'), 'an earlier image was refused, ignored or not supported')
+need((views_of(f_jpg), views_of(f_png)) == (v_before[0] + 1, v_before[1] + 1), f'file.viewed after the follow-up: {(views_of(f_jpg), views_of(f_png))}, before it {v_before} (want one more each)')
+need(answer(evs_g).startswith('seen 0; earlier 2:') and [x[3] for x in SEEN.findall(answer(evs_g))] == was, f'the double saw {answer(evs_g)!r}')
+need(strict400s() == s_before, 'the double refused the follow-up (strict-400): an image that the note does not declare, or one that it declares and that is not there')
+need(sql('idp_host', f"SELECT count(*) FROM runs WHERE id = '{run_g}' AND input ? 'earlierImages' AND input::text NOT LIKE '%eyJ%' AND file_tickets IS NULL") == '1', 'the run keeps a ticket, or does not say which earlier images it was offered')
+ok('V1g', 'a follow-up question in the conversation of V1a, without a file (idp-workspace D101, idp-host D339 to D342): the two images are in the user message they came with, byte for byte what the first run sent (the double\'s digests), and none is in the new message; '
+          'image.shown for earlier:1 and earlier:2, one more file.viewed each, no line saying they cannot be seen, no strict-400, no ticket in what is kept of the run')
 
 # ------------------------------------------------------------------------------------------------------------------------------- V1h
 STEP[0] = 'V1h'
@@ -472,6 +502,40 @@ need(len(bh) >= 2 and image_parts(bh[0]) == 1 and all(image_parts(b) == 0 for b 
 need(strict400s() == s400, 'the 400 of a model that cannot see counted as a strict-400')
 need(views_of(f_h) == 1, 'the image was fetched more than once')
 ok('V1h', f'400 net: {CLAIM} (vision: true for a model that cannot see) was sent the image, answered 400 image_input_not_supported, the HOST asked again without it (image.refused reason provider, model.error retry_images_off), the run COMPLETED; not a strict-400, one file.viewed')
+
+# ------------------------------------------------------------------------------------------------------------------------------- V1k, V1l
+STEP[0] = 'V1k'
+v_before = (views_of(f_jpg), views_of(f_png), views_of(f_c))
+_, evs_k, bk = follow_up('vision', 'v1ka')      # a new conversation
+need(all(image_parts(b) == 0 and hints(b) == 0 and not EARLIER.search(json.dumps(b)) for b in bk) and not custom(evs_k, 'idp.host/image.shown') and not custom(evs_k, 'idp.host/image.earlier_ignored'), 'a new conversation knows of the images of another one')
+_, evs_k, bk = follow_up('text', 'v1kb', T_C)      # the model that cannot see
+need(all(image_parts(b) == 0 and hints(b) == 1 and 'cannot see images' not in json.dumps(b) and not EARLIER.search(json.dumps(b)) for b in bk), f'the follow-up of the text-only agent: image parts {[image_parts(b) for b in bk]}, lines {[hints(b) for b in bk]} (want the one line about the earlier image and no apology)')
+need(not [e for e in evs_k if e.get('type') == 'CUSTOM' and str(e.get('name', '')).startswith('idp.host/image.')], 'an image event in the follow-up of the text-only agent')
+need((views_of(f_jpg), views_of(f_png), views_of(f_c)) == v_before, 'an image was fetched for a run that shows none')
+st, js = call(WS, 'DELETE', f'/v1/workspaces/us-ops/files/{f_png}', DAVE)
+need(st == 204, f'dave deleting a file: HTTP {st} {js}')
+_, evs_k, bk = follow_up('vision', 'v1kc', T_A)      # one of the two images of V1a is gone
+for b in bk:
+    got = user_digests(b)
+    need(len(got) == 3 and got[0] == was[:1] and got[1:] == [[], []] and hints(b) == 1, f'after a file was deleted: images {got}, {hints(b)} lines (want the JPEG alone on the first message and one line)')
+    line = next(m['content'] for m in b['messages'] if isinstance(m.get('content'), str) and HINT in m['content'])
+    need(PNG in line and JPG not in line, f'the line is about another image: {line}')
+need([x['ref'] for x in custom(evs_k, 'idp.host/image.shown')] == ['earlier:1'] and views_of(f_png) == v_before[1], 'the deleted image was shown or fetched')
+ok('V1k', f'what a follow-up is not shown: in a new conversation nothing of the images of another; for {TEXT}, whose model cannot see, one line about the earlier image, no "cannot see images", no image event and no file.viewed; after dave deleted the PNG, the JPEG alone on its message and '
+          'one line, about the PNG')
+
+STEP[0] = 'V1l'
+v_before, sh_was = (views_of(f_int), views_of(f_sec), views_of(f_h)), [x[3] for x in SEEN.findall(answer(evs_e))]
+_, evs_l, bl = follow_up('ext', 'v1la', T_E)      # one image was withheld from the first run
+need(all(user_digests(b) == [sh_was, []] and SEC not in json.dumps(b) for b in bl), f'the follow-up of the run with a withheld image: {[user_digests(b) for b in bl]} (want the internal image alone, {sh_was}, and no word of {SEC})')
+need([x['ref'] for x in custom(evs_l, 'idp.host/image.shown')] == ['earlier:1'] and (views_of(f_int), views_of(f_sec)) == (v_before[0] + 1, 0), f'file.viewed: internal {views_of(f_int)}, secret {views_of(f_sec)}')
+s400 = strict400s()
+_, evs_l, bl = follow_up('claim', 'v1lb', T_H)      # the image the provider refused in V1h
+need(len(bl) == 1 and image_parts(bl[0]) == 0 and hints(bl[0]) == 1, f'the follow-up after a refusal: {len(bl)} requests, image parts {[image_parts(b) for b in bl]} (want one request without the image, and its line)')
+rl = custom(evs_l, 'idp.host/image.refused')
+need([(r.get('ref'), r.get('reason')) for r in rl] == [('earlier:1', 'refused_before')] and not custom(evs_l, 'idp.host/image.shown') and not custom(evs_l, 'idp.host/model.error'), f'the events of the follow-up after a refusal: {rl}')
+need(views_of(f_h) == v_before[2] and strict400s() == s400, 'the refused image was fetched again')
+ok('V1l', f'what is never sent again: in the conversation of V1e the internal image is shown again and the confidential one, withheld then, is not fetched, sent or named; in that of V1h the image the provider refused is not fetched or sent (image.refused earlier:1 refused_before), and the run needs one request, not two')
 
 # ------------------------------------------------------------------------------------------------------------------------------- V1i
 STEP[0] = 'V1i'

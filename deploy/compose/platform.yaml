@@ -698,6 +698,9 @@ services:
       # idp-workspace D40 (PATH V1): a PNG or JPEG attachment also carries a view ticket, with which idp-host (host-worker, on the same upstream network) fetches it from this internal listener (8561) to show it to a model that can see. IDP_WORKSPACE_FILE_VIEW_MB
       # must equal `images.maxBytes` of host.yaml (5, the default of both); the lifetime of a view ticket (IDP_WORKSPACE_FILE_VIEW_TTL_MIN) is that of the other file tickets, which is what the longest run of a path needs. Off, the options idp-host gets are what they were.
       IDP_WORKSPACE_FILE_VIEW: 'on'
+      # idp-workspace D101 (PATH V1g, V1k, V1l): a question in a conversation also carries view tickets for the images of its earlier questions (idp.telos.host 1.23.0), so that the model can look at them again. A switch of its own, off by default: an idp-host that does
+      # not know the option answers 422 to every question in a conversation with an image, so it goes on after idp-host and off before idp-host goes back
+      IDP_WORKSPACE_FILE_VIEW_EARLIER: 'on'
       IDP_WORKSPACE_FILE_VIEW_MB: '5'
       IDP_WORKSPACE_FILE_VIEW_READS: '64'
     volumes: ['../../.local/platform/workspace.yaml:/etc/idp/workspace.yaml:ro', '../../.local/platform/exchange.secret:/etc/idp/exchange.secret:ro',
