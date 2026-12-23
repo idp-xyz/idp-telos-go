@@ -808,6 +808,13 @@ for url in "$CMI/readyz" http://127.0.0.1:19565/readyz "$HOST/healthz" "$WS/heal
   curl -sf --noproxy '*' -o /dev/null "$url" || { "${C[@]}" logs --tail 20; echo "BLOCKED: $url" >&2; exit 2; }
 done
 
+# Keycloak must answer on the network edge, where every service fetches the keys of its tokens. After an unclean stop Docker can leave a rule in the
+# raw table that drops whatever is sent to one address unless it comes from a bridge that no longer exists: then every token is "invalid" five seconds
+# later and nothing says why (deploy/kubernetes/RUNBOOK.md, troubleshooting, "所有令牌都被拒")
+docker run --rm --network idp-telos-platform_edge --entrypoint wget ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__alpine__3.22 -q -T 8 -O /dev/null \
+  http://keycloak:7080/realms/idp/protocol/openid-connect/certs \
+  || { echo "BLOCKED: Keycloak does not answer on the compose network edge (its address there: $(docker inspect idp-telos-platform-keycloak-1 -f '{{(index .NetworkSettings.Networks "idp-telos-platform_edge").IPAddress}}' 2>/dev/null)): look for a raw-table rule left behind for a bridge that is gone (deploy/kubernetes/RUNBOOK.md, 故障排查, 所有令牌都被拒)" >&2; exit 2; }
+
 ALICE="$(user_token alice)"; BOB="$(user_token bob)"; HADMIN="$(user_token hostadmin)"; HAPPROVER="$(user_token hostapprover)"
 # a token lives ten minutes and a selection may skip the paths that used to refresh them: every selected path starts with fresh ones (lib_acceptance.sh calls this)
 acc_path_hook() { ALICE="$(user_token alice)"; BOB="$(user_token bob)"; HADMIN="$(user_token hostadmin)"; HAPPROVER="$(user_token hostapprover)"; }
