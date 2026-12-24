@@ -78,6 +78,14 @@ integrations:
     contract: null  # the MCP protocol itself
     auth: [none on the hop: a private network that only the gateway reaches; the gateway authenticates and authorizes the caller and forwards it, signed, and idp-web accepts only that signature (identity=forward, idp-mcp ADR-0001 D40, D44)]
     evidence: [idp-web ADR-0001 (D2, D16 to D24), this repository deploy/compose/e2e.sh and tests/kind/full.sh (PATH M: bob's search and read through the HOST, an unsigned caller refused; PATH N: a page's instruction cannot make idp-web read an address no search listed, and web_open_url waits for the member), platform ADR-0003]
+  - id: mcp-browser-tools
+    port: 8595   # the callee port the NetworkPolicies must open (tools/k8s_check.py)
+    from: idp-mcp
+    to: idp-browser
+    interface: MCP (streamable HTTP) upstream of mcp-gateway, target `browser` (the session manager); tools browser_open / _navigate / _follow / _scroll / _back / _snapshot / _link / _extract / _close
+    contract: null  # the MCP protocol itself
+    auth: [none on the hop: a private network that only the gateway and the registry reach; the gateway authenticates and authorizes the caller and forwards it, signed, and the session manager accepts only that signature (identity=forward, idp-mcp ADR-0001 D40, D44); the tools are the HOST's alone (hostOnlyTools)]
+    evidence: [idp-browser ADR-0001 D27 to D39, idp-host ADR-0001 D347 to D357, this repository deploy/compose/e2e.sh and tests/kind/full.sh (PATH BR1), docs/adr/browser-layer2-design.md]
   - id: workspace-cmi-memory
     port: 8550   # the callee port the NetworkPolicies must open (tools/k8s_check.py)
     from: idp-workspace

@@ -124,6 +124,11 @@ headless-shell target arrives with 1.49), with `~/.cache/ms-playwright` cached b
 only when the run fails. To add a step: drive the page in `browser_kb.mjs` (selectors are the page's own `aria-label`s and button texts), keep the path read-mostly and under two minutes, and collect any Content-Security-Policy complaint:
 the path fails on one. The path's PASS line is printed by `path_u1.sh` (the manifest test reads the shell scripts).
 
+PATH BR2 (deploy/compose/browser_browse.mjs) is another such path: the card on which a member allows the address an agent would open. It leaves a screenshot of both cards in `U1_ARTIFACTS` when it passes, too. PATH BR1 needs no
+browser on the machine: its Chromium is idp-browser's, in the session containers (compose, profile `browsing`) or pods (kind). A failure of BR1 names the step (`FAIL: PATH BR1x`); its evidence is in the logs of `browser-sessions`
+(one `"msg":"audit"` line for each call), `browser-proxy` (one `"msg":"egress"` line for each request of a session) and `web-origin` (one line for each request that arrived).
+The setup of every run checks that the HOST's lists for the browser tools and the gateway's `hostOnlyTools` fit together (`tools/k8s_check.py --browser-wiring`) and is BLOCKED (exit 2) when they do not.
+
 ## CMI memory (KB5)
 
 The zip import holds its archive in memory, so the CMI runs with a 1.5 GiB limit and `GOMEMLIMIT=1300MiB`, and the two import budgets written out (`IDP_CMI_IMPORT_MEMORY_BYTES`, `IDP_CMI_IMPORT_UPLOAD_BYTES`):

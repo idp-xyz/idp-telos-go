@@ -24,7 +24,7 @@
 version: 1
 smoke: [A]
 components: [idp-host, idp-cmi, idp-mcp, idp-sandbox, idp-web, idp-workspace, idp-eer, idp-mcp-bridge, idp-browser, idp-eii, idp-embedding, embedding-double]
-kindOrder: [A, B, E, F, D, I, L, J3k, G, H, M, M2, M3, M4, M5, N, M6, O, P0, P1, P2, P3, C]
+kindOrder: [A, B, E, F, D, I, L, J3k, G, H, M, M2, M3, M4, M5, N, M6, BR1, O, P0, P1, P2, P3, C]
 paths:
   - id: A
     pass: [A]
@@ -170,6 +170,7 @@ paths:
     kind: true
     kindBudgetSeconds: 30
     budgetSeconds: 20
+    files: [deploy/compose/client_check.py]
   - id: M3
     pass: [M3]
     components: [idp-web, idp-host, idp-mcp]
@@ -213,6 +214,27 @@ paths:
     kindBudgetSeconds: 480
     budgetSeconds: 90
     script: deploy/compose/path_m6.sh
+  - id: BR1
+    pass: [BR1a, BR1b, BR1c, BR1d, BR1e, BR1f, BR1g, BR1h, BR1i, BR1j, BR1k, BR1z]
+    components: [idp-browser, idp-host, idp-mcp]
+    needs: []
+    uses: [bob, dave]
+    kind: true
+    kindBudgetSeconds: 480
+    budgetSeconds: 240
+    script: deploy/compose/path_br1.sh
+    files: [deploy/compose/browse_check.py, deploy/compose/browse_config.sh, deploy/compose/client_check.py]
+    notes: an agent browses a site bob confirmed (idp-browser's layer 2, docs/adr/browser-layer2-design.md 8c.6), with the model double's steps flow. The budgets are estimates (about 90 s against a stand-in for the HOST, with the real session manager, proxy and session containers). Its two agents stay (the HOST deletes none); its conversations and sessions do not
+  - id: BR2
+    pass: [BR2a, BR2b]
+    components: [idp-browser, idp-host, idp-mcp, idp-workspace]
+    needs: []
+    uses: [bob]
+    kind: false
+    budgetSeconds: 120
+    script: deploy/compose/path_br2.sh
+    files: [deploy/compose/browser_browse.mjs, deploy/compose/browser_lib.mjs, deploy/compose/browse_check.py, deploy/compose/browse_config.sh]
+    notes: the card on which a member allows the address a browser tool opens (idp-workspace D105 to D109), in Chromium. Needs playwright-core of idp-workspace, as U1 and W1. The budget is an estimate (7 s against the same stand-in)
   - id: O
     pass: [O0, O1, O1b, O2, O3, O4, O4c, O5, O6, O7, O8, O9, O10b, O10c, O10d]
     components: [idp-mcp-bridge, idp-workspace, idp-host, idp-mcp]

@@ -3,14 +3,17 @@ sandbox, and idp-web when its endpoint is given, as upstreams that receive the v
 have them discovered and reviewed, grant their tools to the role the HOST's delegated tokens carry, compile, review
 and deploy a release, and wait until the gateway attests it.
 
-Usage: python3 -I deploy/compose/mcp_setup.py REGISTRY_URL GATEWAY_ID ADMIN_TOKEN OPERATOR_TOKEN REVIEWER_TOKEN ROLE [SANDBOX_ENDPOINT [WEB_ENDPOINT [DATA_ENDPOINT]]]
+Usage: python3 -I deploy/compose/mcp_setup.py REGISTRY_URL GATEWAY_ID ADMIN_TOKEN OPERATOR_TOKEN REVIEWER_TOKEN ROLE [SANDBOX_ENDPOINT [WEB_ENDPOINT [DATA_ENDPOINT [BROWSER_ENDPOINT]]]]
 (SANDBOX_ENDPOINT defaults to the compose service; tests/kind/full.sh passes the sandbox's Service URL. Without
 WEB_ENDPOINT nothing is done for idp-web. DATA_ENDPOINT is the data tool double of PATH S3, compose only: target `fin`,
-both of its tools granted to ROLE; which of them may be a data tool is the HOST's `gateways[].dataTools`.)
+both of its tools granted to ROLE; which of them may be a data tool is the HOST's `gateways[].dataTools`; '' for none.
+BROWSER_ENDPOINT is idp-browser's session manager: target `browser`. The endpoint is the audience of the caller the gateway
+signs, so it is the manager's IDP_BROWSER_SESSIONS_CALLER_AUDIENCE character for character.)
 
 The web tools are granted only to ROLE, the role of calls that come through the HOST, never to a role of members who
 call the gateway themselves: the confirmation of web_open_url, the sensitivity ceiling and the marking of what a page
-says as untrusted all live in the HOST (idp-mcp interop gaps, section 7; platform ADR-0003 D7, D8).
+says as untrusted all live in the HOST (idp-mcp interop gaps, section 7; platform ADR-0003 D7, D8). The same holds for the
+browser tools, whose rule for a run that has read internal data is the HOST's too (docs/adr/browser-layer2-design.md 6.2, 8c.4).
 """
 import json
 import os
@@ -23,6 +26,7 @@ reg, gateway_id, admin, operator, reviewer, role = sys.argv[1:7]
 sandbox = sys.argv[7] if len(sys.argv) > 7 else 'http://sandbox:8570/mcp'
 web = sys.argv[8] if len(sys.argv) > 8 else ''
 data_tool = sys.argv[9] if len(sys.argv) > 9 else ''
+browser = sys.argv[10] if len(sys.argv) > 10 else ''
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -91,6 +95,17 @@ if data_tool:
         sys.exit(2)
     must(reviewer, 'POST', f"/api/v1/servers/{d['serverId']}/approve")
     g = must(operator, 'POST', '/api/v1/grants', {'serverId': d['serverId'], 'roles': [role], 'tools': dtools})
+    must(reviewer, 'POST', f"/api/v1/grants/{g['grantId']}/approve")
+if browser:
+    b = must(operator, 'POST', '/api/v1/servers', {'displayName': 'browser', 'targetName': 'browser', 'endpoint': browser, 'identity': 'forward'})
+    # by name and not by wildcard: a tool that a later version of the manager adds (browser_submit) is granted when somebody has decided it
+    btools = ['browser_open', 'browser_navigate', 'browser_follow', 'browser_scroll', 'browser_back', 'browser_snapshot', 'browser_link', 'browser_extract', 'browser_close']
+    missing = set(btools) - set(must(operator, 'POST', f"/api/v1/servers/{b['serverId']}/discover").get('toolNames') or [])
+    if missing:
+        print(f'the session manager of idp-browser did not offer {sorted(missing)}', file=sys.stderr)
+        sys.exit(2)
+    must(reviewer, 'POST', f"/api/v1/servers/{b['serverId']}/approve")
+    g = must(operator, 'POST', '/api/v1/grants', {'serverId': b['serverId'], 'roles': [role], 'tools': btools})
     must(reviewer, 'POST', f"/api/v1/grants/{g['grantId']}/approve")
 rel = must(operator, 'POST', '/api/v1/releases', {'gatewayId': gateway_id})
 must(reviewer, 'POST', f"/api/v1/releases/{rel['releaseId']}/approve")

@@ -17,11 +17,15 @@ an instance of idp-sandbox in the namespace idp-sandbox-ingest).
                                                 infrastructure (catalog/infrastructure.yaml) are checked too. idp-cmi runs in two forms there
                                                 (its ADR-0001 D97): one Deployment idp-cmi (api) and one idp-cmi-worker (worker), each with its
                                                 own budgets, and which of their PODS reaches what is checked, not only their namespace;
-                                                the same for the browsing sessions of idp-browser (its D34, D37), whose manager is one instance
+                                                the same for the browsing sessions of idp-browser (its D34, D37), whose manager is one instance; and where
+                                                the gateway has the target `browser`, the HOST and the gateway hold it as docs/adr/browser-layer2-design.md 8c.4 says
+  python tools/k8s_check.py --browser-wiring HOST_YAML GATEWAY_CLIENTS_YAML [--gateway NAME ...]
+                                                that last rule alone, on the two files that deploy/compose/e2e.sh writes for a platform with the target `browser`
 Rendering uses kustomize through `go run sigs.k8s.io/kustomize/kustomize/v5@KUSTOMIZE` (no binary needed).
 """
 import re
 import argparse
+import fnmatch
 import subprocess
 import sys
 from pathlib import Path
@@ -162,7 +166,7 @@ ORIGINALS_PORT = 19510   # the object store of the originals, outside the cluste
 
 SESSION_MANAGER, SESSION_POD = ("idp-browser", "idp-browser-sessions"), ("idp-browser-sessions", "idp-browser-session")
 BROWSER_PROXY, RENDERER, GATEWAY = ("idp-browser", "idp-browser-proxy"), ("idp-browser", "idp-browser"), ("idp-mcp", "idp-mcp-gateway-edge-1")
-# the browsing sessions of idp-browser, in the same form. That the gateway reaches the manager (8595) is not here: it is an integration, for the catalog when the tools are registered
+# the browsing sessions of idp-browser, in the same form. That the gateway reaches the manager (8595) is not here: it is an integration of the catalog (mcp-browser-tools)
 BROWSER_FLOWS = [
     (SESSION_MANAGER, SESSION_POD, 8591, True), (SESSION_MANAGER, BROWSER_PROXY, 3129, True), (SESSION_POD, BROWSER_PROXY, 3128, True),
     (SESSION_POD, BROWSER_PROXY, 3129, False), (SESSION_POD, SESSION_MANAGER, 8595, False), (SESSION_POD, SESSION_POD, 8591, False),
@@ -240,11 +244,72 @@ def browser_sessions_problems(docs):
     session manager deletes every session pod it finds at its start: a second one, or one that overlaps the first, deletes the pods that are in use."""
     problems = []
     for d in docs:
-        if d["kind"] == "Deployment" and (d["metadata"].get("namespace"), d["metadata"]["name"]) == SESSION_MANAGER:
+        if d["kind"] != "Deployment":
+            continue
+        name = (d["metadata"].get("namespace"), d["metadata"]["name"])
+        if name != SESSION_MANAGER and any("/idp-browser-sessions" in (c.get("command") or []) for c in d["spec"]["template"]["spec"].get("containers") or []):
+            problems.append(f"Deployment {name[1]} in {name[0]} runs a second session manager (idp-browser D34)")
+        if name == SESSION_MANAGER:
             replicas, strategy = d["spec"].get("replicas"), (d["spec"].get("strategy") or {}).get("type")
             if replicas != 1 or strategy != "Recreate":
                 problems.append(f"Deployment {SESSION_MANAGER[1]} has replicas {replicas!r} and strategy {strategy!r}, want 1 and Recreate (idp-browser D34)")
     return problems + flow_problems(Pods(docs), BROWSER_FLOWS)
+
+
+# What the HOST's entry for the gateway says where the target `browser` is registered (docs/adr/browser-layer2-design.md 6.2, 8.4, 8c.4): (the list, its entries, whether it may have others).
+# The three lists of the data-flow rule are these and nothing else: one more name lets a tool through after internal data was read, one fewer refuses a tool the member would confirm.
+BROWSER_WIRING = [
+    ("externalTools", ["browser__*"], True),
+    ("confirmTools", ["browser__browser_open", "browser__browser_navigate", "browser__browser_submit"], True),
+    ("sequentialTools", ["browser__*"], True),
+    ("publicResultTools", ["web__*", "browser__*"], False),
+    ("guardedTools", ["browser__*"], False),
+    ("afterInternalTools", ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_close"], False),
+]
+
+BROWSER_TOOLS = ["browser__browser_" + t for t in ("open", "navigate", "follow", "scroll", "back", "snapshot", "link", "extract", "close", "submit")]
+
+
+def list_problems(where, got, want, others):
+    got = got or []
+    problems = [f"{where} does not have {w}" for w in want if w not in got]
+    return problems + [f"{where} has {g}, which does not belong there" for g in got if g not in want and not others]
+
+
+def browser_wiring_problems(host, clients, names=()):
+    """what is wrong in the HOST's configuration and the gateway's clients file (both parsed) of a platform whose gateway has the target `browser`. The lists count for one gateway each:
+    every gateway of the HOST has to hold them, or those in `names`, where only these have the target"""
+    entries, clients = {g.get("name"): g for g in (host or {}).get("gateways") or []}, clients or {}
+    problems = [] if entries else ["the HOST has no gateway, and the target browser is registered"]
+    for name in names or entries:
+        if name not in entries:
+            problems.append(f"the HOST has no gateway {name}, and the target browser is registered")
+            continue
+        for key, want, others in BROWSER_WIRING:
+            problems += list_problems(f"the HOST's gateway {name}: {key}", entries[name].get(key), want, others)
+    # a client that is not the HOST asks no member: neither an exception nor a second `host: true` may give it these tools (idp-mcp ADR-0001 D48; the patterns are Go's path.Match)
+    problems += list_problems("the gateway's clients: hostOnlyTools", clients.get("hostOnlyTools"), ["browser__*"], True)
+    for pattern in [str(e.get("pattern")) for e in clients.get("hostOnlyExcept") or []]:
+        if fnmatch.filter(BROWSER_TOOLS, pattern.replace("[^", "[!")):
+            problems.append(f"the gateway's clients: hostOnlyExcept has {pattern}, which gives browser tools to clients that ask no member")
+    hosts = sorted(c for c, v in (clients.get("clients") or {}).items() if (v or {}).get("host"))
+    if len(hosts) != 1:
+        problems.append(f"the gateway's clients: host: true is written at {', '.join(hosts) or 'nobody'}, want one client")
+    return problems
+
+
+def full_wiring_problems(docs):
+    """browser_wiring_problems for rendered manifests. The target is registered by a person, later; that it is meant to be is said by the registry, which takes only upstreams it is told of"""
+    def data(namespace, name, key):
+        for d in docs:
+            if d["kind"] == "ConfigMap" and (d["metadata"].get("namespace"), d["metadata"]["name"]) == (namespace, name):
+                return (d.get("data") or {}).get(key) or ""
+        return ""
+
+    hosts = [h.strip() for h in data("idp-mcp", "idp-mcp-registry", "IDP_ALLOWED_UPSTREAM_HOSTS").split(",")]
+    if not any((h + ".").startswith("idp-browser-sessions.idp-browser.") for h in hosts):
+        return []
+    return browser_wiring_problems(yaml.safe_load(data("idp-host", "idp-host-providers", "host.yaml")), yaml.safe_load(data("idp-mcp", "idp-mcp-gateway-edge-1-clients", "clients.yaml")))
 
 
 def check_full(root):
@@ -275,6 +340,7 @@ def check_full(root):
     problems += sandbox_single_instance_problems(docs, "the full overlay")
     problems += cmi_forms_problems(docs)
     problems += browser_sessions_problems(docs)
+    problems += full_wiring_problems(docs)
     for line in problems:
         print("FAIL:", line)
     if problems:
@@ -289,7 +355,16 @@ def main(argv=None):
     ap.add_argument("--full", action="store_true", help="check the composed platform of deploy/kubernetes/full instead of each component")
     ap.add_argument("--allow-missing", action="append", default=[], metavar="NAME",
                     help="a component that cannot be checked out here (a private repository in CI) is reported, not failed")
+    ap.add_argument("--browser-wiring", nargs=2, type=Path, metavar=("HOST_YAML", "GATEWAY_CLIENTS_YAML"), help="only the HOST's and the gateway's lists for the target browser, in these two files")
+    ap.add_argument("--gateway", action="append", default=[], metavar="NAME", help="with --browser-wiring: a gateway of the HOST that has the target (default: every one)")
     args = ap.parse_args(argv)
+    if args.browser_wiring:
+        problems = browser_wiring_problems(*(yaml.safe_load(f.read_text()) for f in args.browser_wiring), args.gateway)
+        for line in problems:
+            print("FAIL:", line)
+        if not problems:
+            print("PASSED: the HOST and the gateway hold the browser tools as docs/adr/browser-layer2-design.md 8c.4 says")
+        return 1 if problems else 0
     root = args.root
     if args.full:
         try:

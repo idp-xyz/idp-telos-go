@@ -49,7 +49,7 @@ x-cmi-common: &cmi-common   # what both forms of idp-cmi are given
 networks:
   edge:                         # the only network with published ports: a subnet of its own, so that no address the default pools hand out elsewhere
     ipam: {config: [{subnet: 10.253.80.0/24}]}   # (or a rule Docker leaked for one: 2026-12-15, raw PREROUTING dropped 192.168.80.4) can collide with it
-  # Every network below has a subnet of its own too (10.253.81 to 10.253.87): Docker's default pools hold about thirty networks for the whole
+  # Every network below has a subnet of its own too (10.253.81 to 10.253.88): Docker's default pools hold about thirty networks for the whole
   # machine, this stack took seven of them, and the sandbox takes one more for each run that has a network. On a machine that other stacks
   # share, the last free ones went to this stack and a run then failed with "all predefined address pools have been fully subnetted" (2026-12-23).
   upstream: {internal: true, ipam: {config: [{subnet: 10.253.81.0/24}]}}
@@ -63,6 +63,9 @@ networks:
   browsernet:                   # idp-browser's renderer, its egress proxy and idp-web: the renderer has no other way out than the proxy
     internal: true
     ipam: {config: [{subnet: 10.253.85.0/24}]}
+  sessionnet:                   # idp-browser's layer 2: the session pods, the session manager and the egress proxy; the pods have no other way out than the proxy
+    internal: true
+    ipam: {config: [{subnet: 10.253.88.0/24}]}
   embednet:                     # idp-embedding and idp-cmi, nothing else: the embedding service is reached by the CMI only and reaches nothing
     internal: true
     ipam: {config: [{subnet: 10.253.86.0/24}]}
@@ -259,8 +262,8 @@ services:
       IDP_RETENTION_DATABASE_URL: postgres://idp_mcp_retention_svc:${IDP_MCP_RETENTION_DB_PASSWORD}@postgres:5432/idp_mcp?sslmode=disable
       IDP_DEV_MODE: 'true'   # HS256 admin tokens (dev-token); the data plane below verifies Keycloak tokens
       IDP_DEV_ADMIN_SECRET: ${IDP_MCP_ADMIN_SECRET}
-      IDP_ALLOWED_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest,datatool
-      IDP_PRIVATE_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest,datatool
+      IDP_ALLOWED_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest,datatool,browser-sessions
+      IDP_PRIVATE_UPSTREAM_HOSTS: sandbox,web,bridge,sandbox-ingest,datatool,browser-sessions
       # a server registered at the bridge's address must be of class external (idp-mcp ADR-0001 D50); the gateway holds the same list
       IDP_BRIDGE_ENDPOINTS: http://bridge:8680/mcp/
   mcp-gateway:
@@ -572,16 +575,76 @@ services:
   browser-proxy:
     <<: *hardened
     image: ${IDP_BROWSER_PROXY_IMAGE:-idp-browser-proxy:dev}
-    networks: [browsernet, edge]
+    networks: [browsernet, sessionnet, edge]
     user: '10601:10601'
-    volumes: ['../../.local/platform/browser-admin.key:/etc/idp/admin.key:ro']
+    # IDP_BROWSER_SESSION_ADMIN_KEY (the file with the key for layer 2's sessions) is in the compose.env that deploy/compose/e2e.sh writes. A .local/platform from before
+    # layer 2 does not have it: the proxy then takes no sessions and serves the renderer as before
+    volumes: ['../../.local/platform/browser-admin.key:/etc/idp/admin.key:ro', '${IDP_BROWSER_SESSION_ADMIN_KEY:-/dev/null}:/etc/idp/session-admin.key:ro']
     environment:
       IDP_BROWSER_PROXY_LISTEN: 0.0.0.0:3128
       IDP_BROWSER_PROXY_ADMIN_LISTEN: 0.0.0.0:3129
       IDP_BROWSER_PROXY_METRICS: 0.0.0.0:9591
       IDP_BROWSER_PRIVATE_NETWORK: 'true'
       IDP_BROWSER_PROXY_ADMIN_KEY_FILE: /etc/idp/admin.key
+      IDP_BROWSER_PROXY_SESSION_ADMIN_KEY_FILE: ${IDP_BROWSER_SESSION_ADMIN_KEY:+/etc/idp/session-admin.key}
       IDP_BROWSER_TEST_ORIGINS: ${IDP_BROWSER_TEST_ORIGINS:-}   # TESTS ONLY, the same list as the renderer's
+  # Layer 2 (docs/adr/browser-layer2-design.md 8c.3; profile browsing, which deploy/compose/e2e.sh turns on): an agent browses a site the member confirmed. browser-session is
+  # the renderer's image with the other program: one container holds one Chromium for ONE browsing session and exits after it; it is started again with new tmpfs mounts,
+  # which is a fresh one. Its name resolves to both replicas, which is how the manager finds them. Isolation as the renderer's above. Compose has no network policy: the
+  # session containers can reach each other's and the manager's ports, where signatures keep them out. For one trusted person only; members browse on Kubernetes with gVisor.
+  browser-session:
+    image: ${IDP_BROWSER_IMAGE:-idp-browser:dev}
+    profiles: [browsing]
+    entrypoint: [/idp-browser-session]
+    networks: [sessionnet]
+    scale: 2
+    restart: always
+    read_only: true
+    cap_drop: [ALL]
+    user: '10600:10600'
+    runtime: ${IDP_BROWSER_RUNTIME:-runc}
+    security_opt: ['${IDP_BROWSER_SECCOMP:-seccomp=unconfined}']
+    mem_limit: 4g
+    # every directory that can be written to, as IDP_BROWSER_SESSION_WRITABLE_DIRS names them: it does not start when there is another one
+    tmpfs: ['/profile:rw,uid=10600,gid=10600,size=2g', '/tmp:rw,exec,mode=1777,size=256m', '/dev/shm:rw,mode=1777,size=64m']
+    volumes: ['../../.local/platform/browser-sessions.pub:/etc/idp/manager.pub:ro']
+    environment:
+      IDP_BROWSER_SESSION_LISTEN: 0.0.0.0:8591
+      IDP_BROWSER_PRIVATE_NETWORK: 'true'
+      IDP_BROWSER_SESSION_MANAGER_KEY_FILE: /etc/idp/manager.pub
+      IDP_BROWSER_SESSION_WRITABLE_DIRS: /profile,/tmp,/dev/shm
+      IDP_BROWSER_NO_SANDBOX: ${IDP_BROWSER_NO_SANDBOX:-false}
+      IDP_BROWSER_ISOLATED_BY: ${IDP_BROWSER_ISOLATED_BY:-}
+      IDP_BROWSER_TEST_ORIGINS: ${IDP_BROWSER_TEST_ORIGINS:-}   # TESTS ONLY, the same list as the renderer's
+  browser-sessions:
+    <<: *hardened
+    image: ${IDP_BROWSER_PROXY_IMAGE:-idp-browser-proxy:dev}
+    profiles: [browsing]
+    entrypoint: [/idp-browser-sessions]
+    networks: [upstream, sessionnet]
+    user: '10602:10602'
+    volumes:
+      - ../../.local/platform/caller.pub:/etc/idp/gateway.pub:ro
+      - ../../.local/platform/browser-sessions.key:/etc/idp/manager.key:ro
+      - ../../.local/platform/browser-session-admin.key:/etc/idp/session-admin.key:ro
+      - ../../.local/platform/browser-tag.key:/etc/idp/tag.key:ro
+      - ../../.local/platform/browser-tenants.yaml:/etc/idp/tenants.yaml:ro
+    environment:
+      IDP_BROWSER_SESSIONS_LISTEN: 0.0.0.0:8595
+      IDP_BROWSER_SESSIONS_METRICS: 0.0.0.0:9595
+      IDP_BROWSER_PRIVATE_NETWORK: 'true'
+      # the gateway's signature over the caller, made for this endpoint: the URL that deploy/compose/mcp_setup.py registers, character for character
+      IDP_BROWSER_SESSIONS_CALLER_KEYS_FILE: /etc/idp/gateway.pub
+      IDP_BROWSER_SESSIONS_CALLER_AUDIENCE: http://browser-sessions:8595/mcp
+      IDP_BROWSER_SESSIONS_SIGNING_KEY_FILE: /etc/idp/manager.key
+      IDP_BROWSER_SESSIONS_PODS: browser-session:8591
+      IDP_BROWSER_SESSIONS_PROXY: browser-proxy:3128
+      IDP_BROWSER_SESSIONS_PROXY_ADMIN: http://browser-proxy:3129
+      IDP_BROWSER_SESSIONS_PROXY_ADMIN_KEY_FILE: /etc/idp/session-admin.key
+      IDP_BROWSER_SESSIONS_TAG_KEY_FILE: /etc/idp/tag.key
+      IDP_BROWSER_SESSIONS_TENANTS_FILE: /etc/idp/tenants.yaml
+      IDP_BROWSER_TEST_ORIGINS: ${IDP_BROWSER_TEST_ORIGINS:-}   # TESTS ONLY, the same list as the renderer's
+    depends_on: [browser-proxy, browser-session]
   # TEST ONLY (profile web-test): a second page server, whose host the test tenant lists in alwaysRender (PATH M6 f), and a canary: it records every request, answers
   # "ok" and has the names the SSRF page asks for (PATH M6 c); it must never be asked for anything. It is on edge, where the proxy can resolve its names to a private address
   web-render-origin:

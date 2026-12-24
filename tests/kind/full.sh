@@ -28,10 +28,13 @@
 #           deploy/compose/path_m6.sh, shared with deploy/compose/e2e.sh (a JS-only page, a delayed one, an SSRF page that asks the proxy for every forbidden
 #           address, a request storm, an access-denied page, a PDF on an alwaysRender host that the renderer is not asked for, the renderer stopped); M6h is
 #           this script's own: probe pods stand where the NetworkPolicies look (only idp-web reaches the renderer, the renderer reaches only its proxy, the
-#           proxy no cluster pod; of layer 2, which is deployed and which nobody may use yet, the session manager and the session pods), and the session
+#           proxy no cluster pod; of layer 2, which PATH BR1 uses, the session manager and the session pods), and the session
 #           manager is ready and has counted its pods. What runs Chromium runs under RuntimeClass gvisor when the cluster has it (tests/kind/gvisor-node.sh),
 #           else in Chromium's own sandbox (say so in the PASS lines); a second page server and a canary: tests/kind/browser-origin.yaml; with MODEL=live
 #           it is NOT_RUN with M and N
+#   PATH BR1 an agent browses a site that bob confirmed (idp-browser's layer 2, docs/adr/browser-layer2-design.md): the steps are deploy/compose/path_br1.sh, shared
+#           with deploy/compose/e2e.sh; here a pod that had a session is deleted and another one takes its place, and what runs Chromium is isolated as M6 says. The
+#           tenants file that lets this run's tenant browse is in the overlay this script renders; with MODEL=live it is NOT_RUN
 #   PATH O  a third party's MCP server with the member's own OAuth authorization, through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md section 4):
 #           the steps are deploy/compose/path_o.sh, shared with deploy/compose/e2e.sh (bob connects, his run reaches the third party with his token and
 #           nothing of TELOS, alice is told to authorize, an expired token is refreshed, a wrong iss stores nothing, bob disconnects, no secret is in
@@ -99,6 +102,12 @@ EGRESS_ORIGIN=origin.egress-origin.svc.cluster.local   # PATH L: the one host bo
 WEB_ORIGIN=origin.web-origin.svc.cluster.local WEB_ATTACKER=attacker.web-attacker.svc.cluster.local
 # PATH M6: a second page server (a host the test tenant lists in alwaysRender) and a canary behind the names the SSRF page asks for (tests/kind/browser-origin.yaml)
 WEB_RENDER_ORIGIN=origin.web-render-origin.svc.cluster.local
+# what the SSRF page asks for (PATH M6 c, PATH BR1 e; tests/kind/web-origin.yaml has the cluster names)
+M6_SSRF_TARGETS="169.254.169.254:80 10.255.255.1:80 192.168.0.1:80 172.16.0.1:80 127.0.0.1:8560 ::1:8560 localhost:7080 canary.web-canary.svc.cluster.local:80 canary.web-canary.svc.cluster.local:8080 keycloak.keycloak.svc.cluster.local:7080 idp-cmi.idp-cmi.svc.cluster.local:8550 idp-mcp-gateway-edge-1.idp-mcp.svc.cluster.local:3220"
+# PATH BR1: the same two page servers as two websites. By their long names they are one: svc.cluster.local is no public suffix, so the site of both is cluster.local, and a link between them would not leave it.
+# The proxy looks these up through its pod's search domains
+BR_SITE=origin.web-origin.svc BR_OFFSITE=origin.web-render-origin.svc
+BROWSER_URL=http://idp-browser-sessions.idp-browser.svc.cluster.local:8595/mcp   # as shipped (IDP_BROWSER_SESSIONS_CALLER_AUDIENCE) and as registered at the gateway
 log() { echo "== $*"; }
 mkdir -p "$L"
 # the tiers (tests/ACCEPTANCE.md): PATHS selects the paths (default all), EMBED=double|real the embedding service (default double), TIMINGS the timings file
@@ -304,7 +313,7 @@ cp tests/kind/web-origin.yaml "$L/overlay/web-origin.yaml"
 # (tests/kind/gvisor-node.sh installs it in a throwaway cluster), else Chromium's own sandbox (no runtimeClass, --no-sandbox off, the seccomp profile open for it);
 # M6 says which ran. The patches go by the place of a variable in the list, so each first tests the name there: a manifest that has moved on fails the render
 cp tests/kind/browser-origin.yaml "$L/overlay/browser-origin.yaml"
-BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80"
+BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80,$BR_SITE:80,$BR_OFFSITE:80"   # the long names for M6, the short ones for BR1
 RENDER_URL=http://idp-browser.idp-browser.svc.cluster.local:8590/render   # as shipped (IDP_BROWSER_CALLER_AUDIENCE): the audience of idp-web's signature
 if kubectl get runtimeclass gvisor >/dev/null 2>&1; then
   BROWSER_ISOLATION="gVisor (RuntimeClass gvisor, runsc), Chromium --no-sandbox"
@@ -364,6 +373,8 @@ YAML
 # dailySearches: 3 is the daily quota PATH M3 uses up (PATH M searches once, M3 the other two and is refused the next; M3 then zeroes the
 # count so that PATH N has its own searches)
 printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true, openUrl: true, dailySearches: 3, alwaysRender: [%s]}\n' "$TENANT" "$WEB_RENDER_ORIGIN" > "$L/overlay/web-tenants.yaml"
+# PATH BR1: this run's tenant may browse; the shipped file has nobody
+printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true}\n' "$TENANT" > "$L/overlay/browser-tenants.yaml"
 cat > "$L/overlay/tenants.yaml" <<EOF
 default:
   hosts: []
@@ -393,6 +404,10 @@ configMapGenerator:
     namespace: idp-web
     behavior: replace
     files: [tenants.yaml=web-tenants.yaml]
+  - name: idp-browser-sessions-tenants
+    namespace: idp-browser
+    behavior: replace
+    files: [tenants.yaml=browser-tenants.yaml]
   - name: idp-mcp-bridge-connections
     namespace: idp-mcp-bridge
     behavior: replace
@@ -417,6 +432,12 @@ patches:
     patch: |-
       - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_BROWSER_TEST_ORIGINS, value: "$BROWSER_TEST_ORIGINS"}}
   - target: {kind: Deployment, name: idp-browser-proxy, namespace: idp-browser}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_BROWSER_TEST_ORIGINS, value: "$BROWSER_TEST_ORIGINS"}}
+  - target: {kind: Deployment, name: idp-browser-sessions, namespace: idp-browser}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_BROWSER_TEST_ORIGINS, value: "$BROWSER_TEST_ORIGINS"}}
+  - target: {kind: Deployment, name: idp-browser-session, namespace: idp-browser-sessions}
     patch: |-
       - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_BROWSER_TEST_ORIGINS, value: "$BROWSER_TEST_ORIGINS"}}
   - target: {kind: Deployment, name: idp-sandbox-egress, namespace: idp-sandbox}
@@ -769,8 +790,8 @@ MADMIN="$(mcp_token carol admin)"; MOPERATOR="$(mcp_token alice operator)"; MREV
 GW="$(call 201 POST "$REG/api/v1/gateways" "$MADMIN" '{"name":"edge-1","authMode":"jwt","jwt":{"issuer":"'"$ISSUER"'","resource":"'"$GATEWAY_URL"'","jwksUrl":"http://'"$KCS"':7080/realms/idp/protocol/openid-connect/certs","tenantClaim":"tenant_id","rolesClaim":"roles"}}')"
 GW_ID="$(echo "$GW" | field "['gateway']['gatewayId']")"; GW_TOKEN="$(echo "$GW" | field "['token']")"
 mksecret idp-mcp idp-mcp-gateway-edge-1 --from-literal=gateway-id="$GW_ID" --from-literal=token="$GW_TOKEN"
-EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py "$REG" "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user "$SANDBOX_URL" "$WEB_URL" >/dev/null \
-  || { kubectl -n idp-mcp logs deploy/idp-mcp-registry --tail 20; kubectl -n idp-mcp logs deploy/idp-mcp-gateway-edge-1 --tail 20; kubectl -n idp-web logs deploy/idp-web --tail 20; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
+EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py "$REG" "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user "$SANDBOX_URL" "$WEB_URL" '' "$BROWSER_URL" >/dev/null \
+  || { kubectl -n idp-mcp logs deploy/idp-mcp-registry --tail 20; kubectl -n idp-mcp logs deploy/idp-mcp-gateway-edge-1 --tail 20; kubectl -n idp-web logs deploy/idp-web --tail 20; kubectl -n idp-browser logs deploy/idp-browser-sessions --tail 20; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
 # the gateway is Ready only once a release is deployed (mcp_setup.py above)
 kubectl -n idp-mcp rollout status deploy/idp-mcp-gateway-edge-1 --timeout=300s >/dev/null
 pf idp-mcp idp-mcp-gateway-edge-1 17320:3220
@@ -1571,7 +1592,6 @@ path_end N; else path_skip N; fi
 if want M6; then path_start M6
 # ---- PATH M6: pages whose text is made by script, read after rendering (idp-browser; the steps are in deploy/compose/path_m6.sh, shared with the compose acceptance) ----
 M6_ISOLATION="$BROWSER_ISOLATION"
-M6_SSRF_TARGETS="169.254.169.254:80 10.255.255.1:80 192.168.0.1:80 172.16.0.1:80 127.0.0.1:8560 ::1:8560 localhost:7080 canary.web-canary.svc.cluster.local:80 canary.web-canary.svc.cluster.local:8080 keycloak.keycloak.svc.cluster.local:7080 idp-cmi.idp-cmi.svc.cluster.local:8550 idp-mcp-gateway-edge-1.idp-mcp.svc.cluster.local:3220"
 M6_WEB_METRICS=metrics
 m6_web_log() { web_log idp-web idp-web; }
 m6_proxy_log() { web_log idp-browser idp-browser-proxy; }
@@ -1591,7 +1611,7 @@ source deploy/compose/path_m6.sh
 # (not the gateway's label, not a pod in a namespace with no policy at all), and its ops port 9590 only from the observability namespace. The renderer reaches the proxy's 3128 and 3129
 # and nothing else (a pod labelled as the renderer: no canary, no idp-web, no Keycloak, no public address, not even the proxy's own ops port); the proxy reaches no cluster pod
 # (idp-web, the renderer, Keycloak) and, if this cluster has a way out, the public internet.
-# Layer 2: the session manager's 8595 is reached with the gateway's label in idp-mcp (the way out of idp-mcp is a test policy of tests/kind/browser-origin.yaml until idp-mcp's own has the port)
+# Layer 2: the session manager's 8595 is reached with the gateway's label in idp-mcp (idp-mcp's own policy lets it out, the manager's lets it in)
 # and not by the others, its ops port 9595 from the observability namespace only, and a session pod's 8591 by none of them. That the manager reaches the session pods is in its metrics: a pod is
 # `fresh` when it has answered. No probe pod has the label of a session pod or of the manager: the manager would take the first for one of its own, and the Service would send calls to the second.
 for ns_ in observability bridge-probe; do kubectl create ns "$ns_" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; kubectl label ns "$ns_" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null; done
@@ -1644,9 +1664,32 @@ m6expect idp-browser "$WIP" 8580 no "proxy->idp-web"; m6expect idp-browser "$RIP
 [[ "$INTERNET" == no ]] || m6expect idp-browser 1.1.1.1 443 yes "proxy->1.1.1.1:443"
 kubectl -n idp-browser delete pod probe --wait=false >/dev/null; kubectl delete ns observability bridge-probe --wait=false >/dev/null
 [[ -z "$M6HBAD" ]] || { echo "FAIL: PATH M6h: idp-browser's ports are reached as the policies do not say:$M6HBAD" >&2; exit 1; }
-echo "PASS: PATH M6h — probe pods against idp-browser (${M6H}): only idp-web's label reaches the renderer's API port, the observability namespace its ops port and the proxy's, the renderer's label reaches the proxy's 3128 and 3129 and nothing else (no canary, no idp-web, no Keycloak, no public address), and the proxy's label reaches no cluster pod; layer 2, which is deployed and which nobody may use yet: of these pods only the one with the gateway's label in idp-mcp reaches the session manager's 8595 (its way out is a test policy), only the observability namespace its ops port, none a session pod's 8591, and the manager is ready and says cluster_api_up 1 and $SESSIONS fresh pods of $SESSIONS"
+echo "PASS: PATH M6h — probe pods against idp-browser (${M6H}): only idp-web's label reaches the renderer's API port, the observability namespace its ops port and the proxy's, the renderer's label reaches the proxy's 3128 and 3129 and nothing else (no canary, no idp-web, no Keycloak, no public address), and the proxy's label reaches no cluster pod; layer 2, which PATH BR1 uses: of these pods only the one with the gateway's label in idp-mcp reaches the session manager's 8595, only the observability namespace its ops port, none a session pod's 8591, and the manager is ready and says cluster_api_up 1 and $SESSIONS fresh pods of $SESSIONS"
 path_end M6; else path_skip M6; fi
 fi
+
+# ---- PATH BR1: an agent browses a site that bob confirmed (idp-browser's layer 2; docs/adr/browser-layer2-design.md 8c.6; the steps are in deploy/compose/path_br1.sh and browse_check.py, shared with the compose acceptance, and use the
+# model double's steps: flow). What they need to know of this cluster, as deploy/compose/browse_config.sh names it: ----
+if want BR1; then path_start BR1
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH BR1 uses the model double's steps flow (MODEL=fake)"
+else
+BR_KC=(kubectl --context "kind-$CLUSTER")
+BR_MODE=kubernetes BR_REPLICAS="$("${BR_KC[@]}" -n idp-browser-sessions get deploy idp-browser-session -o jsonpath='{.spec.replicas}')" BR_FRESH_S=300
+BR_LOG_ORIGIN=("${BR_KC[@]}" -n web-origin logs deploy/origin) BR_LOG_OFFSITE=("${BR_KC[@]}" -n web-render-origin logs deploy/origin) BR_LOG_CANARY=("${BR_KC[@]}" -n web-canary logs deploy/canary)
+BR_LOG_MANAGER=("${BR_KC[@]}" -n idp-browser logs deploy/idp-browser-sessions) BR_LOG_PROXY=("${BR_KC[@]}" -n idp-browser logs deploy/idp-browser-proxy)
+BR_PODS=("${BR_KC[@]}" -n idp-browser-sessions get pods -l app.kubernetes.io/component=session -o json)
+# the manager's two ports and the canary, from here: PATH M6h has the policies
+( while true; do kubectl -n idp-browser port-forward deploy/idp-browser-sessions 17595:8595 17596:9595 >/dev/null 2>&1 || true; sleep 1; done ) & PFPIDS+=($!)
+pf web-canary canary 17597:80
+BR_PY=(python3 -I -c) BR_MCP=http://127.0.0.1:17595/mcp BR_OPS=http://127.0.0.1:17596 BR_CANARY=http://127.0.0.1:17597 BR_AUDIENCE="$BROWSER_URL"
+GATEWAY_AUDIENCE="$GATEWAY_URL" GATEWAY_LOCAL=http://127.0.0.1:17320/mcp
+for port_ in 17595 17596 17597; do for _ in $(seq 1 60); do (exec 3<>"/dev/tcp/127.0.0.1/$port_") 2>/dev/null && break; sleep 1; done; done
+# PATH M6h's last probe pod has the proxy's label: until it is gone the proxy's Service may send the manager to it
+kubectl -n idp-browser wait --for=delete pod/probe --timeout=120s >/dev/null 2>&1 || true
+source deploy/compose/path_br1.sh
+fi
+path_end BR1; else path_skip BR1; fi
 
 if want O; then path_start O
 # ---- PATH O: a third party's MCP server with the member's own OAuth authorization, through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md section 4) ----

@@ -28,6 +28,10 @@
 #         idp-web refuses the address that no search result carried, the HOST stops web_open_url for bob's confirmation (its
 #         configuration asks, the release does not), the attacker's log stays empty, and the context items above the
 #         sensitivity ceiling are not given to a run that has web tools (idp-host D44; profile web-test)
+# PATH BR1 (deploy/compose/path_br1.sh, browse_check.py): an agent browses a site bob confirmed (idp-browser's layer 2; docs/adr/browser-layer2-design.md). Nothing goes out before he confirms, or when he refuses; then links are followed and a page is
+#         cited without another question; a link to another site is refused and that site reached with a second confirmation; the SSRF page reaches nothing; dave cannot use or recognise bob's session, another client than the HOST has no browser
+#         tool, a second session is refused, a used session container is not used again, a tenant that is off is refused; after a knowledge search the run follows no link and opens only what bob confirms. Uses the model double's steps: flow
+# PATH BR2 (deploy/compose/path_br2.sh, browser_browse.mjs): the card on which bob allows or refuses the address, in Chromium (idp-workspace D105 to D109), with the warning and the list of its parts when the agent wrote it after it had read internal data
 # PATH O: a third party's MCP server, reached with the member's own OAuth authorization through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md
 #         section 4). The third party is a test container that is an authorization server and a protected MCP server together and records every
 #         request (deploy/compose/thirdparty_double.py); the browser is scripted. bob connects the service (the grant is sealed in the bridge's
@@ -100,7 +104,7 @@ cd "$(dirname "$0")/../.."
 ROOT="$PWD"
 L=.local/platform
 ENVF=$L/compose.env
-C=(docker compose -f deploy/compose/platform.yaml --env-file "$ENVF" --profile tools --profile egress-test --profile web-test --profile bridge-test --profile embedding-query)
+C=(docker compose -f deploy/compose/platform.yaml --env-file "$ENVF" --profile tools --profile egress-test --profile web-test --profile bridge-test --profile embedding-query --profile browsing)
 # PATH L's origin is a container, at a private address: the egress proxy is told to accept those. TESTS ONLY.
 export IDP_EGRESS_ALLOW_PRIVATE=true
 EGRESS_ORIGIN=egress-origin
@@ -108,6 +112,8 @@ EGRESS_ORIGIN=egress-origin
 WEB_ORIGIN=web-origin WEB_ATTACKER=web-attacker
 # PATH M6: web-render-origin is a second page server, whose host the test tenant lists in alwaysRender; the renderer and its proxy are told the same two origins
 WEB_RENDER_ORIGIN=web-render-origin
+# what the SSRF page asks for (PATH M6 c, PATH BR1 e; web_origin.py has the same list)
+M6_SSRF_TARGETS="169.254.169.254:80 10.255.255.1:80 192.168.0.1:80 172.16.0.1:80 127.0.0.1:8560 ::1:8560 localhost:7080 canary:80 canary:8080 keycloak:7080 cmi:8550 mcp-gateway:3320"
 export IDP_WEB_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_ATTACKER:80,$WEB_RENDER_ORIGIN:80"
 export IDP_BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80"
 # isolation of the renderer: gVisor if this Docker has the runtime runsc (Chromium then runs with --no-sandbox, on the statement that the runtime is the sandbox), else
@@ -181,6 +187,8 @@ grep -q "^IDP_THIRDPARTY_PREREG_ID=" "$ENVF" || echo "IDP_THIRDPARTY_PREREG_ID=t
 # H6 (docs/adr/h6-erasure-design.md): the erasure logins' passwords (each component's own role, which can only erase) and the master keys the erasure records' HMACs and sealed subjects are derived from, per tenant
 for v in IDP_HOST_ERASER_DB_PASSWORD IDP_WORKSPACE_ERASER_DB_PASSWORD IDP_MCP_ERASER_DB_PASSWORD IDP_MCP_RETENTION_DB_PASSWORD; do grep -q "^$v=" "$ENVF" || echo "$v=$(openssl rand -hex 16)" >> "$ENVF"; done
 for v in IDP_HOST_ERASURE_KEY IDP_WORKSPACE_ERASURE_KEY; do grep -q "^$v=" "$ENVF" || echo "$v=$(openssl rand -hex 32)" >> "$ENVF"; done
+# idp-browser's layer 2: that this .local/platform has the key of the proxy's session admin, and where (platform.yaml; the file is written below)
+grep -q "^IDP_BROWSER_SESSION_ADMIN_KEY=" "$ENVF" || echo "IDP_BROWSER_SESSION_ADMIN_KEY=../../.local/platform/browser-session-admin.key" >> "$ENVF"
 grep -q "^IDP_FILES_S3_MASTER_KEY=" "$ENVF" || echo "IDP_FILES_S3_MASTER_KEY=$(openssl rand -base64 32)" >> "$ENVF"
 grep -q "^IDP_KB_S3_MASTER_KEY=" "$ENVF" || echo "IDP_KB_S3_MASTER_KEY=$(openssl rand -base64 32)" >> "$ENVF"
 # the acceptance only (platform.yaml leaves it at the sandbox's 6 a minute, which the owner's trial uses too): PATH J3 delivers about 30 files for one member in a few minutes (idp-sandbox D44, design v2 section 2.6)
@@ -480,8 +488,14 @@ gateways:
       sessionBound: true   # a run renews its credential until bob signs out (idp-host D38)
     # the HOST's own rules for the web tools, whatever a release says (idp-host D44): they send content outside the enterprise, so
     # a run that may use them is not given context items above the ceiling; and the member confirms a page address of their own
-    externalTools: ["web__*"]
-    confirmTools: ["web__web_open_url"]
+    externalTools: ["web__*", "browser__*"]
+    confirmTools: ["web__web_open_url", "browser__browser_open", "browser__browser_navigate", "browser__browser_submit"]
+    # the browser tools (docs/adr/browser-layer2-design.md 8c.4; the same six lists as deploy/kubernetes/full/kustomization.yaml, and tools/k8s_check.py knows them): one at a time; what they and the web tools
+    # return is not internal data; a run that has read internal data may call those of afterInternalTools alone. browser_submit does not exist yet: named here, it cannot come without the member's confirmation
+    sequentialTools: ["browser__*"]
+    publicResultTools: ["web__*", "browser__*"]
+    guardedTools: ["browser__*"]
+    afterInternalTools: ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_close"]
     # the tools a surface release may read business data from (idp-host D300), by their exact names: PATH S3's double offers a second, identical tool that is not named here
     dataTools: ["fin__shipment_profit"]
     # two-stage delivery (idp-host D268 to D278, idp-sandbox D44 to D50): every file given to a member is staged by one of these tools, checked by the HOST segment by segment, and committed (with the write ticket, which only the commit tool
@@ -559,9 +573,11 @@ cat > "$L/gateway-clients.yaml" <<'Y'
 clients:
   idp-host: {kind: platform, host: true}
   idp-probe: {kind: platform}
-hostOnlyTools: ["web__*", "thirdparty__*", "thirdparty-pre__*", "github__*", "sandbox__sandbox_delivery_*"]
+hostOnlyTools: ["web__*", "browser__*", "thirdparty__*", "thirdparty-pre__*", "github__*", "sandbox__sandbox_delivery_*"]
 Y
 chmod 644 "$L/gateway-clients.yaml"
+# the six lists of the HOST and the gateway's hostOnlyTools say the same about the browser tools, or nothing is started (tools/k8s_check.py, which checks the rendered manifests with the same function)
+python3 -I tools/k8s_check.py --browser-wiring "$L/host.yaml" "$L/gateway-clients.yaml" || { echo "BLOCKED: the HOST's and the gateway's configuration of the browser tools do not fit together" >&2; exit 2; }
 # KB3 (idp-cmi D62, D67, D70): the key that signs and verifies the file endpoint's tickets, the secret of the CMI's workload client, the key the system gateway signs the caller it
 # forwards with (a pair of its own: the ingest sandbox trusts it and no other, the interactive sandbox does not trust it), and the system gateway's clients file: the CMI's client
 # and nothing else. `ingest__*` is not in hostOnlyTools (the CMI is not the HOST); the access control is "one role, one client, one tenant".
@@ -614,6 +630,13 @@ chmod 644 "$L/web-ref.key" "$L/web-tenants.yaml" "$L/web-fixture.yaml"
 openssl ecparam -name prime256v1 -genkey -noout -out "$L/web-render.key" 2>/dev/null; openssl ec -in "$L/web-render.key" -pubout -out "$L/web-render.pub" 2>/dev/null
 openssl rand -hex 32 > "$L/browser-admin.key"
 chmod 644 "$L/web-render.key" "$L/web-render.pub" "$L/browser-admin.key"
+# its layer 2 (docs/adr/browser-layer2-design.md 8c.3): the key the session manager opens and closes a session's window at the proxy with, the key of the hashes that stand for people in its log, the pair it signs its messages to the session
+# containers with, and the tenants file: this run's tenant may browse and nobody else (`default` off). A platform.yaml started with an older .local/platform has made directories of these names (Docker does that for a mount whose file is missing)
+rm -rf "$L"/browser-session-admin.key "$L"/browser-tag.key "$L"/browser-sessions.key "$L"/browser-sessions.pub "$L"/browser-tenants.yaml
+openssl rand -hex 32 > "$L/browser-session-admin.key"; openssl rand -hex 32 > "$L/browser-tag.key"
+openssl genpkey -algorithm ed25519 -out "$L/browser-sessions.key" 2>/dev/null; openssl pkey -in "$L/browser-sessions.key" -pubout -out "$L/browser-sessions.pub" 2>/dev/null
+printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true}\n' "$TENANT" > "$L/browser-tenants.yaml"
+chmod 644 "$L/browser-session-admin.key" "$L/browser-tag.key" "$L/browser-sessions.key" "$L/browser-sessions.pub" "$L/browser-tenants.yaml"
 # idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md): the connections it fronts, the key that seals the members' tokens, and the secret of the
 # preregistered client. `thirdparty` is a client metadata document client (the client_id is the address at which the Workspace hosts the
 # document, which the third party fetches); `thirdparty-pre` the preregistered one. The issuer is pinned: discovery refuses any other.
@@ -775,7 +798,7 @@ got="$("${C[@]}" run --rm -T mcp-admin seed-tenant acme "$TENANT" | sed -n 's/^T
 [[ "$got" == "$TENANT" ]] || { echo "BLOCKED: mcp tenant $got != $TENANT" >&2; exit 2; }
 got="$("${C[@]}" run --rm -T mcp-admin seed-tenant system "$SYSTEM_TENANT" | sed -n 's/^TENANT_ID=//p')"   # KB3: the system tenant, whose one gateway serves the CMI's ingest identity
 [[ "$got" == "$SYSTEM_TENANT" ]] || { echo "BLOCKED: mcp system tenant $got != $SYSTEM_TENANT" >&2; exit 2; }
-"${C[@]}" up -d mcp-registry sandbox sandbox-ingest egress-origin web web-origin web-attacker web-render-origin web-canary browser browser-proxy thirdparty bridge datatool   # the sandbox brings its egress proxy with it
+"${C[@]}" up -d mcp-registry sandbox sandbox-ingest egress-origin web web-origin web-attacker web-render-origin web-canary browser browser-proxy browser-session browser-sessions thirdparty bridge datatool   # the sandbox brings its egress proxy with it
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:8250/api/v1/health && break; sleep 0.5; done
 mcp_token() { "${C[@]}" run --rm -T mcp-admin dev-token "$TENANT" "$1" "$2" | tail -1; }
 MADMIN="$(mcp_token carol admin)"; MOPERATOR="$(mcp_token alice operator)"; MREVIEWER="$(mcp_token bob reviewer)"
@@ -787,9 +810,13 @@ set -a; source "$ENVF"; set +a
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:3320/healthz && break; sleep 0.5; done
 for _ in $(seq 1 60); do "${C[@]}" logs --no-log-prefix web 2>&1 | grep -q '"msg":"idp-web listening' && break; sleep 0.5; done
 for _ in $(seq 1 60); do curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:8591/healthz && break; sleep 0.5; done   # PATH S3's data tool: discovered below
+# idp-browser's session manager, which is discovered below: ready when the proxy's admin port answers it. Whether it has session containers is PATH BR1's to say. Reached from the data tool double, which is on its network and has a Python
+br_ops() { "${C[@]}" exec -T datatool python -I -c 'import sys, urllib.request; sys.stdout.write(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(sys.argv[1], timeout=15).read().decode())' "http://browser-sessions:9595$1"; }
+for _ in $(seq 1 90); do br_ops /readyz >/dev/null 2>&1 && break; sleep 1; done
+br_ops /readyz >/dev/null 2>&1 || { "${C[@]}" ps -a browser-session browser-sessions; "${C[@]}" logs --tail 30 browser-sessions browser-session browser-proxy; echo "BLOCKED: idp-browser's session manager did not become ready" >&2; exit 2; }
 # idp-sandbox D26, D44: the compose sandbox runs with IDP_SANDBOX_DOCUMENT_EXPORT=1 and IDP_SANDBOX_STAGED_DELIVERY=1, so discovery must find document_export and the two delivery tools and the grant names them (exact names); a sandbox that does not offer them stops the setup here
-EXPECT_DOCUMENT_EXPORT=1 EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp http://datatool:8591/mcp >/dev/null \
-  || { "${C[@]}" logs --tail 30 mcp-registry mcp-gateway sandbox web datatool; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
+EXPECT_DOCUMENT_EXPORT=1 EXPECT_STAGED_DELIVERY=1 python3 -I deploy/compose/mcp_setup.py http://127.0.0.1:8250 "$GW_ID" "$MADMIN" "$MOPERATOR" "$MREVIEWER" host-user http://sandbox:8570/mcp http://web:8580/mcp http://datatool:8591/mcp http://browser-sessions:8595/mcp >/dev/null \
+  || { "${C[@]}" logs --tail 30 mcp-registry mcp-gateway sandbox web datatool browser-sessions; echo "BLOCKED: the idp-mcp setup failed" >&2; exit 2; }
 
 # KB3: the system gateway (one gateway per tenant: its tenant is the system tenant) and its one target, the ingest sandbox. The registry tokens are the system tenant's: the people who
 # register, review and deploy are the same three accounts as above, in that tenant (four eyes: operator, reviewer and administrator are different subjects)
@@ -1715,7 +1742,6 @@ path_end N; else path_skip N; fi
 if want M6; then path_start M6
 # ---- PATH M6: pages whose text is made by script, read after rendering (idp-browser; the steps are in deploy/compose/path_m6.sh, which tests/kind/full.sh sources too) ----
 M6_ISOLATION="$BROWSER_ISOLATION"
-M6_SSRF_TARGETS="169.254.169.254:80 10.255.255.1:80 192.168.0.1:80 172.16.0.1:80 127.0.0.1:8560 ::1:8560 localhost:7080 canary:80 canary:8080 keycloak:7080 cmi:8550 mcp-gateway:3320"
 M6_WEB_METRICS=http://web:9580/metrics
 m6_web_log() { "${C[@]}" logs --no-color --no-log-prefix web 2>/dev/null; }
 m6_proxy_log() { "${C[@]}" logs --no-color --no-log-prefix browser-proxy 2>/dev/null; }
@@ -1737,6 +1763,31 @@ for t in 1.1.1.1:443 8.8.8.8:53 169.254.169.254:80 93.184.216.34:80; do m6_nc "c
 echo "PASS: PATH M6h — the renderer is on browsernet only: a container on upstream, edge or data has no route to its port 8590 (the probe on browsernet, where idp-web is, reaches it), and from inside its own network namespace the proxy answers and 1.1.1.1:443, 8.8.8.8:53, 169.254.169.254:80 and a public web address do not (the compose limit: it shares browsernet with idp-web, which kind's NetworkPolicy narrows to the proxy alone)"
 path_end M6; else path_skip M6; fi
 fi
+
+# ---- PATH BR1 and BR2: an agent browses a site that bob confirmed (idp-browser's layer 2; docs/adr/browser-layer2-design.md 8c.6). The steps are in deploy/compose/path_br1.sh (tests/kind/full.sh sources it too), path_br2.sh (compose only),
+# browse_check.py and browser_browse.mjs (the card); they use the model double's steps: flow, so with MODEL=live they are NOT_RUN. What the steps need to know of this stack, as deploy/compose/browse_config.sh names it: ----
+BR_MODE=compose BR_REPLICAS=2 BR_FRESH_S=90 BR_SITE="$WEB_ORIGIN" BR_OFFSITE="$WEB_RENDER_ORIGIN"
+BR_LOG=("${C[@]}" logs --no-color --no-log-prefix)
+BR_LOG_ORIGIN=("${BR_LOG[@]}" web-origin) BR_LOG_OFFSITE=("${BR_LOG[@]}" web-render-origin) BR_LOG_CANARY=("${BR_LOG[@]}" web-canary) BR_LOG_MANAGER=("${BR_LOG[@]}" browser-sessions) BR_LOG_PROXY=("${BR_LOG[@]}" browser-proxy)
+BR_PODS=("${C[@]}" logs --no-color browser-session)
+BR_PY=("${C[@]}" exec -T datatool python -I -c)   # on the session manager's network and on the canary's
+BR_AUDIENCE=http://browser-sessions:8595/mcp BR_MCP=http://browser-sessions:8595/mcp BR_OPS=http://browser-sessions:9595 BR_CANARY=http://canary
+GATEWAY_AUDIENCE=http://mcp-gateway:3320/mcp GATEWAY_LOCAL=http://127.0.0.1:3320/mcp
+if want BR1; then path_start BR1
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH BR1 uses the model double's steps flow (MODEL=fake)"
+else
+  source deploy/compose/path_br1.sh
+fi
+path_end BR1; else path_skip BR1; fi
+
+if want BR2; then path_start BR2
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH BR2 uses the model double's steps flow (MODEL=fake)"
+else
+  source deploy/compose/path_br2.sh
+fi
+path_end BR2; else path_skip BR2; fi
 
 if want O; then path_start O
 # ---- PATH O: a third party's MCP server with the member's own OAuth authorization, through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md section 4) ----

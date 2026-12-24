@@ -1,9 +1,14 @@
 """Tests of the rules of tools/k8s_check.py that look at one component. The sandbox (idp-sandbox D44): the staged files of the two-stage delivery live in the service's memory, so the sandbox Deployment is
 one instance that never overlaps itself (replicas 1, strategy Recreate). The render itself needs Go and the network (kustomize); these tests give the rule rendered documents."""
+import contextlib
 import copy
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 TOOLS = str(Path(__file__).resolve().parents[1])
 sys.path.insert(0, TOOLS)
@@ -236,6 +241,12 @@ class BrowsingSessions(unittest.TestCase):
         self.p["Deployment", "idp-browser-sessions"]["spec"]["replicas"] = 2
         self.says("idp-browser-sessions has replicas 2")
 
+    def test_a_second_deployment_of_the_manager_fails(self):
+        other = deployment("idp-browser", "idp-browser-sessions-b", "other")
+        other["spec"]["template"]["spec"] = {"containers": [{"name": "sessions", "command": ["/idp-browser-sessions"]}]}
+        self.p["Deployment", "idp-browser-sessions-b"] = other
+        self.says("Deployment idp-browser-sessions-b in idp-browser runs a second session manager")
+
     def test_managers_that_overlap_fail(self):
         self.p["Deployment", "idp-browser-sessions"]["spec"]["strategy"] = {"type": "RollingUpdate"}
         self.says("strategy 'RollingUpdate'")
@@ -255,6 +266,136 @@ class BrowsingSessions(unittest.TestCase):
     def test_session_pods_that_are_not_there_are_said(self):
         del self.p["Deployment", "idp-browser-session"]
         self.says("no Deployment idp-browser-session in idp-browser-sessions", count=7)
+
+
+AFTER_INTERNAL = ["open", "navigate", "snapshot", "link", "extract", "close"]
+
+
+class BrowserWiring(unittest.TestCase):
+    """docs/adr/browser-layer2-design.md 8.4, 8c.5: what the HOST and the gateway say where the target `browser` is registered"""
+
+    # the names each list must have, written out here and not taken from the check: a row that goes missing there is red here
+    WANTED = {
+        "externalTools": ["browser__*"],
+        "confirmTools": ["browser__browser_open", "browser__browser_navigate", "browser__browser_submit"],
+        "sequentialTools": ["browser__*"],
+        "publicResultTools": ["web__*", "browser__*"],
+        "guardedTools": ["browser__*"],
+        "afterInternalTools": ["browser__browser_" + t for t in AFTER_INTERNAL],
+    }
+
+    def setUp(self):
+        self.gateway = {
+            "name": "edge",
+            "externalTools": ["web__*", "browser__*"],
+            "confirmTools": ["web__web_open_url", "browser__browser_open", "browser__browser_navigate", "browser__browser_submit"],
+            "sequentialTools": ["browser__*"],
+            "publicResultTools": ["web__*", "browser__*"],
+            "guardedTools": ["browser__*"],
+            "afterInternalTools": ["browser__browser_" + t for t in AFTER_INTERNAL],
+        }
+        self.clients = {"clients": {"idp-host": {"kind": "platform", "host": True}}, "hostOnlyTools": ["web__*", "browser__*"]}
+
+    def says(self, *want, others=(), names=()):
+        self.assertEqual(k8s_check.browser_wiring_problems({"gateways": [self.gateway, *others]}, self.clients, names), list(want))
+
+    def test_the_lists_of_the_design_pass(self):
+        self.says()
+
+    def test_each_name_that_is_missing_is_said(self):
+        for key, wanted in self.WANTED.items():
+            for name in wanted:
+                with self.subTest(key=key, name=name):
+                    self.setUp()
+                    self.gateway[key].remove(name)
+                    self.says(f"the HOST's gateway edge: {key} does not have {name}")
+
+    def test_a_list_that_is_not_there_is_said(self):
+        for key, wanted in self.WANTED.items():
+            with self.subTest(key=key):
+                self.setUp()
+                del self.gateway[key]
+                self.says(*(f"the HOST's gateway edge: {key} does not have {name}" for name in wanted))
+
+    def test_one_name_too_many_in_the_three_lists_of_the_rule_is_said(self):
+        for key, extra in (("publicResultTools", "github__*"), ("guardedTools", "web__*"), ("afterInternalTools", "browser__browser_follow")):
+            with self.subTest(key=key):
+                self.setUp()
+                self.gateway[key].append(extra)
+                self.says(f"the HOST's gateway edge: {key} has {extra}, which does not belong there")
+
+    def test_a_wildcard_after_internal_data_is_said(self):
+        self.gateway["afterInternalTools"] = ["browser__*"]
+        self.says(*(f"the HOST's gateway edge: afterInternalTools does not have browser__browser_{t}" for t in AFTER_INTERNAL),
+                  "the HOST's gateway edge: afterInternalTools has browser__*, which does not belong there")
+
+    def test_other_tools_in_the_other_lists_are_nobodys_business(self):
+        for key in ("externalTools", "confirmTools", "sequentialTools"):
+            self.gateway[key].append("github__*")
+        self.says()
+
+    def test_browser_tools_that_are_not_the_hosts_alone_are_said(self):
+        want = "the gateway's clients: hostOnlyTools does not have browser__*"
+        self.clients["hostOnlyTools"] = ["web__*"]
+        self.says(want)
+        del self.clients["hostOnlyTools"]
+        self.says(want)
+        self.clients = None   # an empty file
+        self.says(want, "the gateway's clients: host: true is written at nobody, want one client")
+
+    def test_every_gateway_of_the_host_has_the_lists_unless_the_ones_with_the_target_are_named(self):
+        bare = {"name": "edge-b", "externalTools": ["web__*"]}
+        found = k8s_check.browser_wiring_problems({"gateways": [self.gateway, bare]}, self.clients)
+        self.assertEqual(len(found), 14)
+        self.assertTrue(all("gateway edge-b: " in f for f in found), found)
+        self.says(others=[bare], names=["edge"])
+        self.assertEqual(k8s_check.browser_wiring_problems({"gateways": [self.gateway, bare]}, self.clients, ["edge-b"]), found)
+
+    def test_a_host_without_the_gateway_is_said(self):
+        self.says("the HOST has no gateway other, and the target browser is registered", names=["edge", "other"])
+        self.assertEqual(k8s_check.browser_wiring_problems({"gateways": []}, self.clients), ["the HOST has no gateway, and the target browser is registered"])
+
+    def test_an_exception_that_lets_another_client_have_a_browser_tool_is_said(self):
+        for pattern in ("browser__*", "*", "browser__browser_open", "browser__browser_submit", "[^w]*"):
+            with self.subTest(pattern=pattern):
+                self.clients["hostOnlyExcept"] = [{"pattern": "web__web_search", "reason": "a pilot"}, {"pattern": pattern, "reason": "a pilot"}]
+                self.says(f"the gateway's clients: hostOnlyExcept has {pattern}, which gives browser tools to clients that ask no member")
+
+    def test_a_second_client_that_is_the_host_is_said(self):
+        self.clients["clients"]["reports"] = {"kind": "platform", "host": True}
+        self.says("the gateway's clients: host: true is written at idp-host, reports, want one client")
+        self.clients["clients"] = {"reports": {"kind": "platform"}}
+        self.says("the gateway's clients: host: true is written at nobody, want one client")
+
+    def docs(self, hosts):
+        def config(namespace, name, **data):
+            return {"kind": "ConfigMap", "metadata": {"namespace": namespace, "name": name}, "data": data}
+        return [config("idp-mcp", "idp-mcp-registry", IDP_ALLOWED_UPSTREAM_HOSTS=hosts), config("idp-host", "idp-host-providers", **{"host.yaml": yaml.safe_dump({"gateways": [self.gateway]})}),
+                config("idp-mcp", "idp-mcp-gateway-edge-1-clients", **{"clients.yaml": yaml.safe_dump(self.clients)})]
+
+    def test_a_platform_without_the_target_passes_untouched(self):
+        self.gateway, self.clients = {"name": "edge", "externalTools": ["web__*"]}, {"hostOnlyTools": ["web__*"]}
+        self.assertEqual(k8s_check.full_wiring_problems(self.docs("idp-web.idp-web.svc.cluster.local,idp-sandbox.idp-sandbox.svc.cluster.local")), [])
+        self.assertEqual(k8s_check.full_wiring_problems([]), [])
+
+    def test_a_platform_with_the_target_and_an_unconfigured_host_fails(self):
+        hosts = "idp-web.idp-web.svc.cluster.local, idp-browser-sessions.idp-browser.svc.cluster.local"
+        self.assertEqual(k8s_check.full_wiring_problems(self.docs(hosts)), [])
+        self.gateway = {"name": "edge", "externalTools": ["web__*"], "confirmTools": ["web__web_open_url"]}
+        self.assertEqual(len(k8s_check.full_wiring_problems(self.docs(hosts))), sum(map(len, self.WANTED.values())))
+
+    def test_the_command_on_two_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            host, clients = Path(d, "host.yaml"), Path(d, "clients.yaml")
+            for names, code, said in ((["web__*", "browser__*"], 0, "PASSED"), (["web__*"], 1, "FAIL: the gateway's clients: hostOnlyTools does not have browser__*")):
+                host.write_text(yaml.safe_dump({"gateways": [self.gateway]}))
+                clients.write_text(yaml.safe_dump({**self.clients, "hostOnlyTools": names}))
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(k8s_check.main(["--browser-wiring", str(host), str(clients)]), code)
+                self.assertIn(said, out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(k8s_check.main(["--browser-wiring", str(host), str(clients), "--gateway", "other"]), 1)
+            self.assertIn("the HOST has no gateway other", out.getvalue())
 
 
 if __name__ == "__main__":

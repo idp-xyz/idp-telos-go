@@ -17,8 +17,10 @@
 # tests/kind/full.sh renders per run: the connections file (the test third party's addresses), IDP_BRIDGE_TEST_ORIGINS, and the test third party
 # with the one test NetworkPolicy that lets the bridge reach it (tests/kind/thirdparty.yaml).
 # idp-browser is included as shipped, in its two namespaces: the renderer and its egress proxy, and the browsing sessions (the session manager, the
-# session pods), which no tenant may use and no gateway has. What this cluster needs of it (the API server's address in sessions-egress, another
-# isolation where there is no RuntimeClass gvisor) and what PATH M6 needs (tests/kind/browser-origin.yaml) are in the overlay of tests/kind/full.sh.
+# session pods), whose tenants file lets nobody browse. Here: the session manager's host name at the registry, the HOST's rules for the browser
+# tools and that they are the HOST's alone (docs/adr/browser-layer2-design.md 8c.4; tools/k8s_check.py --full holds the lists together). What this
+# cluster needs of it (the API server's address in sessions-egress, another isolation where there is no RuntimeClass gvisor) and what PATH M6 and
+# BR1 need (tests/kind/browser-origin.yaml, a tenants file with the run's tenant) are in the overlay of tests/kind/full.sh.
 # Secrets (the key the sandbox and its proxy share among them) and the per-run configuration (idp-eer's identity
 # ConfigMap, the allow-list of the run's tenant) are NOT in this overlay: tests/kind/full.sh generates them.
 # tests/kind/full.sh drives it. DEV ONLY (a test realm and CA, plain http inside the cluster).
@@ -240,8 +242,15 @@ patches:
                 # the HOST's own rules for the web tools, whatever a release says (idp-host D44): they send content outside the
                 # enterprise, so a run that may use them is not given context items above the ceiling; and the member confirms a
                 # page address of their own
-                externalTools: ["web__*"]
-                confirmTools: ["web__web_open_url"]
+                externalTools: ["web__*", "browser__*"]
+                confirmTools: ["web__web_open_url", "browser__browser_open", "browser__browser_navigate", "browser__browser_submit"]
+                # the browser tools (docs/adr/browser-layer2-design.md 8c.4; the same six lists as deploy/compose/e2e.sh, and tools/k8s_check.py knows them): one at a time; what they and the web tools
+                # return is not internal data; a run that has read internal data may call those of afterInternalTools alone. browser_submit does not exist yet: named here, it cannot come without the
+                # member's confirmation
+                sequentialTools: ["browser__*"]
+                publicResultTools: ["web__*", "browser__*"]
+                guardedTools: ["browser__*"]
+                afterInternalTools: ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_close"]
                 # two-stage delivery (idp-host D268 to D278): a file is staged by one of these tools, checked by the HOST segment by segment, then committed with the write ticket or discarded. Without
                 # this entry idp-host offers no delivery tool at all (a file is never handed over unchecked), and so it does when the sandbox's catalogue does not list the commit tool
                 deliveries:
@@ -359,8 +368,8 @@ patches:
           IDP_ADMIN_ISSUER: "https://127.0.0.1:17443/realms/idp"
           IDP_ADMIN_AUDIENCE: "idp-mcp-registry"
           IDP_ADMIN_JWKS_URL: "http://keycloak.keycloak.svc.cluster.local:7080/realms/idp/protocol/openid-connect/certs"
-          IDP_ALLOWED_UPSTREAM_HOSTS: "idp-sandbox.idp-sandbox.svc.cluster.local,idp-web.idp-web.svc.cluster.local,idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local,idp-sandbox-ingest.idp-sandbox-ingest.svc.cluster.local"
-          IDP_PRIVATE_UPSTREAM_HOSTS: "idp-sandbox.idp-sandbox.svc.cluster.local,idp-web.idp-web.svc.cluster.local,idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local,idp-sandbox-ingest.idp-sandbox-ingest.svc.cluster.local"
+          IDP_ALLOWED_UPSTREAM_HOSTS: "idp-browser-sessions.idp-browser.svc.cluster.local,idp-sandbox.idp-sandbox.svc.cluster.local,idp-web.idp-web.svc.cluster.local,idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local,idp-sandbox-ingest.idp-sandbox-ingest.svc.cluster.local"
+          IDP_PRIVATE_UPSTREAM_HOSTS: "idp-browser-sessions.idp-browser.svc.cluster.local,idp-sandbox.idp-sandbox.svc.cluster.local,idp-web.idp-web.svc.cluster.local,idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local,idp-sandbox-ingest.idp-sandbox-ingest.svc.cluster.local"
           # a server registered at the bridge's address must be of class external (idp-mcp ADR-0001 D50); the gateway holds the same list
           IDP_BRIDGE_ENDPOINTS: "http://idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local:8680/mcp/"
           IDP_DEPLOY_TIMEOUT: "60s"
@@ -390,7 +399,7 @@ patches:
           IDP_CALL_TIMEOUT: "60s"
           IDP_DRIFT_INTERVAL: "60s"
           IDP_LOG_LEVEL: "info"
-  # the clients the gateway serves (idp-mcp ADR-0001 D46 to D49): idp-host is the HOST, the only client that may call the web tools
+  # the clients the gateway serves (idp-mcp ADR-0001 D46 to D49): idp-host is the HOST, the only client that may call the web and the browser tools
   # (they carry the controls that live in the HOST); idp-probe is the acceptance's platform client that is not the HOST (PATH M2;
   # deploy/keycloak/realm.py). Platform clients are not rate limited unless they say so. Needs idp-mcp's manifests with the
   # idp-mcp-gateway-edge-1-clients ConfigMap (idp-mcp ADR-0001 section 14).
@@ -403,7 +412,7 @@ patches:
             clients:
               idp-host: {kind: platform, host: true}
               idp-probe: {kind: platform}
-            hostOnlyTools: ["web__*", "thirdparty__*", "sandbox__sandbox_delivery_*"]   # the delivery commit and discard tools are the HOST's alone (idp-sandbox D44, delivered-files design v2 section 2.3)
+            hostOnlyTools: ["web__*", "browser__*", "thirdparty__*", "sandbox__sandbox_delivery_*"]   # the delivery commit and discard tools are the HOST's alone (idp-sandbox D44, delivered-files design v2 section 2.3)
   - target: {kind: Deployment, name: idp-mcp-gateway-edge-1}
     patch: |-
       - {op: replace, path: /spec/replicas, value: 1}

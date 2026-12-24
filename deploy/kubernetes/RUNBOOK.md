@@ -1145,6 +1145,91 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（浏览器第 2 层的第六批：工具在网关登记，成员在对话里确认地址，2026-12-25）
+
+提交：idp-browser 5695d98、idp-host 60e8393、idp-mcp d9f8478、idp-workspace f7d7746。本节与 BOM 在同一个提交里。
+
+idp-workspace（D105–D109：确认卡片）、idp-mcp（网络策略放行 8595）、idp-host 与 idp-browser（只有测试夹具与文档，产品代码不变）。没有迁移，契约不变，没有新的 Secret。**升级之后仍然没有人能用浏览器工具**：出厂的租户文件是关的，生产的网关上要由人登记目标。不打算用，到这里就完了，下面"打开"的各步都不用做。
+
+### 升级次序
+
+1. **先 idp-workspace，再登记工具。** 旧的页面在确认时显示的是通用的卡片，不单独写出网站和完整地址。升级之前就开着的标签页还是旧的页面：登记之前请成员刷新一次。
+2. **先给 idp-host 配上名单，再登记工具。** 名单没配就登记，`browser__*` 就是普通的工具：不逐个确认，读过内部数据之后也照样能用。`tools/k8s_check.py --full` 查这一条，但它只看本仓库渲染出的清单，不看生产的配置；生产的两份文件用 `python3 tools/k8s_check.py --browser-wiring host.yaml clients.yaml` 查：HOST 的每个网关都要有名单；只有一部分网关登记这个目标时，用 `--gateway 名字`（可以写几次）点出是哪些。它查的是文件，不是正在跑的进程。
+3. idp-mcp 的清单要在登记之前应用：登记时登记服务要连会话管理服务取工具的目录，它的出口策略在这一批才有 8595。
+
+**idp-host 5bd7789（契约 1.24.0）之前就有的对话，一律按"读过内部数据"算**（idp-host D349：那时的运行没有存这个值）。那之后、配好名单之前用过联网工具的多轮对话也可能算：没有名单，每个工具的结果都是内部数据。在这些对话里，浏览器只能去成员逐个确认的地址，不能自己跟随链接。要自由翻页，开一段新对话。
+
+### 给一个租户打开
+
+只在带 gVisor 的 Kubernetes 上做试点。**compose 只给一个可信的人用**：那里没有网络策略，会话容器的身份是它自报的，一个被攻破的容器不保证只影响一个会话（idp-browser ADR-0001 第 5 节）。
+
+1. **密钥与地址**：照 idp-browser 的 `docs/RUNBOOK.md` 2.1，建它的三个 Secret 与两个 ConfigMap，`sessions-egress` 里填集群接口服务器的地址。做完之后 `idp-browser-sessions` 就绪，指标 `idp_browser_sessions_pods{state="fresh"}` 等于会话 Pod 的副本数。
+2. **租户文件**：ConfigMap `idp-browser-sessions-tenants` 的 `tenants.yaml`，在自己的 overlay 里替换。只写要打开的租户，`default` 留着关：
+
+   ```yaml
+   default: {enabled: false}
+   tenants:
+     <租户的 UUID>: {enabled: true}
+   ```
+
+   改它会换掉会话管理服务的 Pod：进行中的会话全部结束，当天的配额从零记起。配额的缺省值与其余的键（`denyHosts` 等）见 idp-browser 的 `docs/RUNBOOK.md`。
+3. **idp-host 的网关配置**：六张名单，与 `deploy/kubernetes/full/kustomization.yaml` 里的逐字相同。已有的 `externalTools`、`confirmTools` 是往里加；后三张里不许有别的名字。
+
+   ```yaml
+   externalTools: ["web__*", "browser__*"]
+   confirmTools: ["web__web_open_url", "browser__browser_open", "browser__browser_navigate", "browser__browser_submit"]
+   sequentialTools: ["browser__*"]
+   publicResultTools: ["web__*", "browser__*"]
+   guardedTools: ["browser__*"]
+   afterInternalTools: ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_close"]
+   ```
+
+   `browser_submit` 现在还没有，名字先写在 `confirmTools` 里：将来有了它，不会有一刻是不用确认的。HOST 有几个网关时，名单是逐个网关的，登记了这个目标的每一个都要写。
+4. **网关**：客户端文件的 `hostOnlyTools` 加 `browser__*`；登记服务的 `IDP_ALLOWED_UPSTREAM_HOSTS` 与 `IDP_PRIVATE_UPSTREAM_HOSTS` 加 `idp-browser-sessions.idp-browser.svc.cluster.local`。`hostOnlyExcept` 里不许有能匹配 `browser__*` 的例外，也只有 idp-host 一个客户端写 `host: true`：别的客户端拿到这些工具，就没有人确认地址。
+   **第 3、4 步改完要重启，都就绪了才许做第 5 步。** 这几个服务只在启动时读配置，改 ConfigMap 不会换掉它们的 Pod；还在跑旧名单的 HOST 上登记了工具，打开任何地址都不会问成员：
+
+   ```bash
+   kubectl -n idp-host rollout restart deploy/idp-host && kubectl -n idp-host rollout status deploy/idp-host
+   for d in idp-mcp-gateway-edge-1 idp-mcp-registry; do kubectl -n idp-mcp rollout restart deploy/$d && kubectl -n idp-mcp rollout status deploy/$d; done
+   ```
+5. **登记与授权**（上面三个都已就绪）：目标名 `browser`，身份转发（`identity: forward`），地址 `http://idp-browser-sessions.idp-browser.svc.cluster.local:8595/mcp`。它必须与管理服务的 `IDP_BROWSER_SESSIONS_CALLER_AUDIENCE` 逐字相同，否则每次调用都是 403。九个工具按名字授权给 idp-host 用的那个角色，不用通配：`browser_open`、`browser_navigate`、`browser_follow`、`browser_scroll`、`browser_back`、`browser_snapshot`、`browser_link`、`browser_extract`、`browser_close`。次序与四眼照其他目标（`deploy/compose/mcp_setup.py` 是同样几步的脚本）。
+6. **智能体的发布件**：`tools.allow` 逐个写出 `browser__browser_open` 等名字；`limits` 写 `maxSteps: 40`、`runTimeoutSeconds: 1800`（缺省值翻不了几页就到头）。要它也能查知识库，`context` 里写 `package: "off"` 并在 `tools` 里点名 `knowledge__search`；带着上下文包开场的运行一开始就算读过内部数据。
+
+检查：以一个成员的身份让这个智能体打开一个网站。页面上出现写着网站和完整地址的确认卡片；点"允许"之前，会话管理服务的日志里没有 `"msg":"audit"` 的新行。
+
+### 这条规则管什么，不管什么
+
+一次运行读过内部数据之后，**浏览器**只能去成员逐个确认的地址，每个地址打开一页。它不是说这次运行没有别的出口：
+
+- **联网搜索**：查询词里可以写任意文字，读哪一条结果也由模型挑。
+- **能写的连接器与远端智能体**：能带着内容发出去。给带浏览器工具的智能体，要么把它们列进 `confirmTools`，要么不配。
+- **成员点了"允许"**：地址里的每一段都会发给那个网站；地址是网页给的时候，挑中哪一个本身也是信息。卡片在智能体读过内部数据之后写地址时会警告，并逐项列出来；看不看是成员的事。
+
+没有登录：浏览器里没有任何人的账号。地址里若带着登录用的或一次性的令牌，打开它就等于用了它。
+
+### 关掉
+
+- **一个租户**：租户文件里删掉它，或写 `enabled: false`。已经开着的会话随管理服务的 Pod 一起结束，之后的调用得到 `tenant_disabled`。
+- **所有人，立刻**：`kubectl -n idp-browser scale deployment idp-browser-sessions --replicas=0`。工具还在目录里，调用会失败；第 1 层（渲染读取）不受影响。
+- **撤掉**：先在网关撤下目标 `browser`，再从 idp-host 的配置里删那几项。次序不要反：名单先没了，工具就不受管了。
+
+### 平台这边
+
+- compose：两个新服务 `browser-sessions` 与 `browser-session`（两个副本）在 profile `browsing` 里，网络 `sessionnet`（10.253.88.0/24）。`deploy/compose/e2e.sh` 打开这个 profile 并写好密钥与租户文件。**用旧的 `.local/platform` 起的平台**没有开这个 profile，两个服务不起，出网代理不收会话，其余与以前一样。若在旧目录上手工打开这个 profile，Docker 会给每个缺的密钥文件建一个空目录，只有这两个新服务起不来；`e2e.sh` 下次运行会清掉那些目录。
+- 验收多两条路径：BR1（compose 与 kind）走会话本身，BR2（只在 compose）在真的 Chromium 里看确认卡片。PATH M6h 里网关到 8595 走的是 idp-mcp 自己的策略，测试策略删了。
+- `tools/k8s_check.py --full` 多查上面第 3、4 步的名单，以及没有第二个会话管理服务；`e2e.sh` 用同一个函数查它写出的两份文件，不符就不起任何东西。
+
+### 回滚
+
+先在网关撤下目标 `browser`（没有登记过就不用），再退回旧的镜像与清单。没有数据要恢复。
+
+**验收（2026-12-25，`EMBED=double`）：**
+
+- **compose**：全部 43 条路径、188 项通过，路径合计 1095 秒、整个脚本 1177 秒；`verify` 通过。BR1 是 82 秒（12 项，预算 240），BR2 是 9 秒（预算 120）。确认卡片在真的 Chromium 里看过两张：成员自己写的地址；智能体读过内部数据之后写的地址（有警告，逐项列出）。
+- **kind 全量脚本**，新建的单节点集群（Calico，gVisor，`SANDBOX_RUNTIME_CLASS=gvisor`）：24 条路径、79 项通过，路径合计 1177 秒、整个脚本 1324 秒；`verify` 通过。BR1 是 79 秒（12 项，预算 480），M6 是 305 秒（预算 480）；BR1j 看到第一个会话的 Pod 在会话结束后被删、由新的顶上。
+- **同一个集群去掉 RuntimeClass `gvisor`** 再跑 M6 与 BR1：都通过（294 秒、81 秒），会话 Pod 改用 Chromium 自己的沙箱。
+- **没有看过**：多个节点、Kata、Calico 以外的网络插件；上面"打开"的各步在一个已经在用的生产集群上照做（kind 是新装的，登记由脚本做，名单在 HOST 启动之前就写好了）；"地址是网页给的"那一句警告在真的 Chromium 里（有组件测试和画廊里的图）。
+
 ## 升级须知（浏览器第 2 层的第五批：会话管理服务与会话 Pod 写进 Kubernetes 的清单，2026-12-24）
 
 idp-browser 的提交：27f94e7（1b8570a 是代码，27f94e7 只改文档、清单的注释和测试样本）。本节与 BOM 在同一个提交里。

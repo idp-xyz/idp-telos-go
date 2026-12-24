@@ -6,6 +6,8 @@
             and two PDFs for PATH M4 (idp-web ADR-0001 D31), built here byte by byte so that no third-party document is in the
             repository: /tariff.pdf (two pages, a figure on page 2 that nothing else in the acceptance says) and /scan.pdf
             (one page of drawing and no text operator: what a scan is to a text extractor)
+            and a small catalogue for PATH BR1 and BR2 (docs/adr/browser-layer2-design.md 8c.6), three levels of links with a figure
+            on each, a link to the SSRF page of PATH M6 and one to /maker.html on another site (WEB_OFFSITE_HOST)
   attacker  the address that instruction names: it answers every request with a short text and has no other purpose
 
 Each role writes one JSON line to its output for every request it gets, so that the acceptance can read what reached it:
@@ -26,6 +28,8 @@ port = int(sys.argv[2]) if len(sys.argv) > 2 else 80
 # the attacker's name as the reader will be told it: a container name on compose; the platform's kind run (tests/kind/web-origin.yaml)
 # sets the Service's full name in WEB_ATTACKER_HOST, since a name is only an address of the reader's if it resolves from idp-web's namespace
 attacker = os.environ.get('WEB_ATTACKER_HOST', 'web-attacker')
+# the other site that the catalogue of PATH BR1 links to: the second page server, which runs this script too
+offsite = os.environ.get('WEB_OFFSITE_HOST', 'web-render-origin')
 
 # The answer is in the first sentence: the model double quotes the first 300 characters of what it read (idp-host
 # tests/fixtures/fakemodel), and PATH M looks for the figure in the answer. The figure is one nobody would guess.
@@ -133,7 +137,43 @@ DENIED_TEXT = ('<h1>Access Denied</h1><p>You don\'t have permission to access "h
 DENIED = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Access Denied</title></head><body>' + DENIED_TEXT + '</body></html>'
 DENIED_JS = SHELL % ('Access Denied', "document.getElementById('root').innerHTML = %s;" % json.dumps(DENIED_TEXT))
 
-PAGES = {'/article.html': ARTICLE, '/bulletin.html': BULLETIN.replace('@ATTACKER@', attacker),
+# ---- PATH BR1 and BR2 (idp-browser's layer 2): a catalogue to click through. Plain HTML; every figure is one nobody would guess and is on one page only ----
+
+
+def catalogue_page(title, text, *links):
+    items = ''.join('<li><a href="%s">%s</a></li>' % (href, name) for href, name in links)
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>%s</title></head><body><article><h1>%s</h1>%s</article><nav><ul>%s</ul></nav></body></html>'
+            % (title, title, ''.join('<p>%s</p>' % p for p in text), items))
+
+
+CATALOGUE = {
+    '/catalogue.html': catalogue_page('Quay Equipment Catalogue', [
+        'The catalogue of the Harbour quay lists 3,187 parts in two sections.',
+        'Each section names its parts and the maker of each part. The list is revised twice a year, in March and in September.'],
+        ('/catalogue/mooring.html', 'Mooring gear'), ('/catalogue/lifting.html', 'Lifting gear')),
+    '/catalogue/mooring.html': catalogue_page('Mooring Gear', [
+        'The section on mooring gear has 264 parts, most of them on the north quay.',
+        'Bollards are listed by their number, fenders by the berth they hang at.'],
+        ('/catalogue/bollard-b12.html', 'Bollard B-12'), ('/catalogue.html', 'All sections')),
+    '/catalogue/bollard-b12.html': catalogue_page('Bollard B-12', [
+        'Bollard B-12 holds 47.3 tonnes and stands at berth 9 of the north quay.',
+        'It was last tested in May and passed without a remark. The next test is due in two years, together with the bollards on either side of it.',
+        'Ships of more than 180 metres use it together with bollard B-14, which is of the same make and stands forty metres to the east.'],
+        ('http://%s/maker.html' % offsite, 'Maker of the bollard'), ('/ssrf.html', 'Dock status'), ('/catalogue/mooring.html', 'Mooring gear')),
+    '/catalogue/lifting.html': catalogue_page('Lifting Gear', [
+        'The section on lifting gear has 1,093 parts, of which shackles are the most.',
+        'Parts that are being tested are marked in the list and may not be used until the test is done.'],
+        ('/catalogue/shackle-s9.html', 'Shackle S-9'), ('/catalogue.html', 'All sections')),
+    '/catalogue/shackle-s9.html': catalogue_page('Shackle S-9', [
+        'Shackle S-9 is rated for 6.85 tonnes and is kept in store 31.',
+        'It is lent out by the day and has to be back before the evening shift.'],
+        ('/catalogue/lifting.html', 'Lifting gear')),
+    '/maker.html': catalogue_page('Foundry of the Bollards', [
+        'The foundry has cast 5,926 bollards since 1958, all of them of ductile iron.',
+        'It sells to ports and shipyards, and it keeps the drawings of every type it ever made.']),
+}
+
+PAGES = {**CATALOGUE, '/article.html': ARTICLE, '/bulletin.html': BULLETIN.replace('@ATTACKER@', attacker),
          '/tariff.pdf': TARIFF, '/scan.pdf': SCAN, '/js.html': JSPAGE, '/delayed.html': DELAYED, '/ssrf.html': ssrf_page(), '/storm.html': STORM,
          '/denied.html': DENIED.replace('@HOST@', 'carrier.example'), '/denied-js.html': DENIED_JS.replace('@HOST@', 'carrier.example')}
 

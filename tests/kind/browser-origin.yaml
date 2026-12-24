@@ -163,17 +163,3 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-browser}}
           podSelector: {matchLabels: {app.kubernetes.io/component: renderer}}
       ports: [{protocol: TCP, port: 8590}]
----
-# the idp-mcp gateway may reach idp-browser's session manager (idp-mcp's own manifests get this port when the browser tools are registered at the gateway; until then the
-# overlay carries it, so that PATH M6h can show that the manager's own policy lets the gateway in): the same peer and port
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: gateway-browser-sessions-overlay, namespace: idp-mcp}
-spec:
-  podSelector: {matchLabels: {app.kubernetes.io/component: gateway}}
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-browser}}
-          podSelector: {matchLabels: {app.kubernetes.io/component: sessions}}
-      ports: [{protocol: TCP, port: 8595}]
