@@ -54,20 +54,27 @@
       ]
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.23.0",
-      "version": "1.23.0",
+      "id": "urn:idp:telos:host:1.24.0",
+      "version": "1.24.0",
       "status": "PUBLISHED",
-      "published": "2026-12-23",
-      "schema": "idp.telos.host/1.23.0/schema.json",
-      "examples": "idp.telos.host/1.23.0/examples.json",
+      "published": "2026-12-24",
+      "schema": "idp.telos.host/1.24.0/schema.json",
+      "examples": "idp.telos.host/1.24.0/examples.json",
       "producer": {
         "repository": "idp-host",
         "path": "api/contracts",
         "consistency_test": "go test ./internal/run -run TestContract",
         "regenerate_examples": "go test ./internal/run -run TestContract -update"
       },
-      "note": "Agent Hosting & Coordination（idp-host）的 AgentRelease（idp.host.agent/v1，可嵌入 Skill、引用本地或远端 A2A 子 agent，带护栏、评估集、模型路由与 CMI 上下文策略（含 onStale 复验））、SkillRelease（idp.host.skill/v1，可带资源）、Envelope、AgentRun（含子 agent 运行、评估运行与 contextPackageId）与 RunOptions（创建运行时的调用方选项，1.8.0 起含成员文件的附件与交付票据，1.9.0 起附件带敏感级别；1.10.0 只改描述：CMI 条目按敏感级别筛选，D44；1.11.0 起 AgentRun 带可选的 sources 与 unverifiedCitations，D49）。权威副本在 idp-host/api/contracts/，这里的副本必须逐字节相同（tools/validate.py 核对）。1.12.0 起 ContextPolicy 带可选的 tools（HOST 自己的知识检索工具 knowledge__search、knowledge__read、knowledge__find，D65）与 rewrite（off 或 model：运行开始的检索之前改写有前文的问题，D66）；事件 idp.host/context.package 与 idp.host/context.rewrite 不属于 schema。1.15.0 起 HOST 是一个线程里唯一给引用编号的一方（D70–D85）：AgentRun 的 sources 仍只含网页来源，其 n 是 HOST 的编号，可选 webN 是 idp-web 的编号；新增可选的 knowledgeSources（知识来源，n 与 sources 的 n 来自同一个计数器）与 unlistedCitations（给过但两个列表都没有的编号）。迁移 0017 需要停机。 1.15.0 起 knowledgeSources 的条目带可选的 locator（CMI 的结构化位置，新辅助对象 SourceLocator，D86 以后），用来在文档页按位置打开。 1.15.0 起（H6，D102–D107）：新辅助对象 Erasure 与 ErasureDomain（主体擦除的记录，形状与 CMI、Workspace、idp-mcp 的一致）；新路由 DELETE /v1/threads/{id} 与 /api/v1/erasures*，新状态 410（删除的会话）。 1.16.0 起（H1–H3，D127–D135）：ModelProfile 的可选 effort（off、low、medium、high，只由发布件设定）；Definition 的可选 output（新辅助对象 Output：结构化输出，delivery message 或 activity，HOST 按完整 schema 校验并只交付、存储重新编码后的字节）；新事件 ACTIVITY_SNAPSHOT 与 idp.host/output.invalid，失败码 OUTPUT_INVALID；线程消息的 kind activity。 1.17.0 起（成员附的图片给能看图的模型，D202–D214）：FileAttachment 的可选 viewTicket（所有者系统为 image/png、image/jpeg 附件签的查看票据，HOST 凭它取图、解码、缩小、重新编码后只把像素交给能看图的候选）；新事件 image.shown、image.refused、image.unsupported，tool.loop 的 class progress。部署顺序：先 HOST，后 Workspace 的开关；回滚 HOST 之前先关开关。 1.18.0 起（第 2 批：交给成员的文件分两段交付，D268–D281）：新辅助对象 StagedDelivery（idp-sandbox 的暂存工具对它保管的文件说的话，HOST 消费；forms.full 被 U+001E 分成段，段与段之间永远不拼，消费者逐段检查）。工具输入 Schema 的 format 登记在 formats：idp-delivery-commit、idp-delivery-discard（只有 HOST 调用的提交与丢弃工具的 stage 属性）、idp-file-name、idp-pdf-name（第 1 批引入的文件名标记）。事件 idp.host/file.withheld 与 file.delivered 的可选 checked、运维配置 gateways[].deliveries 与 toolTimeoutSeconds 不属于 schema。部署顺序：HOST 与沙箱在同一个窗口上线，再重新发现并批准沙箱的目录；api/openapi.yaml 的副本与契约放在一起（1.18.0/openapi.yaml）。 1.19.0 起（第 7 批：界面结果处理器，D297–D310）：Output 的可选 surface（Surface、SurfaceSource），结构化 Agent 交出组件图，HOST 在模型之外经只读数据工具取数、绑定，发 a2ui-surface 活动快照。事件 idp.host/surface.bound 与 surface.checked、output.invalid 的 graph/bind 阶段、失败代码 surface.source_unusable 与 surface.fetch_failed、eii_ 消息 id 保留、运维配置 gateways[].dataTools 不属于 schema。部署顺序：先 HOST，配 dataTools 并批准数据工具的目录之后再发布带 surface 的发布件。 1.20.0 起（第 8 批，D312）：a2ui-surface 快照的 content 带 currency 与 minorDigits（两个都有或都没有；更早保存的事件都没有），币种不在 idp-eii 表里的 surface 发布件编译时拒绝，已编译过的不再能打开。schema 形状不变。部署顺序：先 HOST，后按这两个键显示金额的读事件方。 1.21.0 起（第 9 批：界面数据的刷新与成员改参数，D313–D319）：新辅助对象 SurfaceRefreshRequest、SurfaceView、SurfaceBound、SurfaceBoundSource、SurfaceInput；新路由 POST /v1/runs/{id}/surface/refresh 与 GET /v1/runs/{id}/surface（只有运行的属主本人；不建运行、不调模型）；成员自己的界面运行的 idp.host/surface.bound 带 inputs 与 refresh（两个都有或都没有；更早保存的事件都没有）。新代码 surface.refresh_unavailable、surface.set_invalid、superseded。迁移 0022。部署顺序：先 HOST，后 Workspace。 1.22.0 只改描述（第 26 批，D333）：ModelProfile.effort 在带工具的发布件里什么时候可以填，按每个候选的供应商能做什么写，不再说一律拒绝；形状不变，没有部署顺序的要求。 1.23.0 起（第 27 批，D339–D342）：RunOptions 的可选键 idp.host/earlierImages 与新辅助对象 EarlierImage（ref 与 viewTicket，至多 4 项）：会话里以前的运行给过的图，这次运行可以再给能看图的模型看，至多 2 张；HOST 只认以前的运行真的给过的引用。部署顺序：先 HOST，后 Workspace 的开关 IDP_WORKSPACE_FILE_VIEW_EARLIER（只认识 1.22.0 的 HOST 对这个键答 422）。",
+      "note": "Agent Hosting & Coordination（idp-host）的 AgentRelease（idp.host.agent/v1，可嵌入 Skill、引用本地或远端 A2A 子 agent，带护栏、评估集、模型路由与 CMI 上下文策略（含 onStale 复验））、SkillRelease（idp.host.skill/v1，可带资源）、Envelope、AgentRun（含子 agent 运行、评估运行与 contextPackageId）与 RunOptions（创建运行时的调用方选项，1.8.0 起含成员文件的附件与交付票据，1.9.0 起附件带敏感级别；1.10.0 只改描述：CMI 条目按敏感级别筛选，D44；1.11.0 起 AgentRun 带可选的 sources 与 unverifiedCitations，D49）。权威副本在 idp-host/api/contracts/，这里的副本必须逐字节相同（tools/validate.py 核对）。1.12.0 起 ContextPolicy 带可选的 tools（HOST 自己的知识检索工具 knowledge__search、knowledge__read、knowledge__find，D65）与 rewrite（off 或 model：运行开始的检索之前改写有前文的问题，D66）；事件 idp.host/context.package 与 idp.host/context.rewrite 不属于 schema。1.15.0 起 HOST 是一个线程里唯一给引用编号的一方（D70–D85）：AgentRun 的 sources 仍只含网页来源，其 n 是 HOST 的编号，可选 webN 是 idp-web 的编号；新增可选的 knowledgeSources（知识来源，n 与 sources 的 n 来自同一个计数器）与 unlistedCitations（给过但两个列表都没有的编号）。迁移 0017 需要停机。 1.15.0 起 knowledgeSources 的条目带可选的 locator（CMI 的结构化位置，新辅助对象 SourceLocator，D86 以后），用来在文档页按位置打开。 1.15.0 起（H6，D102–D107）：新辅助对象 Erasure 与 ErasureDomain（主体擦除的记录，形状与 CMI、Workspace、idp-mcp 的一致）；新路由 DELETE /v1/threads/{id} 与 /api/v1/erasures*，新状态 410（删除的会话）。 1.16.0 起（H1–H3，D127–D135）：ModelProfile 的可选 effort（off、low、medium、high，只由发布件设定）；Definition 的可选 output（新辅助对象 Output：结构化输出，delivery message 或 activity，HOST 按完整 schema 校验并只交付、存储重新编码后的字节）；新事件 ACTIVITY_SNAPSHOT 与 idp.host/output.invalid，失败码 OUTPUT_INVALID；线程消息的 kind activity。 1.17.0 起（成员附的图片给能看图的模型，D202–D214）：FileAttachment 的可选 viewTicket（所有者系统为 image/png、image/jpeg 附件签的查看票据，HOST 凭它取图、解码、缩小、重新编码后只把像素交给能看图的候选）；新事件 image.shown、image.refused、image.unsupported，tool.loop 的 class progress。部署顺序：先 HOST，后 Workspace 的开关；回滚 HOST 之前先关开关。 1.18.0 起（第 2 批：交给成员的文件分两段交付，D268–D281）：新辅助对象 StagedDelivery（idp-sandbox 的暂存工具对它保管的文件说的话，HOST 消费；forms.full 被 U+001E 分成段，段与段之间永远不拼，消费者逐段检查）。工具输入 Schema 的 format 登记在 formats：idp-delivery-commit、idp-delivery-discard（只有 HOST 调用的提交与丢弃工具的 stage 属性）、idp-file-name、idp-pdf-name（第 1 批引入的文件名标记）。事件 idp.host/file.withheld 与 file.delivered 的可选 checked、运维配置 gateways[].deliveries 与 toolTimeoutSeconds 不属于 schema。部署顺序：HOST 与沙箱在同一个窗口上线，再重新发现并批准沙箱的目录；api/openapi.yaml 的副本与契约放在一起（1.18.0/openapi.yaml）。 1.19.0 起（第 7 批：界面结果处理器，D297–D310）：Output 的可选 surface（Surface、SurfaceSource），结构化 Agent 交出组件图，HOST 在模型之外经只读数据工具取数、绑定，发 a2ui-surface 活动快照。事件 idp.host/surface.bound 与 surface.checked、output.invalid 的 graph/bind 阶段、失败代码 surface.source_unusable 与 surface.fetch_failed、eii_ 消息 id 保留、运维配置 gateways[].dataTools 不属于 schema。部署顺序：先 HOST，配 dataTools 并批准数据工具的目录之后再发布带 surface 的发布件。 1.20.0 起（第 8 批，D312）：a2ui-surface 快照的 content 带 currency 与 minorDigits（两个都有或都没有；更早保存的事件都没有），币种不在 idp-eii 表里的 surface 发布件编译时拒绝，已编译过的不再能打开。schema 形状不变。部署顺序：先 HOST，后按这两个键显示金额的读事件方。 1.21.0 起（第 9 批：界面数据的刷新与成员改参数，D313–D319）：新辅助对象 SurfaceRefreshRequest、SurfaceView、SurfaceBound、SurfaceBoundSource、SurfaceInput；新路由 POST /v1/runs/{id}/surface/refresh 与 GET /v1/runs/{id}/surface（只有运行的属主本人；不建运行、不调模型）；成员自己的界面运行的 idp.host/surface.bound 带 inputs 与 refresh（两个都有或都没有；更早保存的事件都没有）。新代码 surface.refresh_unavailable、surface.set_invalid、superseded。迁移 0022。部署顺序：先 HOST，后 Workspace。 1.22.0 只改描述（第 26 批，D333）：ModelProfile.effort 在带工具的发布件里什么时候可以填，按每个候选的供应商能做什么写，不再说一律拒绝；形状不变，没有部署顺序的要求。 1.23.0 起（第 27 批，D339–D342）：RunOptions 的可选键 idp.host/earlierImages 与新辅助对象 EarlierImage（ref 与 viewTicket，至多 4 项）：会话里以前的运行给过的图，这次运行可以再给能看图的模型看，至多 2 张；HOST 只认以前的运行真的给过的引用。部署顺序：先 HOST，后 Workspace 的开关 IDP_WORKSPACE_FILE_VIEW_EARLIER（只认识 1.22.0 的 HOST 对这个键答 422）。 1.24.0 起（浏览器第 2 层 L2-4a，D347–D357）：ContextPolicy 的可选键 package（on 或 off：off 时创建运行不取上下文包，知识工具照常可用，运行开始时没有内部数据）；事件 idp.host/internal_data.read、tool.denied 的原因 internal_data_read 与 address_limit、confirmation.required 的 internalDataRead 与 addressOrigin 不属于 schema。",
       "previous": [
+        {
+          "version": "1.23.0",
+          "status": "SUPERSEDED",
+          "schema": "idp.telos.host/1.23.0/schema.json",
+          "published": "2026-12-23",
+          "note": "文件保留；1.24.0 对它只做了向后兼容的新增（validate.py 检查）"
+        },
         {
           "version": "1.22.0",
           "status": "SUPERSEDED",
@@ -514,314 +521,314 @@
     {
       "name": "ErasureDomain",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Erasure",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SourceLocator",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "AgentRelease",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "CONTRACT",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SkillRelease",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "CONTRACT",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Envelope",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "CONTRACT",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "AgentRun",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "CONTRACT",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "RunOptions",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "CONTRACT",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Definition",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "ModelProfile",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "ModelRef",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "ToolPolicy",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "ConfirmationPolicy",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Limits",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SkillRef",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SkillDefinition",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "EmbeddedSkill",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SubagentRef",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "EmbeddedSubagent",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SkillMerge",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Resource",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Guards",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "InputGuard",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "OutputGuard",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Evaluation",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "EvalCase",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Expectation",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Routing",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Candidate",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "A2ARef",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "ContextPolicy",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "RunSource",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "KnowledgeSource",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "FileAttachment",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "FileDelivery",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "EarlierImage",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Output",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "Surface",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SurfaceSource",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "HostRedaction",
@@ -1298,50 +1305,50 @@
     {
       "name": "StagedDelivery",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SurfaceRefreshRequest",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SurfaceView",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SurfaceBound",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SurfaceBoundSource",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     },
     {
       "name": "SurfaceInput",
       "owner": "idp.telos.host",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "role": "HELPER",
       "status": "PUBLISHED",
-      "file": "idp.telos.host/1.23.0/schema.json"
+      "file": "idp.telos.host/1.24.0/schema.json"
     }
   ]
 }

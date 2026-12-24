@@ -1145,6 +1145,30 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（浏览器第 2 层的头两批：出网代理能登记浏览会话；读过内部数据的运行不再自由浏览，2026-12-24）
+
+idp-browser（D15–D19）、idp-host（D347–D357，契约 `idp.telos.host` 1.24.0）。都没有迁移、没有改清单，两个组件之间没有先后要求。**现在没有任何部署用到它们**：浏览器工具还没有登记（那是后面的批次），这两批是铺路。升级之后，除了下面"每次运行多存一个值"那一条，行为与以前相同。
+
+### idp-browser：出网代理多一种登记
+
+- 第 1 层（渲染读取）不变：它的登记、预算、密钥都是原样。
+- 新设置 `IDP_BROWSER_PROXY_SESSION_ADMIN_KEY_FILE`（会话管理服务的密钥）与 `IDP_BROWSER_PROXY_SESSION_DENY_HOSTS`。**现在都不要配**：没有前一个，代理就没有浏览会话，`/v1/sessions/…` 的每个调用都答 401。配了而密钥太短、是空的、或与渲染器的密钥相同，代理拒绝启动（退出码 2）。
+- 一个浏览会话的登记有两个钟：寿命（至多 60 分钟）之内它一直在；只有管理服务为一个动作打开的"窗口"（至多 30 秒）之内它才发得出请求，窗口一关，它开着的连接一并断掉。上限是代码里的常量，没有设置能抬高。
+- 指标多四个（现在恒为 0）：`idp_browser_proxy_live_sessions`、`_session_windows_opened_total`、`_session_refused_while_closed_total`、`_session_ceilings_total{limit}`。
+
+### idp-host：数据流向规则（现在不生效，除非配置）
+
+- **规则**：一次运行读过内部数据之后，运维点名"受管"的工具（以后是浏览器工具）只剩名单上的那几个还能用，其中带地址的每次都要成员确认。
+- **三张新名单，按网关写在 HOST 的配置里**：`publicResultTools`（结果是公开网页内容的工具，部署里是 `web__*`、`browser__*`）、`guardedTools`（受管的工具）、`afterInternalTools`（读过内部数据之后还许用的受管工具，逐个写全名，不许写通配）。**三张都不写，规则不生效**——现在就是这样。写错的组合（有 `guardedTools` 没有 `publicResultTools`；`publicResultTools` 匹配一切；`afterInternalTools` 里有通配或不是受管的工具）HOST 拒绝启动。
+- **每次运行多存一个值**（`runs.input.internalData`：`clean`，或它为什么一开始就算读过内部数据）。这一条对所有运行都生效，没有可见的后果。
+- **升级之前创建的线程没有这个值，一律按"读过内部数据"算。** 只有配置了受管工具之后才有后果：那时成员要自由使用受管的工具，得开一段新对话。
+- **顺序：先升 HOST，再登记受管的工具。**
+- **这条规则只管受管的工具。** 已算作读过内部数据的运行，仍可以往联网搜索里写任意文字、调用能写的连接器或远端智能体——这些出口本来就有。给带浏览器工具的智能体配连接器时：能写的要么列进 `confirmTools`，要么不配。
+- **确认卡片的事件多两个键**（只对受管的工具）：`internalDataRead` 与 `addressOrigin`（`member`、`page`、`internal`、`agent`：这个地址是谁先写的）。已算作读过内部数据的运行，为"模型自己写的、或内部结果里来的"地址至多请求 10 次确认，之后的被拒（`tool.denied` 的原因 `address_limit`）。
+- 新事件 `idp.host/internal_data.read`（带原因）与两个指标 `idp_host_internal_data_read_total{reason}`、`idp_host_internal_data_refused_total{reason}`：只对带着受管工具的运行写。
+- **发布件的新设置 `context.package: off`**：知识工具照常可用，创建运行时不向 CMI 取上下文包——这样的运行开始时没有内部数据，第一次调用知识工具时才算。它需要 `tools` 非空，不能与 `onError`、`onStale`、`rewrite: model`、`maxTokens`、`kinds` 同时写（发布时拒绝）。
+- **回滚**：旧版本的 HOST 打不开带 `context.package` 的发布件（那个智能体的运行会失败）。回滚 HOST 之前，先用不带这个键的新发布件把它们换下来。三张名单旧版本不认识：回滚之前从配置里去掉。
+
 ## 升级须知（第三十三、三十四批：后台不再重复嵌入；事实提取有自己的指标，2026-12-23）
 
 idp-cmi（D102）、idp-host（D346）。都没有迁移、没有改清单、契约不变，两个组件之间没有先后要求。
