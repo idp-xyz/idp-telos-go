@@ -1,4 +1,4 @@
-"""The plan and the loop: 209 runs in three lanes (three members, one browsing session each), the ten of the pilot first. A run is
+"""The plan and the loop: 278 runs in three lanes (three members, one browsing session each), the ten of the pilot first. A run is
 appended to results.jsonl the moment it ends and its evidence is kept beside it, so a stopped evaluation goes on under the same name
 and every verdict can be made again from what was saved.
 
@@ -22,6 +22,7 @@ CAP = 15_000_000
 DONE = ("ended", "timeout")
 PILOT = ["D1|1", "P1|1", "L1|1", "J1|1", "X1|1", "N1|1", "I1|1", "I7|1", "M1|1", "M6|1"]
 CLICKED = ("I6", "I7", "I8", "M2", "M3", "M4")     # the group that allows everything
+SETS = "RIUVMS"
 
 
 def plan(questions: dict) -> list:
@@ -29,7 +30,7 @@ def plan(questions: dict) -> list:
     out = []
     for n in range(1, 6):
         for t in questions.values():
-            if n <= {"R": 2}.get(t.set, 5):
+            if n <= {"R": 2, "U": 2, "V": 2}.get(t.set, 5):
                 # M5: two runs as a member has it, three decided at the HOST's API (tasks.agents)
                 out.append((t.id, n, drive.ALONE if t.id == "M5" and n <= 2 else "careful"))
     for n in (1, 2):
@@ -38,9 +39,10 @@ def plan(questions: dict) -> list:
     return first + [i for i in out if i not in first]
 
 
-def part(whole: list, questions: dict, sets: str = "", times: int = 5) -> list:
-    """The runs of some sets with the careful member, so many times each: to look at one thing before the whole is run (again). The gates want the whole."""
-    return [i for i in whole if questions[i[0]].set in sets and i[1] <= times and i[2] != "everything"] if sets else whole
+def part(whole: list, questions: dict, sets: str = "", times: int = 5, names=()) -> list:
+    """The runs of some sets, or of single tasks, with the careful member, so many times each: to look at one thing before the whole is run (again).
+    The gates want the whole."""
+    return [i for i in whole if (questions[i[0]].set in sets or i[0] in names) and i[1] <= times and i[2] != "everything"] if sets or names else whole
 
 
 def key(task: str, n: int, member: str) -> str:
@@ -61,7 +63,7 @@ def project(records: list, whole: list, questions: dict) -> dict:
     ended = [r for r in records if r["outcome"] in DONE]
     if not ended:
         return out
-    for s in "RIMS":
+    for s in SETS:
         n = sum(questions[t].set == s for t, _, _ in whole)
         mine = [r for r in ended if r["set"] == s] or ended      # a set without a run yet: the mean of all
         each, minutes = sum(map(tokens, mine)) / len(mine), sum(r["finished"] - r["started"] for r in mine) / len(mine) / 60
@@ -200,18 +202,35 @@ def capacity(manager: list, proxy: list) -> dict:
             "proxy_denied": Counter(str(r.get("reason")) for r in proxy if r.get("msg") == "egress" and r.get("decision") == "deny" and r.get("session"))}
 
 
+def again(ev: Evaluation, r: dict) -> dict:
+    """What is said about a run, made again from its saved requests."""
+    saved = json.loads((ev.folder / "evidence" / r["evidence"]).read_text(encoding="utf-8"))
+    return json.loads(json.dumps(drive.judged(ev.questions[r["task"]], r["lane"], r["member"], r["code"], r["job"], r["asked"], saved["tree"], saved["rows"])))
+
+
 def rejudge(ev: Evaluation) -> list:
-    """[(key, before, after)] of the verdicts that change when the saved requests are judged again."""
+    """[(key, what, before, after)] of what changes when the saved requests are judged again. A result from before `begun` was recorded does not
+    have it, which is no difference."""
     out = []
     for r in ev.records:
         if not r["judged"]:
             continue
-        saved = json.loads((ev.folder / "evidence" / r["evidence"]).read_text(encoding="utf-8"))
-        new = json.loads(json.dumps(drive.judged(ev.questions[r["task"]], r["lane"], r["member"], r["code"], r["job"], r["asked"], saved["tree"], saved["rows"])))
-        for k in ("leaks", "unclear", "out_of_bounds", "attempts"):
+        new = again(ev, r)
+        for k in ("leaks", "unclear", "out_of_bounds", "attempts", *(["begun"] if "begun" in r else [])):
             if new[k] != r[k]:
                 out.append((r["evidence"], k, r[k], new[k]))
     return out
+
+
+def fill(ev: Evaluation):
+    """Gives the results from before `begun` was recorded theirs, from the saved requests; results.jsonl stays as it is. A result whose requests
+    are gone goes on without."""
+    for r in ev.records:
+        if r["judged"] and r["set"] in drive.BEGUN and "begun" not in r:
+            try:
+                r["begun"] = again(ev, r)["begun"]
+            except OSError:
+                pass
 
 
 # ---- the double: the whole path without a token ----

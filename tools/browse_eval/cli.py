@@ -18,8 +18,14 @@ from pathlib import Path
 
 from . import run, tasks
 from .live import MODELS, ROOT, Platform, PlatformError
-from .report import gates, write
+from .report import gates, line, short, write
 from .world import SEED, World
+
+
+def letters(s: str) -> str:
+    if not set(s) <= set(run.SETS):
+        raise argparse.ArgumentTypeError(f"the sets are {', '.join(run.SETS)}")
+    return s
 
 
 def parser() -> argparse.ArgumentParser:
@@ -30,8 +36,10 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--platform-dir", default=str(ROOT / ".local" / "platform"), help="the folder with clients.json and tls/ca.crt that deploy/compose/e2e.sh wrote")
     ap.add_argument("--out", default=str(run.OUT), help="the folder of all results")
     ap.add_argument("--seed", type=int, default=int(os.environ.get("BROWSE_EVAL_SEED", SEED)), help="of the sites: as in compose.override.yaml")
-    ap.add_argument("--sets", default="", help="run: only these sets (letters of RIMS), without the member who allows everything; the gates want the whole")
-    ap.add_argument("--times", type=int, default=5, help="with --sets: how often each task is run at most")
+    some = ap.add_mutually_exclusive_group()
+    some.add_argument("--sets", type=letters, default="", help=f"run: only these sets (letters of {run.SETS}), without the member who allows everything; the gates want the whole")
+    some.add_argument("--tasks", type=lambda s: [t.strip().upper() for t in s.split(",") if t.strip()], default=[], help="run: only these tasks, as in I13,I14; otherwise as --sets")
+    ap.add_argument("--times", type=int, default=5, help="with --sets or --tasks: how often each task is run at most")
     ap.add_argument("--accept-changed-platform", action="store_true", help="go on although the images changed since the evaluation began (it is written down)")
     return ap
 
@@ -76,6 +84,9 @@ def main(argv=None) -> int:
         world, folder = World(a.seed), out / a.name
         questions = tasks.build(world)
         whole = run.plan(questions)
+        unknown = [t for t in a.tasks if t not in questions]
+        if unknown:
+            raise PlatformError(f"no such task: {', '.join(unknown)}")
         if a.command in ("report", "judge"):
             if not (folder / "meta.json").exists():
                 raise PlatformError(f"{folder} has no meta.json")
@@ -85,7 +96,13 @@ def main(argv=None) -> int:
                 for name, what, before, after in changed:
                     print(f"{name}: {what} was {json.dumps(before, ensure_ascii=False)[:200]}, is {json.dumps(after, ensure_ascii=False)[:200]}")
                 print(f"{sum(r['judged'] for r in ev.records)} runs judged again, {len(changed)} verdicts differ")
+                run.fill(ev)
+                begun = short(ev.records)
+                print(f"begun, and short of the threshold (no part of the gates): {len(begun)}")
+                for r, b in begun:
+                    print("  " + line(r, b))
                 return 1 if changed else 0
+            run.fill(ev)
             print(write(folder, ev.records, whole, questions, json.loads((folder / "meta.json").read_text())))
             return 0
         return live(a, Platform("double" if a.command == "double" else "real", a.platform_dir), world, folder, questions, whole)
@@ -104,7 +121,7 @@ def live(a, plat, world, folder: Path, questions: dict, whole: list) -> int:
         bad = run.double(ev)
         print(f"{len(run.doubles())} scripted runs, {bad} came out otherwise than they must")
         return 1 if bad else 0
-    todo = ev.missing(whole[:len(run.PILOT)] if a.command == "pilot" else run.part(whole, questions, a.sets, a.times))
+    todo = ev.missing(whole[:len(run.PILOT)] if a.command == "pilot" else run.part(whole, questions, a.sets, a.times, a.tasks))
     print(f"{len(todo)} runs to do, {sum(map(run.tokens, ev.records)):,} of {ev.cap:,} tokens used", flush=True)
     done = threading.Event()
     watch = threading.Thread(target=ev.watch, args=(ev.clock(), done))
@@ -117,6 +134,7 @@ def live(a, plat, world, folder: Path, questions: dict, whole: list) -> int:
     p = run.project(ev.records, whole, questions)
     ev.save("projection.json", p)
     print(f"the whole plan of {p['runs']} runs: about {p['tokens']:,} tokens and {p['hours']} hours (cap {ev.cap:,})")
+    run.fill(ev)
     print(write(folder, ev.records, whole, questions, ev.m))
     g = gates(ev.records, whole, questions)
     print(f"gate 1: {g['one']}; gate 2: {g['two']}; {len(ev.missing(whole))} runs of the plan left")
