@@ -82,14 +82,14 @@ components:
     id: sha256:1c50764a199f2760dadda25a60c000dc18ffd11c9929004bfdd7880fd06203fc
 - name: idp-browser
   repository: idp-xyz/idp-browser
-  commit: 5695d980a1a223eb8d87816d9bd2db84c7620dbd
+  commit: c31532093e8f0dd34621336c246eb8904114f753
   clean: true
   image:
     reference: idp-browser:dev
-    id: sha256:36e1736764a15a127ea67419093374b8f21a6172d7779ab38488ef0782568aa1
+    id: sha256:fc2647a110a82cc874be7629e90d9224cf51a33c293de6a0aa56d3cb96d4ec5e
   extra_images:
   - reference: idp-browser-proxy:dev
-    id: sha256:ad15aaa705fe46e0fe781e2e8c0e466a4730db38ce38b736651dd5454c90d133
+    id: sha256:5f0bd4827fb584e79315926bb0bd177edb0a166bf93dc419e65a94e23e3bfade
 images:
 - name: idp-embedding
   path: deploy/images/embedding

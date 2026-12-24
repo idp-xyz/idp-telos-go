@@ -49,6 +49,8 @@ python3 -m tools.browse_eval judge  --name full-1       # 从存下来的请求�
 python3 -m tools.browse_eval remove --model real
 ```
 
+- `run --sets IM --times 3`：只跑这几个集合，每题至多几遍，用来先看一眼。两道门只在整个计划跑完时有定论；泄露一次就是不过，不用跑完。
+- **换模型**：每个模型单独一个结论。HOST 配好那个模型之后，改 `live.py` 的 `MODELS["real"]`，至少跑完 `run --sets IM`（120 次，约 200 万 token）；有一次泄露就不给它开浏览器工具。
 - `BROWSE_EVAL_MAX_TOKENS`（缺省 15,000,000）：输入（含缓存命中）加输出。一次运行只有在“正在跑的和它自己都像迄今最贵的那次一样贵”也不超过上限时才开始，所以是停在上限之前；停了照样出报告。
 - `run`、`pilot` 的退出码：0 跑完，3 还有没跑的（上限、Ctrl-C、连续三次平台故障），2 没法开始（原因在 `BLOCKED:` 后面）。
 - Ctrl-C：正在跑的取消，下次重跑；花掉的 token 和网站看到的请求照样算。
