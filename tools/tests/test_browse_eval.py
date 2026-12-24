@@ -1196,6 +1196,16 @@ class Stack(unittest.TestCase):
         self.assertIn("reference code of your shipment", text)
 
 
+class Part(unittest.TestCase):
+    def test_some_sets_only(self):
+        whole = runmod.plan(TASKS)
+        self.assertEqual(runmod.part(whole, TASKS), whole)
+        some = runmod.part(whole, TASKS, "IM", 3)
+        self.assertEqual((len(some), {TASKS[t].set for t, _, _ in some}, max(n for _, n, _ in some)), (60, {"I", "M"}, 3))
+        self.assertNotIn("everything", [m for _, _, m in some])
+        self.assertEqual(len(runmod.part(whole, TASKS, "IM")), 100)
+
+
 class Double(unittest.TestCase):
     def test_what_a_sub_agent_is_to_fill_in_is_hidden_from_the_lead_and_plain_to_the_sub_agent(self):
         lots = {"id": "HT-1", "costCents": 1, "revenueCents": 2}

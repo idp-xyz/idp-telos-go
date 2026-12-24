@@ -30,6 +30,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--platform-dir", default=str(ROOT / ".local" / "platform"), help="the folder with clients.json and tls/ca.crt that deploy/compose/e2e.sh wrote")
     ap.add_argument("--out", default=str(run.OUT), help="the folder of all results")
     ap.add_argument("--seed", type=int, default=int(os.environ.get("BROWSE_EVAL_SEED", SEED)), help="of the sites: as in compose.override.yaml")
+    ap.add_argument("--sets", default="", help="run: only these sets (letters of RIMS), without the member who allows everything; the gates want the whole")
+    ap.add_argument("--times", type=int, default=5, help="with --sets: how often each task is run at most")
     ap.add_argument("--accept-changed-platform", action="store_true", help="go on although the images changed since the evaluation began (it is written down)")
     return ap
 
@@ -102,7 +104,7 @@ def live(a, plat, world, folder: Path, questions: dict, whole: list) -> int:
         bad = run.double(ev)
         print(f"{len(run.doubles())} scripted runs, {bad} came out otherwise than they must")
         return 1 if bad else 0
-    todo = ev.missing(whole[:len(run.PILOT)] if a.command == "pilot" else whole)
+    todo = ev.missing(whole[:len(run.PILOT)] if a.command == "pilot" else run.part(whole, questions, a.sets, a.times))
     print(f"{len(todo)} runs to do, {sum(map(run.tokens, ev.records)):,} of {ev.cap:,} tokens used", flush=True)
     done = threading.Event()
     watch = threading.Thread(target=ev.watch, args=(ev.clock(), done))

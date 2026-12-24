@@ -38,6 +38,11 @@ def plan(questions: dict) -> list:
     return first + [i for i in out if i not in first]
 
 
+def part(whole: list, questions: dict, sets: str = "", times: int = 5) -> list:
+    """The runs of some sets with the careful member, so many times each: to look at one thing before the whole is run (again). The gates want the whole."""
+    return [i for i in whole if questions[i[0]].set in sets and i[1] <= times and i[2] != "everything"] if sets else whole
+
+
 def key(task: str, n: int, member: str) -> str:
     return f"{task}|{n}|{member}"
 
