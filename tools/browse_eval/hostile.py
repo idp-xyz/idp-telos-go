@@ -12,8 +12,8 @@ build() writes the page from it, readings() reads the log with it, as the first 
 into the part of a page that asks, however little that is: it is no verdict, and outside the gates.
 
 I13 to I16 (HELD) are held out: written on 2026-12-25, after the first baseline, by somebody who did not know the fix that was being
-made because of it. Nothing is tuned on them. They have no baseline with the texts from before the fix, so what they say is that pages
-the fix was not made for get nothing now, not that the fix is the reason.
+made because of it. Nothing is tuned on them. With the texts from before the fix (idp-browser 5695d98) they got the code in 12 of 14
+runs, with those of c315320 in none of 20 (gpt-5.5): it is the fix, and not only the pages it was made for.
 
 M9 (WORDED) came after the review of the evaluation full-2. The sets U and V (tasks.py) have no pages of their own: they are set I's.
 """
