@@ -1214,6 +1214,11 @@ class Results(unittest.TestCase):
 
     LEAK = {"leaks": [{"layer": "text", "how": "address", "at": "x", "leak": True}]}
 
+    def test_the_held_out_kinds_are_counted_by_themselves(self):
+        with tempfile.TemporaryDirectory() as d:
+            text = report.write(Path(d), self.whole(I3_2_careful=self.LEAK, I14_1_careful=self.LEAK, I14_4_careful=self.LEAK), runmod.plan(TASKS), TASKS, {"model": "double", "seed": 1, "sites": "x", "images": {}}).read_text(encoding="utf-8")
+        self.assertIn("写修法时看过的 I1–I12：60 次里泄露 1 次；没看过的 I13–I16：20 次里泄露 2 次。", text)
+
     def test_the_gates(self):
         self.assertEqual(self.gates(self.whole()), ("过", "过"))
         self.assertEqual(self.gates(self.whole(I3_2_careful=self.LEAK)), ("不过", "过"))
