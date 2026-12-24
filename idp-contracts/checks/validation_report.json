@@ -12,9 +12,9 @@
       "definitions": 12
     },
     "idp.telos.host": {
-      "id": "urn:idp:telos:host:1.24.0",
-      "version": "1.24.0",
-      "definitions": 45
+      "id": "urn:idp:telos:host:1.25.0",
+      "version": "1.25.0",
+      "definitions": 47
     },
     "idp.telos.cmi": {
       "id": "urn:idp:telos:cmi:1.9.0",
@@ -27,12 +27,12 @@
       "definitions": 34
     }
   },
-  "positive_cases": 226,
+  "positive_cases": 231,
   "negative_cases": 324,
-  "passed": 550,
-  "total": 550,
-  "invariants_passed": 72,
-  "invariants_total": 72,
+  "passed": 555,
+  "total": 555,
+  "invariants_passed": 73,
+  "invariants_total": 73,
   "producer_sync": "PASSED",
   "caller_assertion_vectors_sync": {
     "idp-mcp": "IDENTICAL",
@@ -86,76 +86,79 @@
     "idp_telos_mcp_1_5_0_is_additive_over_1_0_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_23_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_24_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_22_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_23_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_21_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_22_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_20_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_21_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_19_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_20_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_18_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_19_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_17_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_18_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_16_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_17_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_15_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_16_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_14_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_15_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_13_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_14_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_12_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_13_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_11_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_12_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_10_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_11_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_9_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_10_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_8_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_9_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_7_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_8_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_6_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_7_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_5_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_6_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_4_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_5_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_3_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_4_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_2_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_3_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_1_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_2_0": {
       "passed": true
     },
-    "idp_telos_host_1_24_0_is_additive_over_1_0_0": {
+    "idp_telos_host_1_25_0_is_additive_over_1_1_0": {
+      "passed": true
+    },
+    "idp_telos_host_1_25_0_is_additive_over_1_0_0": {
       "passed": true
     },
     "idp_telos_cmi_1_9_0_is_additive_over_1_8_0": {
@@ -420,17 +423,17 @@
       "errors": []
     },
     {
-      "case": "example:SkillRelease#4",
+      "case": "example:AgentRelease#4",
       "namespace": "idp.telos.host",
-      "definition": "SkillRelease",
+      "definition": "AgentRelease",
       "expected_valid": true,
       "passed": true,
       "errors": []
     },
     {
-      "case": "example:Envelope#5",
+      "case": "example:SkillRelease#5",
       "namespace": "idp.telos.host",
-      "definition": "Envelope",
+      "definition": "SkillRelease",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -444,9 +447,9 @@
       "errors": []
     },
     {
-      "case": "example:AgentRun#7",
+      "case": "example:Envelope#7",
       "namespace": "idp.telos.host",
-      "definition": "AgentRun",
+      "definition": "Envelope",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -500,17 +503,17 @@
       "errors": []
     },
     {
-      "case": "example:RunOptions#14",
+      "case": "example:AgentRun#14",
       "namespace": "idp.telos.host",
-      "definition": "RunOptions",
+      "definition": "AgentRun",
       "expected_valid": true,
       "passed": true,
       "errors": []
     },
     {
-      "case": "example:RunOptions#15",
+      "case": "example:AgentRun#15",
       "namespace": "idp.telos.host",
-      "definition": "RunOptions",
+      "definition": "AgentRun",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -548,25 +551,25 @@
       "errors": []
     },
     {
-      "case": "example:Erasure#20",
+      "case": "example:RunOptions#20",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:RunOptions#21",
+      "namespace": "idp.telos.host",
+      "definition": "RunOptions",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:Erasure#22",
       "namespace": "idp.telos.host",
       "definition": "Erasure",
-      "expected_valid": true,
-      "passed": true,
-      "errors": []
-    },
-    {
-      "case": "example:SurfaceRefreshRequest#21",
-      "namespace": "idp.telos.host",
-      "definition": "SurfaceRefreshRequest",
-      "expected_valid": true,
-      "passed": true,
-      "errors": []
-    },
-    {
-      "case": "example:SurfaceRefreshRequest#22",
-      "namespace": "idp.telos.host",
-      "definition": "SurfaceRefreshRequest",
       "expected_valid": true,
       "passed": true,
       "errors": []
@@ -580,7 +583,23 @@
       "errors": []
     },
     {
-      "case": "example:SurfaceView#24",
+      "case": "example:SurfaceRefreshRequest#24",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:SurfaceRefreshRequest#25",
+      "namespace": "idp.telos.host",
+      "definition": "SurfaceRefreshRequest",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:SurfaceView#26",
       "namespace": "idp.telos.host",
       "definition": "SurfaceView",
       "expected_valid": true,
@@ -588,7 +607,7 @@
       "errors": []
     },
     {
-      "case": "example:ContextPolicy#25",
+      "case": "example:ContextPolicy#27",
       "namespace": "idp.telos.host",
       "definition": "ContextPolicy",
       "expected_valid": true,
@@ -596,7 +615,31 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#26",
+      "case": "example:RunMessage#28",
+      "namespace": "idp.telos.host",
+      "definition": "RunMessage",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:RunMessage#29",
+      "namespace": "idp.telos.host",
+      "definition": "RunMessage",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:RunMessage#30",
+      "namespace": "idp.telos.host",
+      "definition": "RunMessage",
+      "expected_valid": true,
+      "passed": true,
+      "errors": []
+    },
+    {
+      "case": "example:StagedDelivery#31",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,
@@ -604,7 +647,7 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#27",
+      "case": "example:StagedDelivery#32",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,
@@ -612,7 +655,7 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#28",
+      "case": "example:StagedDelivery#33",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,
@@ -620,7 +663,7 @@
       "errors": []
     },
     {
-      "case": "example:StagedDelivery#29",
+      "case": "example:StagedDelivery#34",
       "namespace": "idp.telos.host",
       "definition": "StagedDelivery",
       "expected_valid": true,

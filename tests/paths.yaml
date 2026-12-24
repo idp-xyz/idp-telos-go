@@ -323,6 +323,24 @@ paths:
     script: deploy/compose/path_s3.sh
     files: [deploy/compose/s3_check.py, deploy/compose/datatool_double.py]
     notes: HOST's surface result handler and the refresh of a surface (idp-host D297 to D319, contract 1.21.0, with the currency and minor digits of the snapshot from the currency table of EII) with the data tool double (service datatool; the HOST's gateways[].dataTools) behind the gateway and the model double's json flow and request-body log. Compose only (no manifest change; kind is not run for it)
+  - id: W1
+    pass: [W1a, W1b, W1c, W1d, W1e, W1f, W1g, W1h]
+    components: [idp-host, idp-workspace, idp-mcp]
+    needs: []
+    uses: [dave, erin]
+    budgetSeconds: 120
+    script: deploy/compose/path_w1.sh
+    files: [deploy/compose/w1_check.py, deploy/compose/browser_steering.mjs, deploy/compose/browser_lib.mjs, deploy/compose/datatool_double.py]
+    notes: a member's message to a run in progress (idp-host D400 to D406, idp-workspace D120 to D122) with the model double's call and loop flows and request-body log and the data tool double's fin__shipment_profit_unlisted as the tool that wants a confirmation; g is the page (Chromium as erin; needs node and idp-workspace's node_modules, BLOCKED without them). Deletes its conversations and takes its app out of us-ops. Compose only (no manifest change; kind is not run for it)
+  - id: W2
+    pass: [W2a, W2b, W2c, W2d, W2e, W2f, W2g]
+    components: [idp-host, idp-mcp]
+    needs: []
+    uses: [erin]
+    budgetSeconds: 60
+    script: deploy/compose/path_w2.sh
+    files: [deploy/compose/w2_check.py, deploy/compose/datatool_double.py]
+    notes: the token ceiling over a whole tree of runs and the structured brief of a sub-agent (idp-host D410 to D412, D420 to D422) with the model double's call and loop flows and request-body log. W2g needs a member's message to a run in progress too (D400 to D406). W2c gives the tenant's HOST policy a ceiling for three runs and puts the policy back, also when it fails. Compose only (no manifest change; kind is not run for it)
   - id: V1
     pass: [V1a, V1b, V1c, V1d, V1e, V1f, V1g, V1h, V1i, V1j, V1k, V1l]
     components: [idp-host, idp-workspace, idp-sandbox, idp-mcp]

@@ -26,8 +26,9 @@ PLAIN = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def free_port():
+    """a port that is free on every address: the double listens on all of them, and one that is free on the loopback only may be taken on another"""
     with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
+        s.bind(("", 0))
         return s.getsockname()[1]
 
 

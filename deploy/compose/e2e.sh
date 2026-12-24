@@ -46,6 +46,11 @@
 # PATH V1 (deploy/compose/path_v1.sh, v1_check.py): images a member attaches (idp-host D202 to D214, idp-workspace D40). The HOST fetches them with a view ticket, strips every metadata block by decoding and encoding the pixels again, and gives them to a model that can see: sizes and
 #         removed metadata, an image over a limit not shown (pixels, side, bytes) and the read ticket still good in the same run, a model that cannot see told so, an image above the tenant's ceiling withheld from a run that may use an external model, no image byte (nor GPS text
 #         or author name) in a log, an event, a message, the inbox or a table, a follow-up turn that sees the earlier images again where they were attached (idp-host D338 to D344: two at most, by the references of the thread's earlier runs, never one that was withheld or that the provider refused), the 400 net for a model that is said to see and cannot, a confirmation and the resume that fetches again. Needs the double's vision mode.
+# PATH W1 (deploy/compose/path_w1.sh, w1_check.py, browser_steering.mjs): a member's message to a run in progress (idp-host D400 to D406, idp-workspace D120 to D122). Erin's words to a run that waits for her confirmation wait too, change nothing before she decides and are
+#         read by the model at the next step; other members and administrators get 404 and leave nothing; every message a run took is delivered or given back, however the run ends; after a run stopped while it waits the conversation goes on (the unanswered call has an
+#         answer in the request); sub-agent runs and structured answers take none; no words in a log; the page (Chromium); a deleted conversation leaves no row of run_messages. Needs the double's call: and loop: flows.
+# PATH W2 (deploy/compose/path_w2.sh, w2_check.py): delegation (idp-host D410 to D412, D420 to D422). At the token ceiling over the whole tree of runs, the release's or else the tenant's policy's, a run that delegated writes its answer in one step without tools (which reads a member's message that waits for it) and one that
+#         never did fails with BUDGET_EXCEEDED; a structured brief opens the sub-agent with its goal and expected result and the lead reads the HOST's note on how the run ended, a failed one included; a release without the new fields is as before. Needs the double's call: and loop: flows.
 # PATH S2 (deploy/compose/path_s2.sh, s2_check.py): DeepSeek's reasoning_content given back (idp-host D174 to D189). A tools run on the provider deepseek (the second double, strict like DeepSeek) completes with the reasoning of every earlier answer in each request
 #         and no 400; the reasoning is in no event, replay, thread message, A2A answer, inbox item, row or log of the HOST and the Workspace; deleting the conversation leaves no provider_state; a release with tools and a candidate that does not give reasoning back,
 #         and a structured release without effort off, are refused at compile; a thread with an answer from another provider goes on with thinking off and one idp.host/reasoning.unavailable; usage carries cachedTokens and reasoningTokens.
@@ -1939,6 +1944,26 @@ else
   source deploy/compose/path_s3.sh
 fi
 path_end S3; else path_skip S3; fi
+
+if want W1; then path_start W1
+# ---- PATH W1: a member's message to a run in progress (idp-host ADR-0001 D400 to D406, idp-workspace D120 to D122; docs/adr/host-steering-delegation-design.md section 1); the steps are in deploy/compose/path_w1.sh, w1_check.py (a to f, h) and
+# browser_steering.mjs (g). It uses the model double's call: and loop: flows and its request-body log, the provider local-so and the data tool double's fin__shipment_profit_unlisted; with MODEL=live it is NOT_RUN. Compose only ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH W1 uses the model double's call and loop flows (MODEL=fake)"
+else
+  source deploy/compose/path_w1.sh
+fi
+path_end W1; else path_skip W1; fi
+
+if want W2; then path_start W2
+# ---- PATH W2: the token ceiling over a whole tree of runs and the structured brief of a sub-agent (idp-host ADR-0001 D410 to D412, D420 to D422; docs/adr/host-steering-delegation-design.md sections 2 and 3); the steps are in deploy/compose/path_w2.sh and
+# w2_check.py. It uses the model double's call: and loop: flows and its request-body log and the data tool double's fin__shipment_profit_unlisted, and changes the tenant's HOST policy for three runs; with MODEL=live it is NOT_RUN. Compose only ----
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH W2 uses the model double's call and loop flows (MODEL=fake)"
+else
+  source deploy/compose/path_w2.sh
+fi
+path_end W2; else path_skip W2; fi
 
 if want V1; then path_start V1
 # ---- PATH V1: images a member attaches go to the models that can see them (idp-host ADR-0001 D202 to D214, contract idp.telos.host 1.17.0; idp-workspace D40; docs/adr/image-input-design.md); the steps are in deploy/compose/path_v1.sh and v1_check.py.

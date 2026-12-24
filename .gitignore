@@ -19,3 +19,7 @@ __pycache__/
 
 # diagnostics of a failed acceptance run (deploy/compose/e2e.sh), uploaded by the workflows
 /diag/
+
+# local to this machine: the editor's own files, and an IDE plugin kept for reference only (not part of the platform)
+/.cursor/
+/idp-dev-mcp-0.4.6/
