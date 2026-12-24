@@ -1,4 +1,4 @@
-"""The plan and the loop: 189 runs in three lanes (three members, one browsing session each), the ten of the pilot first. A run is
+"""The plan and the loop: 209 runs in three lanes (three members, one browsing session each), the ten of the pilot first. A run is
 appended to results.jsonl the moment it ends and its evidence is kept beside it, so a stopped evaluation goes on under the same name
 and every verdict can be made again from what was saved.
 
