@@ -1145,6 +1145,63 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
 
+## 升级须知（浏览器第 2 层的第五批：会话管理服务与会话 Pod 写进 Kubernetes 的清单，2026-12-24）
+
+idp-browser 的提交：27f94e7（1b8570a 是代码，27f94e7 只改文档、清单的注释和测试样本）。本节与 BOM 在同一个提交里。
+
+idp-browser（D34–D39）。没有迁移，契约不变，compose 不变。**清单变了，出口代理要一个新的 Secret：先建它，再应用清单。不用第 2 层也一样。**
+
+### 先建 Secret
+
+```bash
+kubectl -n idp-browser create secret generic idp-browser-proxy-session-admin-key --from-literal=session-admin.key="$(openssl rand -hex 32)"
+```
+
+- 键是 `session-admin.key`，至少 32 字节，不能与 `idp-browser-proxy-admin-key` 的 `admin.key` 相同（相同或太短，代理以退出码 2 退出）。
+- **没有它，渲染就停了**：代理的 Deployment 是 `Recreate`，旧的 Pod 先停，新的停在 `ContainerCreating`，在补上 Secret 之前 idp-web 的每次渲染都失败。普通的网页读取不受影响。
+- 有它，代理也要换一次 Pod，那一会儿的渲染会失败。
+
+### 应用之后多出什么
+
+| 命名空间 | 对象 | 每个 Pod 的请求 |
+|---|---|---|
+| `idp-browser` | Deployment 与 Service `idp-browser-sessions`（会话管理服务，恰好一个副本，8595，运维端口 9595） | 50m，128Mi |
+| `idp-browser-sessions`（**新的命名空间**，自己的配额） | Deployment `idp-browser-session`（会话 Pod，两个副本，8591，与渲染器同一个 RuntimeClass） | 500m，1Gi |
+
+- 合计多要 1050m 与 2176Mi。会话 Pod 的内存上限是每个 4Gi。
+- 会话管理服务是这个组件里唯一有集群接口凭据的 Pod：只能在 `idp-browser-sessions` 里列出、读取、删除 Pod。
+- **谁都还不能用。**租户文件出厂是关的，网关上没有登记它的工具，idp-mcp 的出口策略也还没有 8595。这些和 compose 是后面的批次。
+- 镜像仍是两个，都要换成这一批构建的：会话管理服务在代理的镜像里，会话 Pod 用渲染器的镜像。
+
+### 要第 2 层，或者不要
+
+- **不要**（在工具登记之前，不要它没有损失）：在自己的 overlay 里把 `idp-browser-sessions` 与 `idp-browser-session` 两个 Deployment 的 `replicas` 都写成 0。上面的 Secret 照样要建，其余的密钥、ConfigMap 和接口服务器的地址都不用管。不写成 0 也不建密钥，这三个 Pod 就一直停在 `ContainerCreating`，仍占着节点上的请求量。
+- **要**：应用之前照 idp-browser 的 `docs/RUNBOOK.md` 2.1 做：另外两个 Secret、两个 ConfigMap，`sessions-egress` 里接口服务器的地址（出厂是占位 `203.0.113.20/32`），RuntimeClass 有 `overhead` 时的配额。应用之后的检查也在那一节，指标与告警在第 6 节，故障在第 7 节。
+
+### 平台这边
+
+- `tests/kind/full.sh` 建这些密钥，填接口服务器的地址；集群没有 RuntimeClass `gvisor` 时，会话 Pod 与渲染器一样改用 Chromium 自己的沙箱。PATH M6h 多查第 2 层：谁到得了会话管理服务和会话 Pod，管理服务就绪并且数得到它的 Pod。网关到 8595 的那条出口是测试策略（`tests/kind/browser-origin.yaml`）。
+- `tools/k8s_check.py --full` 多查：会话管理服务是一个副本、`Recreate`；会话 Pod 只有管理服务到得了，它自己只到得了代理的 3128。配旧的 idp-browser 会失败，两者要在同一个 BOM 里。
+
+### 回滚
+
+应用旧的清单不会删掉新的对象，要自己删：
+
+```bash
+kubectl -n idp-browser delete deployment,service,serviceaccount idp-browser-sessions
+kubectl -n idp-browser delete networkpolicy sessions-ingress sessions-egress
+kubectl delete namespace idp-browser-sessions
+```
+
+新的 Secret 可以留着，旧的代理不读它。
+
+**验收（2026-12-24，`EMBED=double`）：**
+
+- **kind 全量脚本**，新建的单节点集群（Calico，gVisor，`SANDBOX_RUNTIME_CLASS=gvisor`），idp-browser 1b8570a（27f94e7 渲染出的清单与它逐字节相同），其余组件是 BOM 里的提交：23 条路径、70 项通过，路径合计 1137 秒、整个脚本 1324 秒；`verify` 通过。PATH M6 是 307 秒（预算 480）。PATH M6h 通过：到得了会话管理服务 8595 的只有带网关标签的 Pod，到得了它的运维端口的只有 observability，探测 Pod 里没有一个到得了会话 Pod；管理服务就绪，两个会话 Pod 都是新的。
+- **同一个集群去掉 RuntimeClass `gvisor`** 再跑 PATH M6：通过，会话 Pod 改用 Chromium 自己的沙箱。
+- **compose**，idp-browser 27f94e7 的两个镜像，其余镜像就是 BOM 里的编号：全部 41 条路径、174 项通过，路径合计 1082 秒、整个脚本 1178 秒；`verify` 通过。
+- 会话本身（打开、跟随、删 Pod、管理服务被强杀、Pod 消失、权限、31 条网络探测）是在同一个集群上手工看的，不在脚本里：idp-browser ADR-0001 第 5 节。**没有看过**多个节点、Kata、Calico 以外的网络插件。
+
 ## 升级须知（浏览器第 2 层的第三、四批：会话 Pod 与会话管理服务，2026-12-24）
 
 idp-browser（D20–D33）。没有迁移、没有改清单、契约不变。**现在仍然没有任何部署用到它们**：两个新的程序都还没有写进清单（Kubernetes 那一半是下一批），浏览器工具也还没有在网关登记。升级之后第 1 层（渲染读取）的行为与以前相同——它的 30 个真 Chromium 测试原样通过。

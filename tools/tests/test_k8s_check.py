@@ -198,5 +198,64 @@ class CmiInTwoForms(unittest.TestCase):
         self.says("no Deployment idp-mcp-gateway-system in idp-mcp", count=2)
 
 
+def browser():
+    """what the full overlay has of idp-browser's browsing sessions and their neighbours"""
+    B, S = "idp-browser", "idp-browser-sessions"
+    docs = [{"kind": "Namespace", "metadata": {"name": n}} for n in (B, S, "idp-mcp")]
+    docs += [
+        deployment(B, "idp-browser", "renderer"), deployment(B, "idp-browser-proxy", "proxy"), deployment(B, "idp-browser-sessions", "sessions"),
+        deployment(S, "idp-browser-session", "session"), deployment("idp-mcp", "idp-mcp-gateway-edge-1", "gateway"),
+        policy(B, "renderer-egress", ("renderer",), egress=[(peer(B, "proxy"), 3128), (peer(B, "proxy"), 3129)]),
+        policy(B, "proxy-ingress", ("proxy",), ingress=[(peer(B, "renderer"), 3128), (peer(B, "renderer"), 3129), (peer(S, "session"), 3128), (peer(B, "sessions"), 3129)]),
+        policy(B, "sessions-ingress", ("sessions",), ingress=[(peer("idp-mcp", "gateway"), 8595)]),
+        policy(B, "sessions-egress", ("sessions",), egress=[({"ipBlock": {"cidr": "203.0.113.20/32"}}, 6443), (peer(S, "session"), 8591), (peer(B, "proxy"), 3129)]),
+        policy(S, "session-ingress", ("session",), ingress=[(peer(B, "sessions"), 8591)]),
+        policy(S, "session-egress", ("session",), egress=[(peer(B, "proxy"), 3128)]),
+    ]
+    named = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    named["Deployment", "idp-browser-sessions"]["spec"].update(replicas=1, strategy={"type": "Recreate"})
+    return named
+
+
+class BrowsingSessions(unittest.TestCase):
+    """idp-browser D34, D37: who reaches the session pods, what they reach, and one session manager"""
+
+    def setUp(self):
+        self.p = browser()
+
+    def says(self, *parts, count=1):
+        got = k8s_check.browser_sessions_problems(list(self.p.values()))
+        self.assertEqual(len(got), count, got)
+        for part in parts:
+            self.assertTrue(any(part in g for g in got), (part, got))
+
+    def test_the_shipped_shape_passes(self):
+        self.says(count=0)
+
+    def test_two_managers_fail(self):
+        self.p["Deployment", "idp-browser-sessions"]["spec"]["replicas"] = 2
+        self.says("idp-browser-sessions has replicas 2")
+
+    def test_managers_that_overlap_fail(self):
+        self.p["Deployment", "idp-browser-sessions"]["spec"]["strategy"] = {"type": "RollingUpdate"}
+        self.says("strategy 'RollingUpdate'")
+
+    def test_an_added_policy_that_opens_the_session_pods_fails(self):
+        self.p["NetworkPolicy", "added"] = policy("idp-browser-sessions", "added", (), ingress=[(peer("idp-browser"), 8591)])
+        self.says("the pods of idp-browser must not reach those of idp-browser-session on 8591: the ingress policy added")
+
+    def test_an_added_way_out_of_the_session_pods_fails(self):
+        self.p["NetworkPolicy", "added"] = policy("idp-browser-sessions", "added", ("session",), egress=[(peer("idp-browser"), 3129), (peer("idp-browser"), 8595)])
+        self.says("idp-browser-session must not reach those of idp-browser-proxy on 3129: the egress policy added", "those of idp-browser-sessions on 8595: the egress policy added", count=2)
+
+    def test_a_manager_cut_off_from_its_pods_fails(self):
+        del self.p["NetworkPolicy", "sessions-egress"]["spec"]["egress"][1]
+        self.says("idp-browser-sessions do not reach those of idp-browser-session on 8591: no egress")
+
+    def test_session_pods_that_are_not_there_are_said(self):
+        del self.p["Deployment", "idp-browser-session"]
+        self.says("no Deployment idp-browser-session in idp-browser-sessions", count=7)
+
+
 if __name__ == "__main__":
     unittest.main()

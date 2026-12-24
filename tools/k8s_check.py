@@ -16,7 +16,8 @@ an instance of idp-sandbox in the namespace idp-sandbox-ingest).
                                                 Keycloak, Temporal) is restricted and default-deny, and the flows to that
                                                 infrastructure (catalog/infrastructure.yaml) are checked too. idp-cmi runs in two forms there
                                                 (its ADR-0001 D97): one Deployment idp-cmi (api) and one idp-cmi-worker (worker), each with its
-                                                own budgets, and which of their PODS reaches what is checked, not only their namespace
+                                                own budgets, and which of their PODS reaches what is checked, not only their namespace;
+                                                the same for the browsing sessions of idp-browser (its D34, D37), whose manager is one instance
 Rendering uses kustomize through `go run sigs.k8s.io/kustomize/kustomize/v5@KUSTOMIZE` (no binary needed).
 """
 import re
@@ -159,6 +160,30 @@ CMI_FLOWS = [
 ]
 ORIGINALS_PORT = 19510   # the object store of the originals, outside the cluster: an ipBlock
 
+SESSION_MANAGER, SESSION_POD = ("idp-browser", "idp-browser-sessions"), ("idp-browser-sessions", "idp-browser-session")
+BROWSER_PROXY, RENDERER, GATEWAY = ("idp-browser", "idp-browser-proxy"), ("idp-browser", "idp-browser"), ("idp-mcp", "idp-mcp-gateway-edge-1")
+# the browsing sessions of idp-browser, in the same form. That the gateway reaches the manager (8595) is not here: it is an integration, for the catalog when the tools are registered
+BROWSER_FLOWS = [
+    (SESSION_MANAGER, SESSION_POD, 8591, True), (SESSION_MANAGER, BROWSER_PROXY, 3129, True), (SESSION_POD, BROWSER_PROXY, 3128, True),
+    (SESSION_POD, BROWSER_PROXY, 3129, False), (SESSION_POD, SESSION_MANAGER, 8595, False), (SESSION_POD, SESSION_POD, 8591, False),
+    (RENDERER, SESSION_POD, 8591, False), (GATEWAY, SESSION_POD, 8591, False),
+]
+
+
+def flow_problems(pods, flows):
+    problems = []
+    for a, b, port, want in flows:
+        source, target = pods.of(*a), pods.of(*b)
+        if source is None or target is None:
+            problems.append(f"no Deployment {(a if source is None else b)[1]} in {(a if source is None else b)[0]}: whether {a[1]} reaches {b[1]} cannot be checked")
+            continue
+        for end, by in (("egress", pods.allowed_by("egress", source, target, port)), ("ingress", pods.allowed_by("ingress", target, source, port))):
+            if want is True and not by:
+                problems.append(f"the pods of {a[1]} do not reach those of {b[1]} on {port}: no {end} rule allows it")
+            if by and (want is False or want == "refused" and end == "ingress"):
+                problems.append(f"the pods of {a[1]} must not reach those of {b[1]} on {port}: the {end} policy {', '.join(by)} allows it")
+    return problems
+
 
 def cmi_forms_problems(docs):
     """idp-cmi in its two run forms (its ADR-0001 D97, D98; docs/adr/cmi-two-run-forms-design.md section 6): a kustomize patch or a policy that names the wrong one of the two is accepted by everything and
@@ -203,20 +228,23 @@ def cmi_forms_problems(docs):
         for p in found[0]["spec"].get("ports") or []:
             if p.get("targetPort", p.get("port")) not in ports:
                 problems.append(f"the Service {service} sends to the port {p.get('targetPort')!r}, which {owner} does not have")
-    for a, b, port, want in CMI_FLOWS:
-        source, target = pods.of(*a), pods.of(*b)
-        if source is None or target is None:
-            problems.append(f"no Deployment {(a if source is None else b)[1]} in {(a if source is None else b)[0]}: whether {a[1]} reaches {b[1]} cannot be checked")
-            continue
-        for end, by in (("egress", pods.allowed_by("egress", source, target, port)), ("ingress", pods.allowed_by("ingress", target, source, port))):
-            if want is True and not by:
-                problems.append(f"the pods of {a[1]} do not reach those of {b[1]} on {port}: no {end} rule allows it")
-            if by and (want is False or want == "refused" and end == "ingress"):
-                problems.append(f"the pods of {a[1]} must not reach those of {b[1]} on {port}: the {end} policy {', '.join(by)} allows it")
+    problems += flow_problems(pods, CMI_FLOWS)
     for name in container:
         if not any("ipBlock" in e for _, rule in pods.rules("egress", ("idp-cmi", labels[name])) if rule.get("ports") and opens(rule, ORIGINALS_PORT) for e in rule.get("to") or []):
             problems.append(f"the pods of {name} have no egress to the originals' store ({ORIGINALS_PORT})")
     return problems
+
+
+def browser_sessions_problems(docs):
+    """the browsing sessions of idp-browser (its ADR-0001 D34, D37) in the composed platform. Its own tests check its own manifests; here an overlay may have added a policy, and policies only add. The
+    session manager deletes every session pod it finds at its start: a second one, or one that overlaps the first, deletes the pods that are in use."""
+    problems = []
+    for d in docs:
+        if d["kind"] == "Deployment" and (d["metadata"].get("namespace"), d["metadata"]["name"]) == SESSION_MANAGER:
+            replicas, strategy = d["spec"].get("replicas"), (d["spec"].get("strategy") or {}).get("type")
+            if replicas != 1 or strategy != "Recreate":
+                problems.append(f"Deployment {SESSION_MANAGER[1]} has replicas {replicas!r} and strategy {strategy!r}, want 1 and Recreate (idp-browser D34)")
+    return problems + flow_problems(Pods(docs), BROWSER_FLOWS)
 
 
 def check_full(root):
@@ -246,6 +274,7 @@ def check_full(root):
             problems.append(f"{fid}: {b} admits no ingress from {a} on {port}")
     problems += sandbox_single_instance_problems(docs, "the full overlay")
     problems += cmi_forms_problems(docs)
+    problems += browser_sessions_problems(docs)
     for line in problems:
         print("FAIL:", line)
     if problems:

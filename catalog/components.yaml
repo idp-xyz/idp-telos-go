@@ -102,13 +102,13 @@ components:
     repository: idp-xyz/idp-browser
     visibility: public
     language: go
-    executables: [idp-browser, idp-browser-proxy]
+    executables: [idp-browser, idp-browser-proxy, idp-browser-session, idp-browser-sessions]
     image: idp-browser
-    extra_images: [idp-browser-proxy]   # the BOM records both images: the renderer (headless Chromium) and its public-only egress proxy
-    ports: {render: 8590, proxy: 3128, proxy-admin: 3129}
+    extra_images: [idp-browser-proxy]   # the BOM records both images: the renderer (headless Chromium; also the session pods) and its public-only egress proxy (also the session manager)
+    ports: {render: 8590, proxy: 3128, proxy-admin: 3129, sessions: 8595, session-pod: 8591}
     adr: docs/adr/ADR-0001-browser-design.md
     contracts: {produces: null, consumes: []}
-    note: Layer 1 of docs/adr/browser-capability-plan.md. idp-web sends it pages whose text is made by script (POST /render, signed with idp-web's key), the renderer opens each in a fresh Chromium context whose every request goes through idp-browser-proxy (public addresses only, per-render budgets), and idp-web extracts from the rendered DOM. It publishes no document contract of its own; it keeps no data (the budgets are in memory, the audit is the proxy's log). The Chromium base image is chromedp's headless-shell by digest, mirrored in releases/mirror-images.yaml.
+    note: Layer 1 of docs/adr/browser-capability-plan.md. idp-web sends it pages whose text is made by script (POST /render, signed with idp-web's key), the renderer opens each in a fresh Chromium context whose every request goes through idp-browser-proxy (public addresses only, per-render budgets), and idp-web extracts from the rendered DOM. It publishes no document contract of its own; it keeps no data (the budgets are in memory, the audit is the proxy's log). The Chromium base image is chromedp's headless-shell by digest, mirrored in releases/mirror-images.yaml. Layer 2, browsing sessions, is in its Kubernetes manifests (the session manager idp-browser-sessions, the session pods in the namespace idp-browser-sessions) and not in compose; no tenant may use it and no gateway has its tools yet.
 
 # Repositories under idp-xyz that are not part of a release yet: not in the BOM, not deployed, not checked by
 # tools/platform.py (which reads only `components`). One moves into `components`, and so into the BOM and the platform

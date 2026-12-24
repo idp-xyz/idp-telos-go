@@ -28,8 +28,10 @@
 #           deploy/compose/path_m6.sh, shared with deploy/compose/e2e.sh (a JS-only page, a delayed one, an SSRF page that asks the proxy for every forbidden
 #           address, a request storm, an access-denied page, a PDF on an alwaysRender host that the renderer is not asked for, the renderer stopped); M6h is
 #           this script's own: probe pods stand where the NetworkPolicies look (only idp-web reaches the renderer, the renderer reaches only its proxy, the
-#           proxy no cluster pod). The renderer runs under RuntimeClass gvisor when the cluster has it (tests/kind/gvisor-node.sh), else Chromium's own
-#           sandbox (say so in the PASS lines); a second page server and a canary: tests/kind/browser-origin.yaml; with MODEL=live it is NOT_RUN with M and N
+#           proxy no cluster pod; of layer 2, which is deployed and which nobody may use yet, the session manager and the session pods), and the session
+#           manager is ready and has counted its pods. What runs Chromium runs under RuntimeClass gvisor when the cluster has it (tests/kind/gvisor-node.sh),
+#           else in Chromium's own sandbox (say so in the PASS lines); a second page server and a canary: tests/kind/browser-origin.yaml; with MODEL=live
+#           it is NOT_RUN with M and N
 #   PATH O  a third party's MCP server with the member's own OAuth authorization, through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md section 4):
 #           the steps are deploy/compose/path_o.sh, shared with deploy/compose/e2e.sh (bob connects, his run reaches the third party with his token and
 #           nothing of TELOS, alice is told to authorize, an expired token is refreshed, a wrong iss stores nothing, bob disconnects, no secret is in
@@ -91,7 +93,7 @@ WEB_URL=http://idp-web.idp-web.svc.cluster.local:8580/mcp   # as shipped in idp-
 # PATH O: the bridge, the third party it talks to (tests/kind/thirdparty.yaml) and the connection's endpoint at the bridge, as registered at the gateway
 BRIDGE_ENDPOINT=http://idp-mcp-bridge.idp-mcp-bridge.svc.cluster.local:8680/mcp/thirdparty
 TP_BASE=http://thirdparty.thirdparty.svc.cluster.local:8590 TP=http://127.0.0.1:17590
-NAMESPACES=(idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-sandbox-runs idp-sandbox-ingest idp-sandbox-ingest-runs idp-web idp-mcp-bridge thirdparty bridge-probe web-origin web-attacker web-render-origin web-canary idp-browser idp-embedding egress-origin databases keycloak temporal)
+NAMESPACES=(idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-sandbox-runs idp-sandbox-ingest idp-sandbox-ingest-runs idp-web idp-mcp-bridge thirdparty bridge-probe web-origin web-attacker web-render-origin web-canary idp-browser idp-browser-sessions idp-embedding egress-origin databases keycloak temporal)
 EGRESS_ORIGIN=origin.egress-origin.svc.cluster.local   # PATH L: the one host bob's tenant may reach (tests/kind/egress-origin.yaml)
 # PATH M and N: the page server and the "attacker" (tests/kind/web-origin.yaml), each in a namespace of its own, on the Service port 80
 WEB_ORIGIN=origin.web-origin.svc.cluster.local WEB_ATTACKER=attacker.web-attacker.svc.cluster.local
@@ -115,7 +117,7 @@ pf() { # pf NAMESPACE SERVICE LOCAL:REMOTE
   ( while true; do kubectl -n "$1" port-forward "svc/$2" "$3" >/dev/null 2>&1 || true; sleep 1; done ) & PFPIDS+=($!)
 }
 for repo in idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-web idp-mcp-bridge idp-browser; do
-  [[ -d "$repo/.git" ]] || { echo "BLOCKED: $repo is not checked out next to this repository" >&2; exit 2; }
+  [[ -e "$repo/.git" ]] || { echo "BLOCKED: $repo is not checked out next to this repository" >&2; exit 2; }
 done
 for tool in kubectl kind docker openssl python3 curl; do command -v "$tool" >/dev/null || { echo "BLOCKED: $tool not found" >&2; exit 2; }; done
 bash tests/kind/inotify-check.sh || exit 2
@@ -144,7 +146,7 @@ cmi_logs() { local l; for l in cmi cmi-worker; do echo "-- idp-cmi, component=$l
 diagnose() {
   echo "== diagnostics" >&2
   kubectl get pods -A 2>&1 | grep -E 'idp-|databases|keycloak|temporal' | grep -vE 'Running +[0-9]+ .*|Completed' >&2 || true
-  for ns in idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-sandbox-ingest idp-web idp-mcp-bridge idp-browser thirdparty web-origin web-attacker web-render-origin web-canary idp-embedding keycloak temporal; do
+  for ns in idp-cmi idp-host idp-workspace idp-eer idp-mcp idp-sandbox idp-sandbox-ingest idp-web idp-mcp-bridge idp-browser idp-browser-sessions thirdparty web-origin web-attacker web-render-origin web-canary idp-embedding keycloak temporal; do
     for p in $(kubectl -n "$ns" get pods --no-headers 2>/dev/null | awk '$3!="Running" && $3!="Completed" {print $1}'); do
       echo "-- $ns/$p" >&2; kubectl -n "$ns" describe pod "$p" 2>&1 | tail -8 >&2; kubectl -n "$ns" logs "$p" --all-containers --tail=15 2>&1 >&2 || true
     done
@@ -298,8 +300,9 @@ cp tests/kind/egress-origin.yaml "$L/overlay/egress-origin.yaml"
 cp tests/kind/web-origin.yaml "$L/overlay/web-origin.yaml"
 # PATH M6: idp-browser as shipped plus what the acceptance needs, all of it here: the second page server and the canary with the policies that let the proxy and idp-web
 # reach their private addresses (tests/kind/browser-origin.yaml), the test origins named at the renderer and its proxy and at idp-web (exact host:port), the render
-# settings of idp-web, and the isolation: RuntimeClass gvisor as shipped when the cluster has it (tests/kind/gvisor-node.sh installs it in a throwaway cluster), else
-# Chromium's own sandbox (no runtimeClass, --no-sandbox off, the seccomp profile open for it); M6 says which ran
+# settings of idp-web, and the isolation of what runs Chromium, the renderer and the session pods: RuntimeClass gvisor as shipped when the cluster has it
+# (tests/kind/gvisor-node.sh installs it in a throwaway cluster), else Chromium's own sandbox (no runtimeClass, --no-sandbox off, the seccomp profile open for it);
+# M6 says which ran. The patches go by the place of a variable in the list, so each first tests the name there: a manifest that has moved on fails the render
 cp tests/kind/browser-origin.yaml "$L/overlay/browser-origin.yaml"
 BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80"
 RENDER_URL=http://idp-browser.idp-browser.svc.cluster.local:8590/render   # as shipped (IDP_BROWSER_CALLER_AUDIENCE): the audience of idp-web's signature
@@ -307,18 +310,23 @@ if kubectl get runtimeclass gvisor >/dev/null 2>&1; then
   BROWSER_ISOLATION="gVisor (RuntimeClass gvisor, runsc), Chromium --no-sandbox"
   printf '' > "$L/overlay/browser-isolation.yaml"
 else
-  BROWSER_ISOLATION="Chromium's own sandbox (the cluster has no RuntimeClass gvisor: no runtimeClassName, IDP_BROWSER_NO_SANDBOX false, seccomp Unconfined on the renderer pod and its namespace's Pod Security level privileged; production: gVisor or Kata)"
-  cat > "$L/overlay/browser-isolation.yaml" <<YAML
-  - target: {kind: Deployment, name: idp-browser, namespace: idp-browser}
+  BROWSER_ISOLATION="Chromium's own sandbox (the cluster has no RuntimeClass gvisor: no runtimeClassName, IDP_BROWSER_NO_SANDBOX false, seccomp Unconfined on the renderer and session pods and the Pod Security level of their namespaces privileged; production: gVisor or Kata)"
+  : > "$L/overlay/browser-isolation.yaml"
+  for d_ in idp-browser/idp-browser idp-browser-sessions/idp-browser-session; do   # namespace/Deployment
+    cat >> "$L/overlay/browser-isolation.yaml" <<YAML
+  - target: {kind: Deployment, name: ${d_#*/}, namespace: ${d_%/*}}
     patch: |-
       - {op: remove, path: /spec/template/spec/runtimeClassName}
       - {op: replace, path: /spec/template/spec/securityContext/seccompProfile, value: {type: Unconfined}}
+      - {op: test, path: /spec/template/spec/containers/0/env/5/name, value: IDP_BROWSER_NO_SANDBOX}
       - {op: replace, path: /spec/template/spec/containers/0/env/5/value, value: "false"}
+      - {op: test, path: /spec/template/spec/containers/0/env/6/name, value: IDP_BROWSER_ISOLATED_BY}
       - {op: replace, path: /spec/template/spec/containers/0/env/6/value, value: ""}
-  - target: {kind: Namespace, name: idp-browser}
+  - target: {kind: Namespace, name: ${d_%/*}}
     patch: |-
       - {op: replace, path: /metadata/labels/pod-security.kubernetes.io~1enforce, value: privileged}   # Unconfined is outside the restricted profile: this fallback is not production
 YAML
+  done
 fi
 # PATH O: the bridge as shipped plus what the acceptance needs, all of it here and none of it in the bridge's manifests: the connections (the test
 # third party's addresses: `thirdparty` is a client metadata document client whose document the Workspace hosts at its public address, `thirdparty-pre` a
@@ -364,8 +372,8 @@ tenants:
     hosts: [$EGRESS_ORIGIN]
 EOF
 cat > "$L/overlay/kustomization.yaml" <<EOF
-# generated by tests/kind/full.sh: the full overlay plus this cluster's API server address for the sandbox's egress rule, the bridge's connections
-# and test origins and the test third party (PATH O),
+# generated by tests/kind/full.sh: the full overlay plus this cluster's API server address for the egress rules of the sandbox and of idp-browser's
+# session manager, the bridge's connections and test origins and the test third party (PATH O),
 # the egress proxy's allow-list and origin for PATH L, and what idp-web needs for PATH M and N (its tenants file and the fixture
 # provider, the test origins and the policy that reaches them)
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -415,6 +423,9 @@ patches:
     patch: |-
       - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_EGRESS_ALLOW_PRIVATE, value: "true"}}
   - target: {kind: NetworkPolicy, name: sandbox, namespace: idp-sandbox}
+    patch: |-
+      - {op: replace, path: /spec/egress/0/to/0/ipBlock/cidr, value: "$APIIP/32"}
+  - target: {kind: NetworkPolicy, name: sessions-egress, namespace: idp-browser}
     patch: |-
       - {op: replace, path: /spec/egress/0/to/0/ipBlock/cidr, value: "$APIIP/32"}
   - target: {kind: NetworkPolicy, name: pg-backup, namespace: databases}
@@ -667,6 +678,14 @@ openssl ecparam -name prime256v1 -genkey -noout -out "$L/web-render.key" 2>/dev/
 mksecret idp-web idp-web-render-key --from-file=render.key="$L/web-render.key"
 kubectl -n idp-browser create configmap idp-browser-caller-keys --from-file=caller.pub="$L/web-render.pub" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 mksecret idp-browser idp-browser-proxy-admin-key --from-literal=admin.key="$(openssl rand -hex 32)"
+# its layer 2 (idp-browser's RUNBOOK 2.1): the key the session manager and the proxy share (another one than the renderer's: the proxy does not start without it, nor with the same), the gateway's
+# public key (the same key pair as idp-web's), the Ed25519 pair the manager signs its messages to the session pods with (they have the public half) and the key of the hashes in its log
+mksecret idp-browser idp-browser-proxy-session-admin-key --from-literal=session-admin.key="$(openssl rand -hex 32)"
+kubectl -n idp-browser create configmap idp-browser-gateway-caller-keys --from-file=caller.pub="$L/caller.pub" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+openssl genpkey -algorithm ed25519 -out "$L/browser-sessions.key" 2>/dev/null; openssl pkey -in "$L/browser-sessions.key" -pubout -out "$L/browser-sessions.pub" 2>/dev/null
+mksecret idp-browser idp-browser-sessions-signing-key --from-file=manager.key="$L/browser-sessions.key"
+kubectl -n idp-browser-sessions create configmap idp-browser-session-manager-key --from-file=manager.pub="$L/browser-sessions.pub" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+mksecret idp-browser idp-browser-sessions-tag-key --from-literal=tag.key="$(openssl rand -hex 32)"
 for ns_ in web-origin web-attacker web-render-origin web-canary; do kubectl -n "$ns_" create configmap web-origin-script --from-file=web_origin.py=deploy/compose/web_origin.py >/dev/null; done
 # idp-sandbox: the key its service signs a run's egress credential with and its proxy verifies it with (D21)
 mksecret idp-sandbox idp-sandbox-egress-key --from-literal=egress.key="$(openssl rand -hex 32)"
@@ -725,7 +744,8 @@ kubectl -n idp-mcp-bridge rollout restart deploy/idp-mcp-bridge >/dev/null   # n
 for ns in idp-cmi idp-host idp-workspace idp-eer; do
   for d in $(kubectl -n "$ns" get deploy -o name); do kubectl -n "$ns" rollout status "$d" --timeout=300s >/dev/null || { echo "BLOCKED: $ns/$d" >&2; exit 2; }; done
 done
-for d in idp-mcp/idp-mcp-registry idp-sandbox/idp-sandbox idp-sandbox-ingest/idp-sandbox-ingest idp-sandbox/idp-sandbox-egress egress-origin/origin idp-web/idp-web idp-mcp-bridge/idp-mcp-bridge thirdparty/thirdparty web-origin/origin web-attacker/attacker web-render-origin/origin web-canary/canary idp-browser/idp-browser idp-browser/idp-browser-proxy idp-host/fakemodel temporal/temporal; do kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=300s >/dev/null; done
+# idp-browser-sessions before idp-browser-session: the session manager deletes the session pods it finds when it starts, and is ready when they are gone
+for d in idp-mcp/idp-mcp-registry idp-sandbox/idp-sandbox idp-sandbox-ingest/idp-sandbox-ingest idp-sandbox/idp-sandbox-egress egress-origin/origin idp-web/idp-web idp-mcp-bridge/idp-mcp-bridge thirdparty/thirdparty web-origin/origin web-attacker/attacker web-render-origin/origin web-canary/canary idp-browser/idp-browser idp-browser/idp-browser-proxy idp-browser/idp-browser-sessions idp-browser-sessions/idp-browser-session idp-host/fakemodel temporal/temporal; do kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=300s >/dev/null; done
 
 pf idp-workspace idp-workspace 17560:8560; pf idp-host idp-host 17450:8450; pf idp-cmi idp-cmi 17550:8550
 pf idp-eer eer-api 17180:8080; pf idp-mcp idp-mcp-registry 17250:8250
@@ -1571,6 +1591,9 @@ source deploy/compose/path_m6.sh
 # (not the gateway's label, not a pod in a namespace with no policy at all), and its ops port 9590 only from the observability namespace. The renderer reaches the proxy's 3128 and 3129
 # and nothing else (a pod labelled as the renderer: no canary, no idp-web, no Keycloak, no public address, not even the proxy's own ops port); the proxy reaches no cluster pod
 # (idp-web, the renderer, Keycloak) and, if this cluster has a way out, the public internet.
+# Layer 2: the session manager's 8595 is reached with the gateway's label in idp-mcp (the way out of idp-mcp is a test policy of tests/kind/browser-origin.yaml until idp-mcp's own has the port)
+# and not by the others, its ops port 9595 from the observability namespace only, and a session pod's 8591 by none of them. That the manager reaches the session pods is in its metrics: a pod is
+# `fresh` when it has answered. No probe pod has the label of a session pod or of the manager: the manager would take the first for one of its own, and the Service would send calls to the second.
 for ns_ in observability bridge-probe; do kubectl create ns "$ns_" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; kubectl label ns "$ns_" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null; done
 probe_pod idp-web 'app.kubernetes.io/component: web'; probe_pod idp-mcp 'app.kubernetes.io/component: gateway'; probe_pod observability 'app: probe'; probe_pod bridge-probe 'app: probe'
 probe_pod idp-browser 'app.kubernetes.io/component: renderer'
@@ -1580,6 +1603,8 @@ PIP="$(kubectl -n idp-browser get pod -l app.kubernetes.io/component=proxy -o js
 WIP="$(kubectl -n idp-web get pod -l app.kubernetes.io/component=web -o jsonpath='{.items[0].status.podIP}')"
 KIP="$(kubectl -n keycloak get pod -o jsonpath='{.items[0].status.podIP}')"
 CIP="$(kubectl -n web-canary get pod -o jsonpath='{.items[0].status.podIP}')"
+MIP="$(kubectl -n idp-browser get pod -l app.kubernetes.io/component=sessions -o jsonpath='{.items[0].status.podIP}')"
+SIP="$(kubectl -n idp-browser-sessions get pod -l app.kubernetes.io/component=session --field-selector=status.phase=Running -o jsonpath='{.items[0].status.podIP}')"
 reaches_ip() { kubectl -n "$1" exec probe -- python -c "import socket,sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 3).close()" "$2" "$3" >/dev/null 2>&1; }
 M6H="" ; M6HBAD=""
 m6expect() { # m6expect NAMESPACE IP PORT yes|no WHAT
@@ -1595,15 +1620,31 @@ m6expect bridge-probe "$PIP" 3128 no "unpoliced->proxy:3128"; m6expect idp-web "
 for t in "$PIP:3128" "$PIP:3129"; do m6expect idp-browser "${t%:*}" "${t#*:}" yes "renderer->proxy:${t#*:}"; done
 m6expect idp-browser "$PIP" 9591 no "renderer->proxy:9591"; m6expect idp-browser "$CIP" 8080 no "renderer->canary"; m6expect idp-browser "$WIP" 8580 no "renderer->idp-web"
 m6expect idp-browser "$KIP" 7080 no "renderer->keycloak"; m6expect idp-browser "1.1.1.1" 443 no "renderer->1.1.1.1:443"; m6expect idp-browser "$RIP" 8590 no "renderer->renderer"
+m6expect idp-mcp "$MIP" 8595 yes "gateway->manager:8595"; m6expect idp-mcp "$MIP" 9595 no "gateway->manager:9595"
+m6expect observability "$MIP" 9595 yes "observability->manager:9595"; m6expect observability "$MIP" 8595 no "observability->manager:8595"
+m6expect bridge-probe "$MIP" 8595 no "unpoliced->manager:8595"; m6expect bridge-probe "$MIP" 9595 no "unpoliced->manager:9595"
+m6expect idp-web "$MIP" 8595 no "idp-web->manager:8595"; m6expect idp-browser "$MIP" 8595 no "renderer->manager:8595"
+for t in bridge-probe:unpoliced observability:observability idp-mcp:gateway idp-browser:renderer; do m6expect "${t%:*}" "$SIP" 8591 no "${t#*:}->session pod:8591"; done
 INTERNET=no; reaches_ip bridge-probe 1.1.1.1 443 && INTERNET=yes   # a pod with no policy: does this cluster have a way out at all
 M6H+="(cluster internet: $INTERNET) "
+# the manager at work: ready (the cluster API and the proxy's admin port answer it) and every session pod counted as fresh; it looks at them every 15 seconds. Asked before the next
+# probe pod, which has the proxy's label and so is behind the proxy's Service too
+SESSIONS="$(kubectl -n idp-browser-sessions get deploy idp-browser-session -o jsonpath='{.spec.replicas}')"
+m6_manager() { kubectl get --raw "/api/v1/namespaces/idp-browser/pods/$(kubectl -n idp-browser get pod -l app.kubernetes.io/component=sessions -o jsonpath='{.items[0].metadata.name}'):9595/proxy/$1" --request-timeout=10s; }
+MANAGER=""
+for _ in $(seq 1 30); do
+  MMET="$(m6_manager readyz >/dev/null 2>&1 && m6_manager metrics 2>/dev/null)" && grep -qxF 'idp_browser_sessions_cluster_api_up 1' <<<"$MMET" && grep -qxF "idp_browser_sessions_pods{state=\"fresh\"} $SESSIONS" <<<"$MMET" && { MANAGER=ok; break; }
+  sleep 3
+done
+[[ -n "$MANAGER" ]] || { m6_manager readyz >&2 || true; m6_manager metrics 2>&1 | grep -E 'cluster_api|pods|^Error' >&2 || true; kubectl -n idp-browser logs deploy/idp-browser-sessions --tail=20 >&2 || true; kubectl -n idp-browser-sessions get pods >&2 || true
+  echo "FAIL: PATH M6h: the session manager is not ready, or does not count its $SESSIONS session pods as fresh" >&2; exit 1; }
 for ns_ in idp-web idp-mcp observability bridge-probe idp-browser; do kubectl -n "$ns_" delete pod probe --wait=true >/dev/null; done
 probe_pod idp-browser 'app.kubernetes.io/component: proxy'; kubectl -n idp-browser wait --for=condition=Ready pod/probe --timeout=180s >/dev/null
 m6expect idp-browser "$WIP" 8580 no "proxy->idp-web"; m6expect idp-browser "$RIP" 8590 no "proxy->renderer"; m6expect idp-browser "$KIP" 7080 no "proxy->keycloak"
 [[ "$INTERNET" == no ]] || m6expect idp-browser 1.1.1.1 443 yes "proxy->1.1.1.1:443"
 kubectl -n idp-browser delete pod probe --wait=false >/dev/null; kubectl delete ns observability bridge-probe --wait=false >/dev/null
-[[ -z "$M6HBAD" ]] || { echo "FAIL: PATH M6h: the renderer's and the proxy's ports are reached as the policies do not say:$M6HBAD" >&2; exit 1; }
-echo "PASS: PATH M6h — probe pods against idp-browser (${M6H}): only idp-web's label reaches the renderer's API port, the observability namespace its ops port and the proxy's, the renderer's label reaches the proxy's 3128 and 3129 and nothing else (no canary, no idp-web, no Keycloak, no public address), and the proxy's label reaches no cluster pod"
+[[ -z "$M6HBAD" ]] || { echo "FAIL: PATH M6h: idp-browser's ports are reached as the policies do not say:$M6HBAD" >&2; exit 1; }
+echo "PASS: PATH M6h — probe pods against idp-browser (${M6H}): only idp-web's label reaches the renderer's API port, the observability namespace its ops port and the proxy's, the renderer's label reaches the proxy's 3128 and 3129 and nothing else (no canary, no idp-web, no Keycloak, no public address), and the proxy's label reaches no cluster pod; layer 2, which is deployed and which nobody may use yet: of these pods only the one with the gateway's label in idp-mcp reaches the session manager's 8595 (its way out is a test policy), only the observability namespace its ops port, none a session pod's 8591, and the manager is ready and says cluster_api_up 1 and $SESSIONS fresh pods of $SESSIONS"
 path_end M6; else path_skip M6; fi
 fi
 

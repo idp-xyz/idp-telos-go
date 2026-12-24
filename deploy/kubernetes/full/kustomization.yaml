@@ -16,6 +16,9 @@
 # registry's address list and the Workspace's connections target. What its acceptance (PATH O) needs is NOT here but in the overlay that
 # tests/kind/full.sh renders per run: the connections file (the test third party's addresses), IDP_BRIDGE_TEST_ORIGINS, and the test third party
 # with the one test NetworkPolicy that lets the bridge reach it (tests/kind/thirdparty.yaml).
+# idp-browser is included as shipped, in its two namespaces: the renderer and its egress proxy, and the browsing sessions (the session manager, the
+# session pods), which no tenant may use and no gateway has. What this cluster needs of it (the API server's address in sessions-egress, another
+# isolation where there is no RuntimeClass gvisor) and what PATH M6 needs (tests/kind/browser-origin.yaml) are in the overlay of tests/kind/full.sh.
 # Secrets (the key the sandbox and its proxy share among them) and the per-run configuration (idp-eer's identity
 # ConfigMap, the allow-list of the run's tenant) are NOT in this overlay: tests/kind/full.sh generates them.
 # tests/kind/full.sh drives it. DEV ONLY (a test realm and CA, plain http inside the cluster).
