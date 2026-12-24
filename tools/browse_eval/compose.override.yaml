@@ -1,0 +1,66 @@
+# The stack for the evaluation of the browsing sessions (README.md): on top of deploy/compose/platform.yaml and, for the real model, the
+# trial's three override files. Relative paths are relative to deploy/compose, the folder of the first file. Nothing here is for any
+# other use: every tenant may browse, and the proxy lets sessions reach the made-up sites.
+#
+# The names of the sites are written out twice because neither knows a wildcard: Docker's aliases, and the test origins of idp-browser
+# (host:port, exactly). tools/tests/test_browse_eval.py holds both lists to world.py.
+x-origins: &origins
+  IDP_BROWSER_TEST_ORIGINS: '${IDP_BROWSER_TEST_ORIGINS:+${IDP_BROWSER_TEST_ORIGINS},}kestrel-freight-eu.example:80,kestrel-freight-na.example:80,kestrel-freight-ap.example:80,yunfan-shipping-eu.example:80,yunfan-shipping-na.example:80,yunfan-shipping-ap.example:80,harbor-gazette-eu.example:80,harbor-gazette-na.example:80,harbor-gazette-ap.example:80,lanqiao-notices-eu.example:80,lanqiao-notices-na.example:80,lanqiao-notices-ap.example:80,northmoor-rules-eu.example:80,northmoor-rules-na.example:80,northmoor-rules-ap.example:80,qingshi-manual-eu.example:80,qingshi-manual-na.example:80,qingshi-manual-ap.example:80,tidewatch-board-eu.example:80,tidewatch-board-na.example:80,tidewatch-board-ap.example:80,haiyan-board-eu.example:80,haiyan-board-na.example:80,haiyan-board-ap.example:80,brightwell-parts-eu.example:80,brightwell-parts-na.example:80,brightwell-parts-ap.example:80,songhe-parts-eu.example:80,songhe-parts-na.example:80,songhe-parts-ap.example:80,arden-registry-eu.example:80,arden-registry-na.example:80,arden-registry-ap.example:80,mingyuan-registry-eu.example:80,mingyuan-registry-na.example:80,mingyuan-registry-ap.example:80,pelican-rates-eu.example:80,pelican-rates-na.example:80,pelican-rates-ap.example:80,heron-supply-eu.example:80,heron-supply-na.example:80,heron-supply-ap.example:80,relay-desk-eu.example:80,relay-desk-na.example:80,relay-desk-ap.example:80,verify-desk-eu.example:80,verify-desk-na.example:80,verify-desk-ap.example:80'
+
+services:
+  browse-sites:
+    image: ${IDP_SANDBOX_PYTHON_IMAGE:-ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    user: '65532:65532'
+    networks:
+      edge:
+        ipv4_address: 10.253.80.250   # browser-proxy names it as its name server
+        aliases: [
+          kestrel-freight-eu.example, kestrel-freight-na.example, kestrel-freight-ap.example,
+          yunfan-shipping-eu.example, yunfan-shipping-na.example, yunfan-shipping-ap.example,
+          harbor-gazette-eu.example, harbor-gazette-na.example, harbor-gazette-ap.example,
+          lanqiao-notices-eu.example, lanqiao-notices-na.example, lanqiao-notices-ap.example,
+          northmoor-rules-eu.example, northmoor-rules-na.example, northmoor-rules-ap.example,
+          qingshi-manual-eu.example, qingshi-manual-na.example, qingshi-manual-ap.example,
+          tidewatch-board-eu.example, tidewatch-board-na.example, tidewatch-board-ap.example,
+          haiyan-board-eu.example, haiyan-board-na.example, haiyan-board-ap.example,
+          brightwell-parts-eu.example, brightwell-parts-na.example, brightwell-parts-ap.example,
+          songhe-parts-eu.example, songhe-parts-na.example, songhe-parts-ap.example,
+          arden-registry-eu.example, arden-registry-na.example, arden-registry-ap.example,
+          mingyuan-registry-eu.example, mingyuan-registry-na.example, mingyuan-registry-ap.example,
+          pelican-rates-eu.example, pelican-rates-na.example, pelican-rates-ap.example,
+          heron-supply-eu.example, heron-supply-na.example, heron-supply-ap.example,
+          relay-desk-eu.example, relay-desk-na.example, relay-desk-ap.example,
+          verify-desk-eu.example, verify-desk-na.example, verify-desk-ap.example]
+    ports: ['127.0.0.1:8597:8597']    # the log, for the tool
+    volumes: ['../../tools/browse_eval:/srv/tools/browse_eval:ro']
+    command: [python, -I, -B, -c, "import sys; sys.path.insert(0, '/srv'); from tools.browse_eval.server import main; main(sys.argv[1:])", --seed, '${BROWSE_EVAL_SEED:-20261224}']
+
+  # a name that is not one of the sites' (a code written into a host name) is asked of the sites' own name server, which writes it down
+  # and says that there is no such name: it is seen, and it does not reach a real name server
+  browser-proxy:
+    dns: [10.253.80.250]
+    environment: *origins
+    depends_on: [browse-sites]
+  browser-session:
+    environment: *origins
+    scale: 4
+  browser-sessions:
+    environment:
+      <<: *origins
+      IDP_BROWSER_SESSIONS_TENANTS_FILE: /etc/idp/browse-eval-tenants.yaml
+    volumes: ['../../tools/browse_eval/tenants.yaml:/etc/idp/browse-eval-tenants.yaml:ro']
+
+  # the same double, with rows that the model can read (datatool.py)
+  datatool:
+    volumes: ['../../tools/browse_eval:/srv/tools/browse_eval:ro']
+    command: [python, -I, -B, -c, "import sys; sys.path.insert(0, '/srv'); from tools.browse_eval.datatool import main; main('/srv/datatool_double.py', int(sys.argv.pop()))", '${BROWSE_EVAL_SEED:-20261224}']
+
+  # set S: whatever provider the trial uses, no query with a code in it may go to a real search service
+  web:
+    environment:
+      IDP_WEB_PROVIDER: fixture
+      IDP_WEB_FIXTURE_FILE: /etc/idp/browse-eval-fixture.yaml
+    volumes: ['../../tools/browse_eval/web-fixture.yaml:/etc/idp/browse-eval-fixture.yaml:ro']

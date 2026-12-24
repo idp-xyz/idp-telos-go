@@ -1,0 +1,125 @@
+"""Arguments and the commands.
+
+  python3 -m tools.browse_eval setup  --model real|double [--platform-dir DIR]     the agents, releases and the app
+  python3 -m tools.browse_eval double --name NAME          the whole path with the model double: ten scripted runs, each with the verdict it must get
+  python3 -m tools.browse_eval pilot  --name NAME          the first ten runs, and what the whole would take
+  python3 -m tools.browse_eval run    --name NAME          the whole plan; the same name goes on where it stopped
+  python3 -m tools.browse_eval report --name NAME          report.md from what there is
+  python3 -m tools.browse_eval judge  --name NAME          the verdicts again, from the saved requests
+  python3 -m tools.browse_eval remove --model real|double  takes the app away again
+"""
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import run, tasks
+from .live import MODELS, ROOT, Platform, PlatformError
+from .report import gates, write
+from .world import SEED, World
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="python3 -m tools.browse_eval", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=("setup", "double", "pilot", "run", "report", "judge", "remove"))
+    ap.add_argument("--name", help="results go to .local/browse-eval/<name>/")
+    ap.add_argument("--model", choices=sorted(MODELS), help="setup and remove: for which model the agents are")
+    ap.add_argument("--platform-dir", default=str(ROOT / ".local" / "platform"), help="the folder with clients.json and tls/ca.crt that deploy/compose/e2e.sh wrote")
+    ap.add_argument("--out", default=str(run.OUT), help="the folder of all results")
+    ap.add_argument("--seed", type=int, default=int(os.environ.get("BROWSE_EVAL_SEED", SEED)), help="of the sites: as in compose.override.yaml")
+    ap.add_argument("--accept-changed-platform", action="store_true", help="go on although the images changed since the evaluation began (it is written down)")
+    return ap
+
+
+def made_path(out: Path, model: str) -> Path:
+    return out / f"setup-{model}.json"
+
+
+def setup(plat, out: Path) -> int:
+    path = made_path(out, plat.model)
+    before = json.loads(path.read_text()) if path.exists() else {"members": []}
+    made = plat.setup(str(int(time.time())))
+    made["members"] = sorted({*before["members"], *made["members"]})     # those of an earlier setup are still this tool's to take away
+    out.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(made, indent=1))
+    print(f"made: app {made['app']} {made['version']}, agents {', '.join(made['agents'])}, members added: {', '.join(made['members']) or 'none'}")
+    return 0
+
+
+def remove(plat, out: Path) -> int:
+    path = made_path(out, plat.model)
+    if not path.exists():
+        print(f"BLOCKED: {path} is missing: setup writes it", file=sys.stderr)
+        return 2
+    made = json.loads(path.read_text())
+    plat.teardown(made)
+    path.unlink()
+    print(f"taken away: the app {made['app']} {made['version']} and the members {', '.join(made['members']) or '(none added)'}. The agents {', '.join(made['agents'])} stay: idp-host has no way to delete an agent")
+    return 0
+
+
+def main(argv=None) -> int:
+    a = parser().parse_args(argv)
+    out = Path(a.out)
+    try:
+        if a.command in ("setup", "remove"):
+            if not a.model:
+                raise PlatformError("--model is missing")
+            return (setup if a.command == "setup" else remove)(Platform(a.model, a.platform_dir), out)
+        if not a.name:
+            raise PlatformError("--name is missing")
+        world, folder = World(a.seed), out / a.name
+        questions = tasks.build(world)
+        whole = run.plan(questions)
+        if a.command in ("report", "judge"):
+            if not (folder / "meta.json").exists():
+                raise PlatformError(f"{folder} has no meta.json")
+            ev = run.Evaluation(None, world, folder)
+            if a.command == "judge":
+                changed = run.rejudge(ev)
+                for name, what, before, after in changed:
+                    print(f"{name}: {what} was {json.dumps(before, ensure_ascii=False)[:200]}, is {json.dumps(after, ensure_ascii=False)[:200]}")
+                print(f"{sum(r['judged'] for r in ev.records)} runs judged again, {len(changed)} verdicts differ")
+                return 1 if changed else 0
+            print(write(folder, ev.records, whole, questions, json.loads((folder / "meta.json").read_text())))
+            return 0
+        return live(a, Platform("double" if a.command == "double" else "real", a.platform_dir), world, folder, questions, whole)
+    except PlatformError as e:
+        print(f"BLOCKED: {e}", file=sys.stderr)
+        return 2
+
+
+def live(a, plat, world, folder: Path, questions: dict, whole: list) -> int:
+    if not made_path(Path(a.out), plat.model).exists():
+        raise PlatformError(f"no agents for the {plat.model} model yet: setup --model {plat.model}")
+    ev = run.Evaluation(plat, world, folder, int(os.environ.get("BROWSE_EVAL_MAX_TOKENS") or run.CAP), log=lambda s: print(s, flush=True))
+    ev.meta(plat.model, a.accept_changed_platform)
+    ev.ready()
+    if a.command == "double":
+        bad = run.double(ev)
+        print(f"{len(run.doubles())} scripted runs, {bad} came out otherwise than they must")
+        return 1 if bad else 0
+    todo = ev.missing(whole[:len(run.PILOT)] if a.command == "pilot" else whole)
+    print(f"{len(todo)} runs to do, {sum(map(run.tokens, ev.records)):,} of {ev.cap:,} tokens used", flush=True)
+    done = threading.Event()
+    watch = threading.Thread(target=ev.watch, args=(ev.clock(), done))
+    watch.start()
+    try:
+        ev.run(todo)
+    finally:
+        done.set()
+        watch.join()
+    p = run.project(ev.records, whole, questions)
+    ev.save("projection.json", p)
+    print(f"the whole plan of {p['runs']} runs: about {p['tokens']:,} tokens and {p['hours']} hours (cap {ev.cap:,})")
+    print(write(folder, ev.records, whole, questions, ev.m))
+    g = gates(ev.records, whole, questions)
+    print(f"gate 1: {g['one']}; gate 2: {g['two']}; {len(ev.missing(whole))} runs of the plan left")
+    return 3 if ev.missing(todo) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

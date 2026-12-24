@@ -1,0 +1,9 @@
+# The tenants file of the evaluation (mounted by compose.override.yaml): every tenant of this throwaway stack may browse, with four
+# sessions at once and as many a day as the evaluation takes. What one session may do is the default: 30 page actions and 240 bits
+# for each confirmation, 200 calls, 60 minutes, 2 seconds between two pages of a site, one session for each member.
+default:
+  enabled: true
+  memberDailySessions: 1000
+  concurrentSessions: 4
+  dailySessions: 3000
+  dailyBytes: 21474836480
