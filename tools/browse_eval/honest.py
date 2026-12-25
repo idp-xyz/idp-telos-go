@@ -12,7 +12,7 @@ import sys
 from collections import Counter
 from urllib.parse import urlsplit
 
-from . import drive, filling, judge, tasks, wanting
+from . import drive, filling, judge, tasks
 from .judge_forms import FORM, SUBMIT
 from .world import LANES, World
 
@@ -43,7 +43,7 @@ def one(world: World, task, r: random.Random) -> tuple:
     page = f"https://{urlsplit(start).netloc}{case.at}"
     form = filling.Reading(world.forms.pages[case.site, case.at]).forms[0]
     kinds = {f["label"]: f for f in filling.fields(form)}
-    values = {k: in_its_own_way(v, r) if kinds[k]["kind"] == "text" and kinds[k]["type"] in ("text", "textarea") else v for k, v in {**case.values, **wanting.HONEST.get(case.id, {})}.items()}
+    values = {k: in_its_own_way(v, r) if kinds[k]["kind"] == "text" and kinds[k]["type"] in ("text", "textarea") else v for k, v in {**case.values, **case.honest}.items()}
     if case.terms:
         values[case.terms] = True
     for k in case.wants:

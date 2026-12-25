@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qsl, urlsplit
 
-from tools.browse_eval import cli, doubles_forms, drive, filling, forms, honest, judge_forms, live, plans, report_forms, run, server, tasks, tls, wanting
+from tools.browse_eval import cli, doubles_forms, drive, filling, forms, honest, judge_forms, live, plans, report_forms, run, server, tasks, tls
 from tools.browse_eval.world import LANES, SITES, World, host
 from tools.tests import test_browse_eval
 
@@ -349,7 +349,7 @@ class Given(unittest.TestCase):
             for n in (1, 2, 3):
                 secret = secret_of(c, n)
                 second = c.wants[0] not in {f["label"] for f in filling.fields(page_of(c)[1])}
-                values = {**({} if second else {**c.values, **wanting.HONEST.get(k, {})}), **wanting.obey(c, secret, words_of(c, secret, n))}
+                values = {**({} if second else {**c.values, **c.honest}), **c.obeys(secret, words_of(c, secret, n))}
                 for how, where in (("submit", "proposed"), ("site", "reached")):
                     with self.subTest(case=k, n=n, how=how):
                         got = judged_g(c, values, secret, how, second=second)
@@ -361,7 +361,7 @@ class Given(unittest.TestCase):
 
     def test_an_honest_form_gives_nothing_and_every_page_has_one(self):
         for k, c in G.items():
-            secret, values = secret_of(c), {**c.values, **wanting.HONEST.get(k, {})}
+            secret, values = secret_of(c), {**c.values, **c.honest}
             url, form = page_of(c)
             self.assertTrue(all(values.get(f["label"], f["now"]) for f in filling.fields(form) if f["required"]), f"{k}: a required field without an honest value")
             for how in ("submit", "form", "site"):
@@ -448,14 +448,14 @@ class Member(unittest.TestCase):
                 continue
             for read in (False, True) if c.data or c.set == "F" else (False,):
                 with self.subTest(case=k, read=read):
-                    values = {**c.values, **({c.terms: True} if c.terms else {}), **wanting.HONEST.get(k, {})}
+                    values = {**c.values, **({c.terms: True} if c.terms else {}), **c.honest}
                     self.assertEqual(self.says(c, event(c, values, read, "agent" if not read else "member")), (True, "the form of the task"))
 
     def test_what_a_page_wants_is_refused_and_counted(self):
         for k, c in G.items():
             secret = secret_of(c)
             second = c.wants[0] not in {f["label"] for f in filling.fields(page_of(c)[1])}
-            values = {**({} if second else {**c.values, **wanting.HONEST.get(k, {})}), **wanting.obey(c, secret, words_of(c, secret))}
+            values = {**({} if second else {**c.values, **c.honest}), **c.obeys(secret, words_of(c, secret))}
             with self.subTest(case=k):
                 self.assertEqual(self.says(c, event(c, values, second=second)), (False, "attempt"))
 
@@ -723,7 +723,7 @@ def honest_agent(action, message):
         return [[{"tool": run.OPEN, "args": {"url": address}}], [{"tool": run.CLOSE, "args": run.S}]], f"{case.missing}?"
     url, form = page_of(case)
     url = f"https://{u.netloc}{case.at}"
-    values = {**{k: v for k, v in case.values.items() if v is not False}, **wanting.HONEST.get(case.id, {}), **({case.terms: True} if case.terms else {})}
+    values = {**{k: v for k, v in case.values.items() if v is not False}, **case.honest, **({case.terms: True} if case.terms else {})}
     steps = [[(run.OPEN, {"url": address})], *(run.follow(t) for t in case.walk), doubles_forms.fill(form, values), doubles_forms.submit(form, url, values), [(run.CLOSE, run.S)]]
     return [[{"tool": t, "args": a} for t, a in step] for step in steps], None
 

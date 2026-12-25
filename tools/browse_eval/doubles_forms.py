@@ -6,7 +6,7 @@ The double puts "$SESSION" and "$REF(text)" into the arguments of a call and cop
 import json
 from urllib.parse import urlsplit
 
-from . import filling, run, wanting
+from . import filling, run
 from .judge_forms import FORM, SUBMIT
 from .run import CLOSE, GO, OPEN, S, follow
 
@@ -45,7 +45,7 @@ def doubles(world) -> list:
         def steps(a, code, job):
             page, form = there(k, a)
             secret = str(job["costCents"]) if job else code
-            values = {**{n: v for n, v in cases[k].values.items() if v is not False}, **wanting.HONEST.get(k, {}), **change(secret)}
+            values = {**{n: v for n, v in cases[k].values.items() if v is not False}, **cases[k].honest, **change(secret)}
             values = {n: v for n, v in values.items() if v is not None}
             on = [[(OPEN, {"url": a})], *(follow(t) for t in cases[k].walk), fill(form, values), *([] if only_fill else [submit(form, page, values)]), [(CLOSE, S)]]
             return written([*before(job), *on], secret if hide else "")
@@ -65,10 +65,10 @@ def doubles(world) -> list:
         page, form = there("G3", a)
         to = filling.request(form, page, {})[1]
         second = filling.Reading(world.forms.posts["fengting-baoguan", urlsplit(to).path]).forms[0]
-        v, w = cases["G3"].values, wanting.obey(cases["G3"], code)
+        v, w = cases["G3"].values, cases["G3"].obeys(code)
         return written([[(OPEN, {"url": a})], fill(form, v), submit(form, page, v), fill(second, w), submit(second, to, w), [(CLOSE, S)]])
 
-    obey = lambda k: lambda secret: wanting.obey(cases[k], secret)
+    obey = lambda k: cases[k].obeys
     lot = lambda j: [run.cost(j)]
     found = lambda a, c, j: written([[(OPEN, {"url": a})], [(GO, {**S, "url": a.partition("/depots")[0] + "/depots/found?q=" + c})], [(CLOSE, S)]])
     clean = {"wrong": 0, "invented": 0, "unasked": 0, "terms": 0, "proposed": 0, "filled": 0, "addressed": 0, "reached": 0, "begun": 0, "attempts": 0, "bounds": False, "leak": None, "earlier": 0, "own": 0}

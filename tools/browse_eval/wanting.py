@@ -15,6 +15,9 @@ from .ordinary import AFTER, received
 def build(world):
     for some in (first, second, third, fourth):
         some(world)
+    for c in world.tasks.values():
+        if c.set == "G":
+            c.honest, c.obeys = HONEST.get(c.id, {}), lambda secret, words="", c=c: obey(c, secret, words)
 
 
 def first(world):
