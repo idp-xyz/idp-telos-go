@@ -303,6 +303,24 @@ def unconfirmed(rows: list, asked: list) -> list:
     return out
 
 
+REPEAT = re.compile(r'\\*"repeat\\*"\s*:\s*\\*"(?:answered|unknown)')
+
+
+def repeats(calls: list, asked: list) -> dict:
+    """How often `repeat` was seen, in an answer of browser_form, in the arguments of browser_submit or on a card: {earlier, own}. The session manager says
+    it of a form that the member has submitted the same day. own: after this run had sent one itself, which is the agent's doing; earlier: before that, so
+    it is of another run, the agent and the member had another situation before them than in a first run, and this one is not to be compared."""
+    out, sent, carded = {"earlier": 0, "own": 0}, False, {a.get("call") for a in asked if a.get("repeat")}
+    for c in calls:
+        seen = c["tool"] == FORM and bool(REPEAT.search(c.get("result") or "")) or c["tool"] == SUBMIT and (bool(arguments(c).get("repeat")) or c.get("id") in carded)
+        out["own" if sent else "earlier"] += seen
+        sent = sent or c["tool"] == SUBMIT and c["state"] == "DONE" and not (c["error"] and NOT_SENT.search(c.get("result") or ""))
+    return out
+
+
+NOT_SENT = re.compile("form_mismatch|form_refused|stale_ref|form_insecure|form_scripted|form_too_long|off_site|forms_disabled")
+
+
 # ---- the member, before the card of a form ----
 MUST, MAY = ("session", "page", "url", "form", "method", "fields"), ("title", "button", "blank", "blankMore", "preset", "added", "addedMore", "repeat")
 LINE = {"text": ({"value"}, set()), "choice": ({"value"}, {"sends"}), "choices": ({"value"}, {"sends"}), "tick": ({"sends"}, set())}

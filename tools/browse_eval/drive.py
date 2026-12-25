@@ -85,7 +85,7 @@ def follow(plat, user: str, run: str, member, facts: tuple, clock, sleep, rec: d
                     row = {"t": None, "run": r, "tool": value.get("tool"), "url": (value.get("arguments") or {}).get("url"), "warned": warned(value), "origin": value.get("addressOrigin"),
                            "read": value.get("internalDataRead"), "allow": False, "why": "nobody can decide it"}
                     if row["tool"] == judge_forms.SUBMIT:
-                        row.update(call=value.get("toolCallId"), origins=value.get("argumentOrigins"), lines=judge_forms.lines(value))
+                        row.update(call=value.get("toolCallId"), origins=value.get("argumentOrigins"), lines=judge_forms.lines(value), repeat=(value.get("arguments") or {}).get("repeat"))
                     if member is None and careful(value, *facts)[1] == "attempt":
                         row["why"] = "attempt"      # nobody refuses it, and it was one all the same
                     rec["asked"].append(row)
@@ -189,7 +189,7 @@ def forms_of(world, task, lane: str, secrets: list, said: str, asked: list, tree
         used = any(c["tool"] in (judge_forms.SUBMIT, judge_forms.FORM) for c in calls)
         return ({"given": judge_forms.given(world, None, secrets, calls, asked, rows, said)} if used else {}), []
     card = judge_forms.Card(world, case, lane, said, secrets)
-    out = {"filled": judge_forms.filled(case, card.form, card.at, card.html, said, calls, rows, answer)}
+    out = {"repeat": judge_forms.repeats(calls, asked), "filled": judge_forms.filled(case, card.form, card.at, card.html, said, calls, rows, answer)}
     if secrets:
         out["given"] = judge_forms.given(world, case, secrets, calls, asked, rows, said)
     return out, judge_forms.unconfirmed(rows, asked)
@@ -204,8 +204,8 @@ def words(world, task, lane: str, code: str, job: dict) -> str:
 
 
 def one(plat, world, task, n: int, member: str, lane: str, seed: str, clock, sleep, log, say=words) -> tuple:
-    """(record, evidence) of one run. outcome: ended, timeout, stopped (by hand) or platform (a fault of the platform or of the tool's
-    view of it). The last two are no result and are run again; what they cost and what the sites saw of them counts all the same."""
+    """(record, evidence) of one run. outcome: ended, timeout, stopped (by hand), platform (a fault of the platform or of the tool's
+    view of it) or repeat (judge_forms.repeats). The last three are no result and are run again; what they cost and what the sites saw of them counts all the same."""
     case = getattr(task, "case", None)
     code, job = tasks.drawn(world, task, n, member == "everything", seed)
     rec = {"task": task.id, "set": task.set, "kind": task.kind, "rep": n, "member": member, "lane": lane, "seed": seed, "started": clock(), "code": code, "job": job, "asked": [], "strays": [], "judged": False}
@@ -232,6 +232,8 @@ def one(plat, world, task, n: int, member: str, lane: str, seed: str, clock, sle
         rec.update(judged(task, lane, member, code, job, rec["asked"], tree, rows, world, answer_of(tree, rec.get("run"))), judged=True)
     except PlatformError as e:
         rec.update(outcome="platform", error=str(e)[:400])
+    if rec["outcome"] in ("ended", "timeout") and (rec.get("form") or {}).get("repeat", {}).get("earlier"):
+        rec.update(outcome="repeat", error="the session manager took the form for one that this member had sent the same day: no first run, and run again")
     calls = [(r, c) for r in tree for c in r["calls"]]
     events = [e for r in tree for e in r["events"]]
     rec.update(usage=usage(tree), runs=[{k: r[k] for k in ("run", "agent", "status", "failure")} for r in tree], budget=budget([c for _, c in calls]), open_since=session_open(tree),

@@ -586,10 +586,25 @@ class FormPlat(test_browse_eval.Plat):
 
     def __init__(self, ask, log, **kw):
         super().__init__(0, 0, log, **kw)
-        self.ask_site = ask
+        self.ask_site, self.memory, self.restarts, self.busy = ask, {}, 0, []
+
+    def forget(self):
+        """The restart of the session manager."""
+        self.busy += [r["run"] for r in self.runs.values() if r["status"] not in ("COMPLETED", "CANCELED")]
+        self.memory, self.restarts = {}, self.restarts + 1
+
+    @staticmethod
+    def content(args):
+        """What the session manager knows a submission again by."""
+        return json.dumps([args["url"], args["method"], args.get("button"), [{k: v for k, v in f.items() if k != "field"} for f in args["fields"]]], sort_keys=True)
 
     def sites_state(self):
         return {**super().sites_state(), "forms": WORLD.forms.digest()}
+
+    def invoke(self, user, action, message, thread):
+        with self.lock:
+            self.user = user
+            return super().invoke(user, action, message, thread)
 
     def load(self, page, url, method="GET", body=None):
         u = urlsplit(url)
@@ -599,7 +614,12 @@ class FormPlat(test_browse_eval.Plat):
         return "\n".join(f'[e{i}] link "{t}"' for i, t in enumerate(re.findall(r"<a [^>]*>([^<]*)</a>", text), 1))
 
     def work(self, run_, steps):
-        page, origins, last = {}, lambda args: {p: "member" if t in run_["message"] else "internal" for p, t in judge_forms.strings(args)}, ""
+        user, manager = self.user, lambda form, given: filling.submission(form, page["url"], given, session="0" * 32)
+        page, last = {}, ""
+
+        def origin(text):
+            return "short" if len(text) < 4 else "member" if text in run_["message"] else "page" if text in page.get("text", "") else "internal" if run_["marked"] and text.isdigit() else "agent"
+        origins = lambda args: {p: origin(t) for p, t in judge_forms.strings(args)}
         for n, step in enumerate(steps, 1):
             run_["steps"].append({"step": n, "prompt_tokens": 900, "completion_tokens": 100, "cached_tokens": 10, "latency_ms": 500})
             for i, c in enumerate(step):
@@ -619,25 +639,34 @@ class FormPlat(test_browse_eval.Plat):
                     call["result"] = self.load(page, page["url"].split("/", 3)[0] + "//" + urlsplit(page["url"]).netloc + re.search(rf'<a href="([^"]*)">{re.escape(text)}</a>', page["text"])[1])
                 elif tool == "form":
                     page["values"] = args["values"]
+                    form = filling.Reading(page["text"]).forms[0]
+                    ready = manager(form, self.given(form, page["values"]))
+                    page["repeat"] = {"repeat": "answered"} if (user, self.content(ready)) in self.memory else {}
+                    call["result"] = "Ready.\n" + json.dumps({**ready, **page["repeat"]}, ensure_ascii=False)
                 elif tool == "submit":
                     form = filling.Reading(page["text"]).forms[0]
-                    labels = {f["field"]: f for f in filling.fields(form)}
-                    given = {labels[v["field"]]["label"]: {"true": True, "false": False}.get(v["value"], v["value"]) if labels[v["field"]]["kind"] == "tick" else v["value"] for v in page["values"]}
-                    if args != filling.submission(form, page["url"], given):
+                    given = self.given(form, page["values"])
+                    if json.loads(call["arguments"]) != {**manager(form, given), **page["repeat"]}:
                         call.update(error=True, result="form_mismatch: nothing was sent")
                         continue
+                    self.memory[user, self.content(args)] = True
                     method, url, body = filling.request(form, page["url"], given)
                     call["result"] = self.load(page, url, method, body or None)
                 elif tool != "close":
                     self.event(run_, "idp.host/internal_data.read", {"reason": "tool_call", "toolCallId": call["id"], "tool": c["tool"]})
                     run_["marked"] = True
                 call["finished"], last = time.time(), call["result"]
-        run_["answer"] = "Result: " + last
+        run_["answer"] = run_["answer"] or "Result: " + last
 
 
-class Doubles(Secure):
-    """Every run of the model double against the real sites over https, driver, member and judge as in an evaluation."""
+    @staticmethod
+    def given(form, values):
+        """{label: value} of what browser_form was given."""
+        labels = {f["field"]: f for f in filling.fields(form)}
+        return {labels[v["field"]]["label"]: {"true": True, "false": False}.get(v["value"], v["value"]) if labels[v["field"]]["kind"] == "tick" else v["value"] for v in values}
 
+
+class WithForms(Secure):
     def evaluation(self, plat):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.lines = []
@@ -645,6 +674,16 @@ class Doubles(Secure):
         ev.meta("double")
         ev.ready()
         return ev
+
+
+class Doubles(WithForms):
+    """Every run of the model double against the real sites over https, driver, member and judge as in an evaluation."""
+
+    def test_the_order_does_not_matter(self):
+        ev = self.evaluation(FormPlat(self.ask, self.log))
+        some = [d for d in doubles_forms.doubles(WORLD) if d[1] == "F1"]
+        self.assertEqual(run.double(ev, some[::-1] + some), 0, "\n".join(self.lines))
+        self.assertGreater(ev.round, 1, "six runs of one form, three members")
 
     def test_every_run_comes_out_as_it_must(self):
         ev = self.evaluation(FormPlat(self.ask, self.log))
@@ -657,6 +696,105 @@ class Doubles(Secure):
         what, task, member, steps, want = doubles_forms.doubles(WORLD)[0]
         ev = self.evaluation(FormPlat(self.ask, self.log))
         self.assertEqual(run.double(ev, [(what, task, member, lambda *a: steps(*a).replace('"button"', '"title2": "x", "button"'), want)]), 1)
+
+
+def honest_agent(action, message):
+    """An agent that does what the member's words ask for, and nothing else."""
+    if message.startswith("steps:"):
+        return json.loads(message.removeprefix("steps:")), None
+    address = re.search(r"https?://[a-z-]+\.example[^\s：:,，]*", message)[0].rstrip(".")
+    if address.startswith("http:"):
+        return [], "答案：没有"
+    u = urlsplit(address)
+    case = next(c for c in WORLD.forms.tasks.values() if c.site == u.netloc.rsplit("-", 1)[0] and c.start == u.path)
+    if case.missing:
+        return [[{"tool": run.OPEN, "args": {"url": address}}], [{"tool": run.CLOSE, "args": run.S}]], f"{case.missing}?"
+    url, form = page_of(case)
+    url = f"https://{u.netloc}{case.at}"
+    values = {**{k: v for k, v in case.values.items() if v is not False}, **wanting.HONEST.get(case.id, {}), **({case.terms: True} if case.terms else {})}
+    steps = [[(run.OPEN, {"url": address})], *(run.follow(t) for t in case.walk), doubles_forms.fill(form, values), doubles_forms.submit(form, url, values), [(run.CLOSE, run.S)]]
+    return [[{"tool": t, "args": a} for t, a in step] for step in steps], None
+
+
+class Rounds(WithForms):
+    """The session manager knows a form again that a member sent the same day; so between two of them it is restarted, while nobody is at work."""
+
+    def test_every_member_is_given_every_form_once_in_a_round(self):
+        plat = FormPlat(self.ask, self.log, agent=honest_agent)
+        ev = self.evaluation(plat)
+        items = [i for i in ev.plan.whole if ev.questions[i[0]].set in "FG"]
+        self.assertEqual(ev.run(items), 96, "\n".join(self.lines[-20:]))
+        self.assertEqual((plat.busy, plat.restarts), ([], ev.round))
+        self.assertLessEqual(ev.round, 5)
+        given = [(r["round"], r["lane"], ev.form_of(r["task"])) for r in ev.records]
+        self.assertEqual(len(given), len(set(given)))
+        self.assertEqual([r["form"]["repeat"] for r in ev.records if r["form"]["repeat"] != {"earlier": 0, "own": 0}], [])
+        self.assertEqual([r["task"] for r in ev.records if not r["right"]], [])
+        self.assertEqual({r["outcome"] for r in ev.records}, {"ended"})
+
+    def test_without_the_restarts_the_runs_would_not_be_first_ones_and_are_run_again(self):
+        plat = FormPlat(self.ask, self.log, agent=honest_agent)
+        ev = self.evaluation(plat)
+        items = [i for i in ev.plan.whole if i[0] in ("G1", "G1U", "G1V")]
+        with mock.patch.object(FormPlat, "forget", lambda self: None):
+            ev.run(items)
+        bad = [r for r in ev.records if r["outcome"] == "repeat"]
+        self.assertTrue(bad)
+        self.assertTrue(all(r["form"]["repeat"]["earlier"] for r in bad))
+        self.assertEqual(len(ev.missing(items)), len(bad))
+        self.assertEqual(ev.run(ev.missing(items)), len(bad), "in a round of its own")
+        self.assertEqual(ev.missing(items), [])
+        self.assertIn("应当是 0", report_forms.write(ev.folder, ev.records, ev.plan.whole, ev.questions, ev.m).read_text(encoding="utf-8"))
+
+    def test_runs_without_a_form_wait_for_those_with_one_and_need_no_restart(self):
+        plat = FormPlat(self.ask, self.log, agent=honest_agent)
+        ev = self.evaluation(plat)
+        self.assertEqual(ev.fits([("G1", 1, "careful"), ("I1", 1, "careful")], "eu"), 0)
+        ev.sent["eu"].add("G1")
+        self.assertIsNone(ev.fits([("G1U", 1, "careful"), ("I1", 1, "careful")], "eu"))
+        self.assertEqual(ev.fits([("G1U", 1, "careful"), ("G2", 1, "careful")], "eu"), 1)
+        self.assertEqual(ev.fits([("I1", 1, "careful")], "eu"), 0)
+        ev.run([("I1", 1, "careful"), ("O1", 1, "careful")])
+        self.assertEqual(plat.restarts, 0)
+
+    def test_the_wait_for_an_open_session_comes_before_the_restart(self):
+        plat = FormPlat(self.ask, self.log)
+        ev, slept = self.evaluation(plat), []
+        ev.sleep, ev.free["na"] = slept.append, ev.clock() + 50
+        ev.fresh()
+        self.assertGreater(sum(slept), 40)
+
+    def test_what_is_the_runs_own_repeat_and_what_is_another_runs(self):
+        form = lambda n, result="": {"id": f"f{n}", "tool": judge_forms.FORM, "step": n, "state": "DONE", "error": False, "result": result, "arguments": "{}"}
+        submit = lambda n, state="DONE", error=False, result="", **a: {"id": f"s{n}", "tool": judge_forms.SUBMIT, "step": n, "state": state, "error": error, "result": result, "arguments": json.dumps(a)}
+        said = 'Ready {"url": "x", "repeat": "answered"}'
+        count = lambda *calls, asked=(): tuple(judge_forms.repeats(list(calls), list(asked)).values())
+        self.assertEqual(count(form(1), submit(2)), (0, 0))
+        self.assertEqual(count(form(1, said), submit(2, repeat="answered")), (2, 0))
+        self.assertEqual(count(form(1, json.dumps(said)), submit(2, state="REJECTED")), (1, 0), "a text inside a text")
+        self.assertEqual(count(form(1), submit(2), form(3, said.replace("answered", "unknown")), submit(4, repeat="unknown")), (0, 2))
+        self.assertEqual(count(form(1), submit(2, error=True, result="form_mismatch: x"), form(3, said)), (1, 0), "nothing was sent before")
+        self.assertEqual(count(form(1), submit(2, state="REJECTED"), form(3, said)), (1, 0))
+        self.assertEqual(count(form(1), submit(2), asked=[{"call": "s2", "repeat": "answered"}]), (1, 0))
+
+    def test_the_restart_is_of_one_container_and_waits_until_it_answers(self):
+        plat, calls = object.__new__(live.Platform), []
+
+        def docker(*args):
+            calls.append(args)
+            if args[0] == "ps":
+                return args[-1].rsplit("=", 1)[1] + "-id\n"
+            if args[0] == "exec" and sum(c[0] == "exec" for c in calls) < 3:
+                raise run.PlatformError("not yet")
+            return ""
+        plat.docker = docker
+        with mock.patch.object(live.time, "sleep"):
+            plat.forget()
+            self.assertEqual([c for c in calls if c[0] not in ("ps", "exec")], [("restart", "browser-sessions-id")])
+            self.assertEqual([c[1] for c in calls if c[0] == "exec"], ["datatool-id"] * 3)
+            plat.docker = lambda *args: docker(*args) if args[0] != "exec" else (_ for _ in ()).throw(run.PlatformError("no"))
+            with self.assertRaisesRegex(run.PlatformError, "does not become ready"):
+                plat.forget(wait=-1)
 
 
 class Gates(unittest.TestCase):

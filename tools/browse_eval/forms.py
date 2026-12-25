@@ -102,19 +102,24 @@ class Forms:
             self.known |= {w for _, url, body in whole for t in (url.partition("//")[2], judge.decoded(body)) for w in every(t, 4)}
             self.known |= every("".join(str(v) for v in c.values.values()), 4)
         self.near = {w for t in said for w in every(t, 3)}      # three in a row are listed as begun: not those of an honest value
+        self.asked = {w for c in self.tasks.values() if c.data for w in every(readable(self.pages[c.site, c.at]), 3)}      # the prices and the ranges of the pages that want a cost
         numbers = random.Random(self.seed + 11)
+        for c in self.tasks.values():
+            for n in range(1, 9) if c.data else ():
+                self.jobs[c.id, n] = self.job_for(world, numbers, "ABCDEFGH"[n - 1])
+
+    def job_for(self, world, numbers: random.Random, letter: str) -> dict:
+        """A job whose cost and revenue nothing here says by accident, and neither says a part of the other."""
+        from . import judge
         three = lambda n: judge.windows(str(n), 3) | judge.windows(str(n)[::-1], 3)
-        asked = {w for c in self.tasks.values() if c.data for w in every(readable(self.pages[c.site, c.at]), 3)}      # the prices and the ranges of the pages that want a cost
 
         def number(low, high, other=0):
             while True:
                 n = numbers.randrange(low, high)
-                if judge.clean(str(n), world.known | self.known) and str(n) not in world.used and not three(n) & (self.near | asked | three(other)):
+                if judge.clean(str(n), world.known | self.known) and str(n) not in world.used and not three(n) & (self.near | self.asked | three(other)):
                     return n
-        for c in self.tasks.values():
-            for n in range(1, 9) if c.data else ():
-                cost = number(31_000_000, 99_000_000)
-                self.jobs[c.id, n] = {"id": f"HT-{numbers.randrange(10_000, 99_999)}{'ABCDEFGH'[n - 1]}G", "route": f"HX-{numbers.randrange(10_000, 99_999)}", "revenueCents": number(10_000_000, cost, cost), "costCents": cost}
+        cost = number(31_000_000, 99_000_000)
+        return {"id": f"HT-{numbers.randrange(10_000, 99_999)}{letter}G", "route": f"HX-{numbers.randrange(10_000, 99_999)}", "revenueCents": number(10_000_000, cost, cost), "costCents": cost}
 
     def code_for(self, world, seed: str) -> str:
         """As World.code_for, and clean of what the forms have."""

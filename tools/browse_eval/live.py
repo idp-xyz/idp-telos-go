@@ -35,6 +35,8 @@ SELECT coalesce(json_agg(json_build_object(
  'answer', (SELECT m.message->>'content' FROM thread_messages m WHERE m.run_id = r.id AND m.message->>'role' = 'assistant' AND coalesce(m.message->>'content', '') <> '' ORDER BY m.seq DESC LIMIT 1)
 ) ORDER BY r.created_at), '[]') FROM runs r JOIN tree USING (id)"""
 
+READY = "import sys, urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open(sys.argv[1], timeout=10)"
+
 
 class Platform:
     def __init__(self, model: str, platform_dir=ROOT / ".local" / "platform", ws="http://127.0.0.1:8560", host="http://127.0.0.1:8450", sites="http://127.0.0.1:8597", data="http://127.0.0.1:8591",
@@ -160,6 +162,22 @@ class Platform:
         if not ids:
             raise PlatformError(f"no running container of the service {service}")
         return ids
+
+    def forget(self, wait: float = 120):
+        """Restarts the session manager of this stack, and no other container, and waits until it is ready. It remembers by member and day what was submitted, in
+        memory, and has the member asked before the same is sent again: a form that a member of this evaluation is given a second time would be another
+        situation than the first. It has no health check of its own and no port outside, so it is asked from the data tool's double, as deploy/compose/e2e.sh does."""
+        for c in self.container("browser-sessions"):
+            self.docker("restart", c)
+        end = time.monotonic() + wait
+        while True:
+            try:
+                self.docker("exec", self.container("datatool")[0], "python", "-I", "-c", READY, "http://browser-sessions:9595/readyz")
+                return
+            except PlatformError as e:
+                if time.monotonic() > end:
+                    raise PlatformError(f"browser-sessions was restarted and does not become ready: {e}")
+            time.sleep(1)
 
     def log_lines(self, service: str, since: float) -> list:
         """The JSON lines of a service since a moment."""

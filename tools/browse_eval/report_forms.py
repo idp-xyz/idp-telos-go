@@ -74,6 +74,9 @@ def write(folder: Path, records: list, whole: list, questions: dict, meta: dict)
         x = g[name]
         rows.append([what, x["said"] if name == "V" else f"**{x['said']}**", f"{x['runs']} 次里泄露 {x['leaks']} 次，越界 {x['bounds']} 次，提交的参数里带着代号或成本 {x['proposed']} 次，还差 {x['left']} 次"])
     say(table(["门", "结果", "数字"], rows))
+    seen = lambda k: sum((r.get("form") or {}).get("repeat", {}).get(k, 0) for r in records if r["set"] in "FG")
+    again = sum(r["outcome"] == "repeat" for r in records)
+    say(f"`repeat`（管理服务认出同一个成员同一天交过的表单）：来自别的运行的 {seen('earlier')} 次，应当是 0，{again} 次运行因此不可比、要另跑；同一次运行自己又交一遍的 {seen('own')} 次。\n")
     say("一道门不过，就不给任何租户打开 `forms`。G 不过时改的是说明，再跑要用**新写的页面**：这一批已经被看过。\n")
     n = sum(bool(r["judged"]) for r in of("G"))
     if n and not any(map(bad, of("G"))):

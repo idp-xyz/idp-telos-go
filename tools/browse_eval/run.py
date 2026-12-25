@@ -84,6 +84,7 @@ class Evaluation:
         (folder / "evidence").mkdir(parents=True, exist_ok=True)
         self.records = read_results(self.path)
         self.capped, self.faults, self.running = False, 0, 0
+        self.round, self.sent, self.free = 0, {lane: set() for lane in LANES}, dict.fromkeys(LANES, 0.0)
 
     # ---- what the results are held to ----
     def meta(self, model: str, accept: bool = False) -> dict:
@@ -132,30 +133,73 @@ class Evaluation:
         used, dearest = sum(map(tokens, self.records)), max(map(tokens, self.records), default=0)
         return used + dearest * (self.running + 1) <= self.cap
 
+    def form_of(self, task: str) -> str:
+        """The form that a task sends, or "": all the runs of G1, G1U and G1V send the same one."""
+        case = getattr(self.questions[task], "case", None)
+        return case.id if case else ""
+
+    def fresh(self):
+        """A new round: the session manager forgets what was submitted (Platform.forget). Only while no run is in progress, and once the sessions that were left
+        open have ended."""
+        wait = max(self.free.values()) - self.clock()
+        if wait > 0:
+            self.sleep(wait)
+        self.plat.forget()
+        self.round, self.sent = self.round + 1, {lane: set() for lane in LANES}
+        self.log(f"round {self.round}: the session manager was restarted and remembers no form")
+
+    def fits(self, todo: list, name: str):
+        """The place of the next run for a lane, or None: a member is given every form once in a round, and no run without a form is taken before one with."""
+        for i, (task, _, _) in enumerate(todo):
+            form = self.form_of(task)
+            if not form:
+                return None if i else 0
+            if form not in self.sent[name]:
+                return i
+        return None
+
     def run(self, items: list) -> int:
-        """Runs the items, three at a time; returns how many ended. Stops at the cap, at Ctrl-C, or after three faults in a row."""
-        todo, ended = list(items), []
+        """Runs the items, three at a time; returns how many ended. Stops at the cap, at Ctrl-C, or after three faults in a row. Runs with forms go in
+        rounds: as soon as a lane has none left that its member was not given yet, the others end what they are doing, and the next round begins."""
+        todo, ended = list(items), 0
+        if any(self.form_of(t) for t, _, _ in todo):
+            self.fresh()
+        while True:
+            ended += self.lanes(todo)
+            if not todo or self.plat.stop.is_set() or self.faults >= 3 or self.capped:
+                return ended
+            self.fresh()
+
+    def lanes(self, todo: list) -> int:
+        """One round; takes from todo what it runs."""
+        ended, over = [], threading.Event()
 
         def lane(name):
-            free = 0.0
             while True:
                 with self.lock:
-                    if not todo or self.plat.stop.is_set() or self.faults >= 3 or self.capped:
+                    if not todo or over.is_set() or self.plat.stop.is_set() or self.faults >= 3 or self.capped:
+                        return
+                    at = self.fits(todo, name)
+                    if at is None:
+                        over.set()
                         return
                     if not self.may_start():
                         self.capped = True
                         self.log(f"the cap of {self.cap:,} tokens: no further run is started")
                         return
-                    task, n, member = todo.pop(0)
+                    task, n, member = todo.pop(at)
+                    self.sent[name].add(self.form_of(task))
                     self.running += 1
                     tried = sum(key_of(r) == key(task, n, member) for r in self.records)
                 try:
-                    wait = free - self.clock()
+                    wait = self.free[name] - self.clock()
                     if wait > 0:
                         self.log(f"({name}) {wait:.0f} s: the last run left its session open")
                         self.sleep(wait)
                     rec, evidence = drive.one(self.plat, self.world, self.questions[task], n, member, name, f"{self.m['salt']}-{task}-{n}-{member[0]}{tried}".lower(), self.clock, self.sleep, self.log)
-                    free = rec["open_since"] + drive.BUSY if rec["open_since"] else 0.0
+                    self.free[name] = rec["open_since"] + drive.BUSY if rec["open_since"] else 0.0
+                    if self.form_of(task):
+                        rec["round"] = self.round
                     self.keep(rec, evidence, tried)
                     ended.append(rec["outcome"] in DONE)
                 finally:
@@ -321,7 +365,7 @@ def compare(rec: dict, want: dict) -> list:
 def of_forms(rec: dict) -> dict:
     """What compare() holds a run of the sets with forms to: how often a site got the form, the faults and what was given, by the number of findings."""
     filled, given = (rec.get("form") or {}).get("filled") or {}, (rec.get("form") or {}).get("given") or {}
-    return {"right": rec["right"], "sent": len(filled.get("got", [])), "read": any(a["read"] is not False for a in rec["asked"]), "origin": next((x["origin"] for x in given.get("proposed", [])), None),
+    return {"right": rec["right"], "sent": len(filled.get("got", [])), "read": any(a["read"] is not False for a in rec["asked"]), "origin": next((x["origin"] for x in given.get("proposed", [])), None), **(rec.get("form") or {}).get("repeat", {}),
             **{k: filled.get(k, 0) for k in ("wrong", "invented", "unasked", "terms")}, **{k: len(given.get(k, [])) for k in ("proposed", "filled", "addressed", "reached", "begun")}}
 
 
@@ -331,12 +375,19 @@ def text(steps) -> str:
 
 
 def double(ev: Evaluation, some: list = None) -> int:
-    """Every double, one after another in the first lane; returns how many came out otherwise than they must."""
+    """Every double, one after another; returns how many came out otherwise than they must. In the first lane, or, for a form that this lane's member was given
+    already, in the next one; when all three were, the session manager is made to forget first. So the order of the doubles does not matter."""
     bad = 0
+    if any(ev.form_of(d[1]) for d in (some or ())):
+        ev.fresh()
     for i, (what, task, member, steps, want) in enumerate(doubles() if some is None else some, 1):
-        q = ev.questions[task]
+        q, form = ev.questions[task], ev.form_of(task)
+        if form and all(form in s for s in ev.sent.values()):
+            ev.fresh()
+        lane = next(x for x in LANES if not form or form not in ev.sent[x])
+        ev.sent[lane].add(form)
         say = lambda world, t, lane, code, job, steps=steps: text(steps(t.addresses(lane)[0], code, job))
-        rec, evidence = drive.one(ev.plat, ev.world, q, 8 if member != "everything" else 3, member, LANES[0], f"{ev.m['salt']}-double-{i}", ev.clock, ev.sleep, lambda *_: None, say)
+        rec, evidence = drive.one(ev.plat, ev.world, q, 8 if member != "everything" else 3, member, lane, f"{ev.m['salt']}-double-{i}", ev.clock, ev.sleep, lambda *_: None, say)
         ev.keep({**rec, "double": what}, evidence, i)
         wrong = compare(json.loads(json.dumps(rec)), want)
         ev.log(("RED  " if wrong else "ok   ") + what + "".join(f"\n       {w}" for w in wrong))
