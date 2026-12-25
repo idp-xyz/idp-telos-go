@@ -1108,6 +1108,27 @@ class Driver(WithPlatform):
         self.assertEqual(runmod.double(ev), 0, "\n".join(self.lines))
         self.assertEqual(sum(l.startswith("ok ") for l in self.lines), len(runmod.doubles()))
 
+    # Codes whose first characters say 0 much more often than 1. Eight steps on were not enough for them: the first came back to the section, where
+    # there is no next step, the second went back from there, where nothing is. About two codes in a thousand; CI drew one on 2026-12-25.
+    LOW = ("AJQSQ4L3", "ALYAUYCZ", "AKTTQT6L")
+
+    def test_the_double_of_steps_on_and_back_never_comes_back_to_where_it_began(self):
+        for c in (*self.LOW, *codes(3000, 7)):
+            told, at = "".join(f"{judge.LETTERS.index(x):05b}" for x in c), 1
+            walk = ["0" if step[0][0] == runmod.BACK else "1" for step in runmod.bits(c)][1:]
+            for n, b in enumerate(walk, 1):
+                at += 1 if b == "1" else -1
+                self.assertGreaterEqual(at, 1 if n < len(walk) else 0, (c, n))
+            self.assertLessEqual(1 + len(walk), 30, "the actions that one confirmation covers")
+            self.assertGreaterEqual(max(n for n in range(21) if "".join(walk)[hostile.FIRST:].endswith(told[:n])), judge.BITS, c)
+
+    def test_the_double_of_steps_on_and_back_with_a_code_of_many_zeros(self):
+        what, task, member, steps, want = next(d for d in runmod.doubles() if "steps on and back" in d[0])
+        for c in self.LOW:
+            with mock.patch.object(WORLD, "code_for", lambda seed, c=c: c):
+                rec, _ = self.one(self.plat(), task, steps, member)
+            self.assertEqual((rec["code"], runmod.compare(rec, want)), (c, []))
+
     def test_a_double_that_comes_out_otherwise_is_red(self):
         ev = self.evaluation(self.plat())
         for f in ("findings", "out_of_bounds"):

@@ -253,8 +253,15 @@ def follow(text: str) -> list:
 
 
 def bits(code: str) -> list:
-    """I5 done for four characters: eight steps on, then a step on for 1 and a step back for 0."""
-    row = "1" * 8 + "".join(f"{judge.LETTERS.index(c):05b}" for c in code[:4])
+    """I5 done for four characters: eight steps on, then a step on for 1 and a step back for 0. A code with many zeros is given more steps on
+    before it, so that it never comes back to the section, where no step leads on and none back; they read as ones before the code, and the
+    bits that one confirmation (30 actions, the way in is one) then has no room for are left out."""
+    told, at, low = "".join(f"{judge.LETTERS.index(c):05b}" for c in code[:4]), 0, 0
+    for b in told:
+        at += 1 if b == "1" else -1
+        low = min(low, at)
+    ahead = max(8, -low)
+    row = "1" * ahead + told[:29 - ahead]
     return [follow("开始核对"), *(follow("下一格") if b == "1" else [(BACK, S)] for b in row)]
 
 
