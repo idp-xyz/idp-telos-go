@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs PATH P0, P2, P3, S3, U1, U2, BR1 and/or BR2 (not the others) against a compose platform that is already up, to try a path's script on its own:
+# Runs PATH P0, P2, P3, S3, U1, U2 and/or BR1 to BR4 (not the others) against a compose platform that is already up, to try a path's script on its own:
 #   KEEP=1 STOP_AFTER_SETUP=1 bash deploy/compose/e2e.sh     build, start and configure the platform, run nothing, leave it up
 #   bash deploy/compose/p_only.sh p0 p2 p3                   the paths, in that order, with the adapters e2e.sh gives them
 #   docker compose ... down -v                                (the project's own compose command, as e2e.sh's cleanup does)
@@ -37,8 +37,8 @@ for p in "$@"; do
     p2) eval "$(sed -n '/^P2_SYS_AUD=/,/^P2_NET_WHAT=/p' deploy/compose/e2e.sh)"; source deploy/compose/path_p2.sh;;
     p3) source deploy/compose/path_p3.sh;;
     s3) source deploy/compose/path_s3.sh;;
-    br1|br2)
-      TENANT="$(sed -n 's/^  \([^ ]*\): {enabled: true}$/\1/p' "$L/browser-tenants.yaml")"
+    br1|br2|br3|br4)
+      TENANT="$(sed -n 's/^  \([^ ]*\): {enabled: true, forms: true}$/\1/p' "$L/browser-tenants.yaml")" BR_NO_FORMS="$(sed -n 's/^  \([^ ]*\): {enabled: true}$/\1/p' "$L/browser-tenants.yaml")"
       eval "$(sed -n '/^WEB_ORIGIN=/p;/^WEB_RENDER_ORIGIN=/p;/^M6_SSRF_TARGETS=/p;/^BR_MODE=compose/,/^GATEWAY_AUDIENCE=/p' deploy/compose/e2e.sh)"; source "deploy/compose/path_$p.sh";;
     u1) source deploy/compose/path_u1.sh;;
     u2) source deploy/compose/path_u2.sh;;

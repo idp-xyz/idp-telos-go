@@ -24,7 +24,7 @@
 version: 1
 smoke: [A]
 components: [idp-host, idp-cmi, idp-mcp, idp-sandbox, idp-web, idp-workspace, idp-eer, idp-mcp-bridge, idp-browser, idp-eii, idp-embedding, embedding-double]
-kindOrder: [A, B, E, F, D, I, L, J3k, G, H, M, M2, M3, M4, M5, N, M6, BR1, O, P0, P1, P2, P3, C]
+kindOrder: [A, B, E, F, D, I, L, J3k, G, H, M, M2, M3, M4, M5, N, M6, BR1, BR3, O, P0, P1, P2, P3, C]
 paths:
   - id: A
     pass: [A]
@@ -235,6 +235,27 @@ paths:
     script: deploy/compose/path_br2.sh
     files: [deploy/compose/browser_browse.mjs, deploy/compose/browser_lib.mjs, deploy/compose/browse_check.py, deploy/compose/browse_config.sh]
     notes: the card on which a member allows the address a browser tool opens (idp-workspace D105 to D109), in Chromium. Needs playwright-core of idp-workspace, as U1 and W1. The budget is an estimate (7 s against the same stand-in)
+  - id: BR3
+    pass: [BR3a, BR3b, BR3c, BR3d, BR3e, BR3f, BR3g, BR3h, BR3i, BR3j, BR3z]
+    components: [idp-browser, idp-host, idp-mcp]
+    needs: []
+    uses: [bob]
+    kind: true
+    kindBudgetSeconds: 480
+    budgetSeconds: 240
+    script: deploy/compose/path_br3.sh
+    files: [deploy/compose/browse_check.py, deploy/compose/browse_config.sh, deploy/compose/web_origin.py]
+    notes: the agent fills in a web form and submits it once bob has confirmed exactly that (docs/adr/browser-forms-design.md 7), on the https test site. @NOTE3@ Its agent stays; its conversations and sessions do not. It sends four forms, of the twenty a member has a day
+  - id: BR4
+    pass: [BR4a, BR4b]
+    components: [idp-browser, idp-host, idp-mcp, idp-workspace]
+    needs: []
+    uses: [bob]
+    kind: false
+    budgetSeconds: 120
+    script: deploy/compose/path_br4.sh
+    files: [deploy/compose/browser_form.mjs, deploy/compose/browser_lib.mjs, deploy/compose/browse_check.py, deploy/compose/browse_config.sh, deploy/compose/web_origin.py]
+    notes: the card on which a member allows the form a browser tool submits (idp-workspace D110 to D117), in Chromium. Needs playwright-core of idp-workspace, as BR2. @NOTE4@
   - id: O
     pass: [O0, O1, O1b, O2, O3, O4, O4c, O5, O6, O7, O8, O9, O10b, O10c, O10d]
     components: [idp-mcp-bridge, idp-workspace, idp-host, idp-mcp]

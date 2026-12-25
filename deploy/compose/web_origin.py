@@ -189,7 +189,7 @@ def form_page(title, attributes, fields):
 
 # a choice that sends something else than it shows, a box that is ticked and cannot be seen, a hidden value that is short and one that is long, and a button that sends something itself
 QUOTE = """
-<p>We quote for raw material and for finished goods.</p>
+<p>We quote for Raw material and for Finished goods, in Bags, Crates or Drums.</p>
 <p><label>Contact <input name="contact" required></label></p>
 <p><label>Reference <input name="reference"></label></p>
 <p><label>Pallets <input name="pallets" type="number" min="1" max="99"></label></p>

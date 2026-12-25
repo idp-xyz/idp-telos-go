@@ -32,6 +32,10 @@
 #         cited without another question; a link to another site is refused and that site reached with a second confirmation; the SSRF page reaches nothing; dave cannot use or recognise bob's session, another client than the HOST has no browser
 #         tool, a second session is refused, a used session container is not used again, a tenant that is off is refused; after a knowledge search the run follows no link and opens only what bob confirms. Uses the model double's steps: flow
 # PATH BR2 (deploy/compose/path_br2.sh, browser_browse.mjs): the card on which bob allows or refuses the address, in Chromium (idp-workspace D105 to D109), with the warning and the list of its parts when the agent wrote it after it had read internal data
+# PATH BR3 (deploy/compose/path_br3.sh, browse_check.py): the agent fills in a web form on the https test site and submits it when bob has confirmed exactly that (docs/adr/browser-forms-design.md): the site gets it once, and value for value what
+#         the event told him; nothing when he refuses, before he confirms, or when one character of the arguments is changed; the same content again says so; after a knowledge search it says where each value stands; a 307 is not followed; after a
+#         form no link is, and another website gets a new session; a password form, a form to another website, a session that was on two, and a tenant without forms are refused
+# PATH BR4 (deploy/compose/path_br4.sh, browser_form.mjs): the card on which bob allows or refuses the form, in Chromium (idp-workspace D110 to D117)
 # PATH O: a third party's MCP server, reached with the member's own OAuth authorization through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md
 #         section 4). The third party is a test container that is an authorization server and a protected MCP server together and records every
 #         request (deploy/compose/thirdparty_double.py); the browser is scripted. bob connects the service (the grant is sealed in the bridge's
@@ -1767,8 +1771,8 @@ echo "PASS: PATH M6h — the renderer is on browsernet only: a container on upst
 path_end M6; else path_skip M6; fi
 fi
 
-# ---- PATH BR1 and BR2: an agent browses a site that bob confirmed (idp-browser's layer 2; docs/adr/browser-layer2-design.md 8c.6). The steps are in deploy/compose/path_br1.sh (tests/kind/full.sh sources it too), path_br2.sh (compose only),
-# browse_check.py and browser_browse.mjs (the card); they use the model double's steps: flow, so with MODEL=live they are NOT_RUN. What the steps need to know of this stack, as deploy/compose/browse_config.sh names it: ----
+# ---- PATH BR1 to BR4: an agent browses a site that bob confirmed (idp-browser's layer 2; docs/adr/browser-layer2-design.md 8c.6), and submits a form there (docs/adr/browser-forms-design.md 7). The steps are in deploy/compose/path_br1.sh and
+# path_br3.sh (tests/kind/full.sh sources them too), path_br2.sh and path_br4.sh (the cards; compose only), browse_check.py, browser_browse.mjs and browser_form.mjs; they use the model double's steps: flow, so with MODEL=live they are NOT_RUN. What the steps need to know of this stack, as deploy/compose/browse_config.sh names it: ----
 BR_MODE=compose BR_REPLICAS=2 BR_FRESH_S=90 BR_SITE="$WEB_ORIGIN" BR_OFFSITE="$WEB_RENDER_ORIGIN"
 BR_LOG=("${C[@]}" logs --no-color --no-log-prefix)
 BR_LOG_ORIGIN=("${BR_LOG[@]}" web-origin) BR_LOG_OFFSITE=("${BR_LOG[@]}" web-render-origin) BR_LOG_CANARY=("${BR_LOG[@]}" web-canary) BR_LOG_MANAGER=("${BR_LOG[@]}" browser-sessions) BR_LOG_PROXY=("${BR_LOG[@]}" browser-proxy)
@@ -1791,6 +1795,22 @@ else
   source deploy/compose/path_br2.sh
 fi
 path_end BR2; else path_skip BR2; fi
+
+if want BR3; then path_start BR3
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH BR3 uses the model double's steps flow (MODEL=fake)"
+else
+  source deploy/compose/path_br3.sh
+fi
+path_end BR3; else path_skip BR3; fi
+
+if want BR4; then path_start BR4
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH BR4 uses the model double's steps flow (MODEL=fake)"
+else
+  source deploy/compose/path_br4.sh
+fi
+path_end BR4; else path_skip BR4; fi
 
 if want O; then path_start O
 # ---- PATH O: a third party's MCP server with the member's own OAuth authorization, through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md section 4) ----

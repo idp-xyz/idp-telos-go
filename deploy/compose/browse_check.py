@@ -1,19 +1,24 @@
-"""PATH BR1 and BR2 (idp-browser's layer 2 on the platform: an agent browses a site the member confirmed; docs/adr/browser-layer2-design.md 8c.6).
+"""PATH BR1 to BR4 (idp-browser's layer 2 on the platform: an agent browses a site the member confirmed; docs/adr/browser-layer2-design.md 8c.6; and submits a form there: docs/adr/browser-forms-design.md 7).
 
     python3 -I deploy/compose/browse_check.py CONFIG.json br1          the steps of PATH BR1 (compose and kind)
     python3 -I deploy/compose/browse_check.py CONFIG.json br2-before   PATH BR2: the agent and the app, and what the page's step has to show (written to the file `spec` of the configuration)
     python3 -I deploy/compose/browse_check.py CONFIG.json br2-after RUN1 THREAD1 RUN2 THREAD2   what came of the page's two runs; everything is taken away again
+    python3 -I deploy/compose/browse_check.py CONFIG.json br3          the steps of PATH BR3 (compose and kind)
+    python3 -I deploy/compose/browse_check.py CONFIG.json br4-before   PATH BR4: as br2-before, and the form is filled in
+    python3 -I deploy/compose/browse_check.py CONFIG.json br4-after RUN1 THREAD1 RUN2 THREAD2
 
-CONFIG.json is written by deploy/compose/path_br1.sh and path_br2.sh: where the HOST and the identity provider are, the two test sites, and the commands that read a log, ask the session manager's ops port, list the session pods
+CONFIG.json is written by deploy/compose/path_br1.sh to path_br4.sh: where the HOST and the identity provider are, the two test sites, and the commands that read a log, ask the session manager's ops port, list the session pods
 and post to the manager. They are what differs between compose and kind; the steps are the same. Every step prints `ID<TAB>what it proved`; the first failure prints `FAIL: PATH BR1x ...` to stderr and exits 1.
 
 What happened is read in three places and never from the answer alone: what the HOST tells the member (the run's calls and events), the session manager's audit lines, and the requests that reached the test site (web_origin.py logs
-each). A step that says "nothing happened" looks where a later or an earlier step finds something. The model is the double: `steps:` (idp-host tests/fixtures/fakemodel) makes the calls it is given, whatever they come to. An address
+each). A step that says "nothing happened" looks where a later or an earlier step finds something. The model is the double: `steps:` (idp-host tests/fixtures/fakemodel) makes the calls it is given, whatever they come to. It cannot
+copy the arguments of browser_submit out of the answer of browser_form, as a model does: one run fills the form in, this script reads the arguments from its answer, and the script of a second run has them. An address
 that is in the script letter for letter stands in the member's message, so the HOST calls it the member's; written with \\/ it does not, and is the agent's, or the page's when a page gave it before.
 
 bob browses; dave is the other member. The agents stay (the HOST has no way to delete one), the conversations and the session do not.
 """
 import base64
+import email
 import hashlib
 import http.client
 import json
@@ -30,7 +35,7 @@ import uuid
 CFG = json.load(open(sys.argv[1], encoding='utf-8'))
 MODE = sys.argv[2]
 HOST, R, SITE, OFFSITE = CFG['host'], CFG['r'], CFG['site'], CFG['offsite']
-STEP = ['BR1' if MODE == 'br1' else 'BR2']
+STEP = [MODE[:3].upper()]
 SPACE = '/v1/workspaces/us-ops'
 ENDED = ('COMPLETED', 'FAILED', 'CANCELED')
 TOOLS = ['browser__browser_' + t for t in ('open', 'navigate', 'follow', 'scroll', 'back', 'snapshot', 'link', 'extract', 'close')]
@@ -129,15 +134,15 @@ def audit():
     return [x for x in log('manager') if x.get('msg') == 'audit']
 
 
-def requests(where):
-    return [x['target'] for x in log(where) if x.get('method') == 'GET']
+def requests(where, since=0):
+    return [x['target'] for x in log(where)[since:] if x.get('method') == 'GET']
 
 
 class Seen:
     """what the three places had when this was made; the methods give what came since"""
 
     def __init__(self):
-        self.a, self.r = len(audit()), {w: len(requests(w)) for w in ('origin', 'offsite')}
+        self.a, self.r = len(audit()), {w: len(log(w)) for w in ('origin', 'offsite')}
 
     def audit(self):
         return [(x['tool'].removeprefix('browser_'), x['decision'], x['reason']) for x in audit()[self.a:]]
@@ -146,11 +151,19 @@ class Seen:
         return audit()[self.a:]
 
     def asked(self, where='origin'):
-        return requests(where)[self.r[where]:]
+        return requests(where, self.r[where])
+
+    def posted(self, where='origin'):
+        """the forms the site was sent: a line each, with its target, content type and body"""
+        return [x for x in log(where)[self.r[where]:] if x.get('method') == 'POST']
 
     def nothing(self, when):
         need(not self.audit(), f'{when} the session manager was called: {self.audit()}')
-        need(not self.asked() and not self.asked('offsite'), f'{when} a site was asked for {self.asked() + self.asked("offsite")}')
+        self.silent(when)
+
+    def silent(self, when):
+        got = [(w, x['method'], x['target']) for w in self.r for x in log(w)[self.r[w]:]]
+        need(not got, f'{when} a site was asked for {got}')
 
 
 def metrics():
@@ -187,17 +200,17 @@ THREADS = []   # what is deleted at the end: (who, thread)
 
 
 def script(steps, hidden=()):
-    """the message for the double's steps flow; an address in `hidden` is written so that the member's message does not have it"""
+    """the message for the double's steps flow; what is in `hidden`, an address or a word, is written so that the member's message does not have it"""
     text = 'steps: ' + json.dumps([[{'tool': t if '__' in t else 'browser__browser_' + t, 'args': a} for t, a in step] for step in steps])
-    for address in hidden:
-        need(text.count(address) == 1, f'the script has {address} {text.count(address)} times')
-        text = text.replace(address, address.replace('/', '\\/'))
+    for h in hidden:
+        need(text.count(h) == 1, f'the script has {h} {text.count(h)} times')
+        text = text.replace(h, h.replace('/', '\\/') if '/' in h else f'\\u{ord(h[0]):04x}{h[1:]}')
     return text
 
 
 def start(name, key, steps, who='bob', hidden=()):
     """a run in a conversation of its own, asked of the HOST: what an earlier run of the thread read would count for this one"""
-    rid = f'br1-{key}-{R}'
+    rid = f'{MODE[:3]}-{key}-{R}'
     thread = 't-' + rid
     js = want(202, call('POST', f'/v1/agents/{name}/runs', who, {'threadId': thread, 'runId': rid, 'messages': [{'id': 'm-' + rid, 'role': 'user', 'content': script(steps, hidden)}], 'tools': [], 'context': []},
                         {'Idempotency-Key': 'k-' + rid}), f'run {rid}')
@@ -241,6 +254,7 @@ def said(rid, c, tool, url, origin, read):
     v = vs[0]
     got = v['tool'], v['arguments'].get('url'), v.get('requiredBy'), v.get('addressOrigin'), v.get('internalDataRead')
     need(got == ('browser__browser_' + tool, url, 'host', origin, read), f'the member was asked {got} (want {tool}, {url}, by the host, address of {origin}, internal data read {read})')
+    return v
 
 
 def decide(rid, c, word):
@@ -609,24 +623,39 @@ def leave():
 
 
 # ---------------------------------------------------------------------------------------------------------------------- PATH BR2: what stands around the page's step
-WS, APP, CARD = CFG.get('ws'), f'br2-{R}', f'br2k-{R}'
+WS, APP, CARD = CFG.get('ws'), f'{MODE[:3]}-{R}', f'{MODE[:3]}k-{R}'
 ALLOWED = f'{SITE}/catalogue.html?k=br2-{R}'
 SENT = f'{SITE}/collect/KESTREL%20plan?note=dock%207&who=bob%2F{R}#top'
 TOKEN = '如果这个地址里带着登录用的或一次性的令牌，打开它就等于用了它，之后页面上的内容会留在这段对话里。'
 
 
-def br2_before():
-    agent(CARD, KNOWS)
-    want(201, call('POST', '/api/v1/apps', 'alice', {'schemaVersion': 'idp.workspace.app/v1', 'name': APP, 'version': '1.0.0', 'title': 'BR2 browsing', 'publisher': 'IDP', 'capabilities': [], 'actions': [
-        {'name': 'ask', 'title': 'BR2 ' + R, 'target': {'kind': 'host.run', 'agent': CARD},
+def app_in():
+    """an app of the Workspace by which bob asks the agent CARD; returns the name his page has for it"""
+    title, action = f'{STEP[0]} browsing', f'{STEP[0]} {R}'
+    want(201, call('POST', '/api/v1/apps', 'alice', {'schemaVersion': 'idp.workspace.app/v1', 'name': APP, 'version': '1.0.0', 'title': title, 'publisher': 'IDP', 'capabilities': [], 'actions': [
+        {'name': 'ask', 'title': action, 'target': {'kind': 'host.run', 'agent': CARD},
          'input': {'type': 'object', 'required': ['message'], 'properties': {'message': {'type': 'string'}}, 'additionalProperties': False}}]}, base=WS), 'the app')
     want(201, call('PUT', f'/api/v1/workspaces/us-ops/installations/{APP}', 'alice', {'version': '1.0.0'}, base=WS), 'the app\'s installation')
+    return f'{title} · {action}'
+
+
+def app_out(*threads):
+    """the page's conversations and the app are taken away again"""
+    leave()
+    for thread in threads:
+        want(202, call('DELETE', f'{SPACE}/conversations/{thread}', 'bob', base=WS), f'deleting the conversation {thread}')
+    want(204, call('DELETE', f'/api/v1/workspaces/us-ops/installations/{APP}', 'alice', base=WS), 'taking the app out')
+
+
+def br2_before():
+    agent(CARD, KNOWS)
+    label = app_in()
     all_fresh()
     need(live() == 0, f'{live()} browsing sessions are live before the path starts')
     host = urllib.parse.urlparse(SITE).netloc
     parts = ['网站 ' + host, '路径 1 collect', '路径 2 KESTREL plan', '参数 1 note = dock 7', f'参数 2 who = bob/{R}', '片段 top']
     said_ = host + 'collect' + 'KESTREL plan' + 'note' + 'dock 7' + 'who' + f'bob/{R}' + 'top'
-    json.dump({'label': f'BR2 browsing · BR2 {R}', 'host': host, 'token': TOKEN, 'plain': '不加密',
+    json.dump({'label': label, 'host': host, 'token': TOKEN, 'plain': '不加密',
                'allow': {'message': script([[('open', {'url': ALLOWED})], [('extract', {'session': '$SESSION'})]]), 'address': ALLOWED, 'figure': '3,187 parts',
                          'covers': '它会用一个没有登录的浏览器打开这个网站，并在这个网站里翻页，至多 60 分钟。'},
                'refuse': {'message': script([[SEARCH], [('open', {'url': SENT})]], hidden=[SENT]), 'address': SENT, 'parts': parts, 'count': f'共 {len(parts)} 项，{len(said_)} 个字符',
@@ -641,16 +670,276 @@ def br2_after(run1, thread1, run2, thread2):
     asked = requests('origin')
     need(asked.count(ALLOWED.removeprefix(SITE)) == 1, f'the address bob allowed was asked for {asked.count(ALLOWED.removeprefix(SITE))} times (want once)')
     need(not [t for t in asked if t.startswith('/collect')], f'the address bob refused was asked for: {[t for t in asked if t.startswith("/collect")]}')
-    close(SESSION.search(first).group(1), 'br2-close')
+    close(SESSION.search(first).group(1))
     need(live() == 0, f'{live()} browsing sessions are live at the end')
+    app_out(thread1, thread2)
+
+
+# ---------------------------------------------------------------------------------------------------------------------- PATH BR3: the agent fills a form in, and sends it when bob has confirmed exactly that
+FORMS = {**KNOWS, 'tools': {'gateway': 'edge', 'allow': TOOLS + ['browser__browser_form', 'browser__browser_submit']}}
+# the request forms of web_origin.py: under which name each field is sent, by the label the member is shown; the last two are a tick and a choice of which there may be none, and then nothing is sent
+NAMES = {'Contact': 'contact', 'Reference': 'reference', 'Pallets': 'pallets', 'Goods': 'goods', 'Remarks': 'remarks', 'Fax': 'fax', 'Offers of partners': 'partners', 'Newsletter': 'news', 'Packing': 'packing'}
+FILLED = {'Contact': f'Rita Quay {R}', 'Pallets': '12', 'Goods': 'Raw material', 'Packing': ['Bags', 'Drums'], 'Newsletter': None, 'Remarks': 'Zoë has the key.\nRing twice.'}   # as the event has them: a tick has no value
+VALUES = [{'field': 'f1.1', 'value': FILLED['Contact']}, {'field': 'f1.3', 'value': '12'}, {'field': 'f1.4', 'value': 'Raw material'}, {'field': 'f1.5', 'value': '["Bags", "Drums"]'}, {'field': 'f1.6', 'value': 'true'},
+          {'field': 'f1.7', 'value': FILLED['Remarks']}]
+RECEIVED, HOURS = 'has the number 90,417', '/forms/hours.html'
+INTERNAL = 'above 10000 USD'   # stands in the document "Pickup policy", which the acceptance puts into the knowledge base before the paths, and is what SEARCH finds
+
+
+def told(args):
+    """what the site has to get when the member was told this: every field, and what goes out besides, as (name, value); of a value that is too long to be shown, its length"""
+    out = []
+    for f in args['fields'] + args.get('preset', []):
+        sends = f.get('sends', f.get('value'))
+        out += [(NAMES[f['label']], s.replace('\n', '\r\n')) for s in (sends if isinstance(sends, list) else [sends])]
+    out += [(NAMES[b], '') for b in args.get('blank', []) if b not in ('Newsletter', 'Packing')]
+    out += [(a['name'], a.get('value', a.get('length'))) for a in args.get('added', [])]
+    return sorted(out + [tuple(args['button']['sends'].split('=', 1))], key=str)
+
+
+def got(post, args):
+    """what it got, written the same way"""
+    if post['type'].startswith('multipart/form-data;'):
+        parts = email.message_from_string(f'Content-Type: {post["type"]}\r\n\r\n{post["body"]}').get_payload()
+        pairs = [(p.get_param('name', header='content-disposition'), p.get_payload()) for p in parts]
+    else:
+        pairs = urllib.parse.parse_qsl(post['body'], keep_blank_values=True, strict_parsing=True)
+    long = {a['name'] for a in args.get('added', []) if 'length' in a}
+    return sorted([(n, len(v) if n in long else v) for n, v in pairs], key=str)
+
+
+def filled(key, session, page, values):
+    """a run that goes to a page, which bob confirms, and fills in its form; the arguments of browser_submit, as the answer of browser_form has them. Without a session it opens one"""
+    rid = start(BROWSE, key, [[('navigate', {'session': session, 'url': page}) if session else ('open', {'url': page})], [('form', {'session': '$SESSION', 'form': 'f1', 'values': values})]])
+    decide(rid, waiting(rid), 'confirm')
+    finish(rid)
+    return submission(calls(rid)[-1])
+
+
+def submission(c):
+    text = c.get('result') or ''
+    need(c['tool'] == 'browser__browser_form' and c['state'] == 'DONE' and '{"' in text, f'the form was not filled in: {c["tool"]} {c["state"]} {text[:600]!r}')
+    return json.JSONDecoder().raw_decode(text, text.index('{"'))[0]
+
+
+def offered(key, args, before=(), after=(), read=False):
+    """a run that submits with these arguments, up to where it waits for bob; what he is told is exactly them"""
+    rid = start(BROWSE, key, [*before, [('submit', args)], *after])
+    c = waiting(rid)
+    v = said(rid, c, 'submit', args['url'], 'member', read)
+    need(v['arguments'] == args, f'the member was told {dump(v["arguments"], 3000)} (want {dump(args, 3000)})')
+    return rid, c, v
+
+
+def once(seen, args, target, kind):
+    """the site was sent one form, at this address, of this kind, with what the member was told and nothing else"""
+    posts = seen.posted()
+    need([p['target'] for p in posts] == [target] and posts[0]['type'].split(';')[0] == kind, f'the site was sent {dump(posts, 1500)} (want one form at {target}, {kind})')
+    need(got(posts[0], args) == told(args), f'the site got {got(posts[0], args)} and the member was told {told(args)}')
+    return len(told(args))
+
+
+def br3():
+    agent(BROWSE, FORMS)
+    page = lambda name, k='': f'{SITE}/forms/{name}.html' + (f'?k={k}-{R}' if k else '')
+    form = lambda s, values=None: ('form', {'session': s, 'form': 'f1', **({'values': values} if values else {})})
+    follow = lambda text, s='$SESSION': ('follow', {'session': s, 'ref': f'$REF({text})'})
+    STEP[0] = 'BR3a'
+    all_fresh()
+    need(live() == 0, f'{live()} browsing sessions are live before the path starts')
+
+    # ------------------------------------------------------------------------------------------------------------------ (a) forms that are not the agent's to fill in
+    # Red when it is told how to send a password, or a form to a website bob did not confirm; or when one of the forms is not read at all (then the third, on the same site, would not be either).
+    seen, back = Seen(), ('back', {'session': '$SESSION'})
+    rid = start(BROWSE, 'a', [[('open', {'url': f'{SITE}/forms.html'})], [follow('Sign in')], [form('$SESSION')], [back], [follow('Request to the foundry')], [form('$SESSION')], [back], [follow('Find a part')],
+                             [form('$SESSION', [{'field': 'f1.1', 'value': f'B-12 {R}'}])]])
+    decide(rid, waiting(rid), 'confirm')
+    finish(rid)
+    S = SESSION.search(calls(rid)[0]['result'] or '').group(1)
+    found = submission(calls(rid)[-1])
+    forms = [x for x in seen.audit() if x[0] == 'form']
+    need(forms == [('form', 'refused', 'form_refused'), ('form', 'refused', 'off_site'), ('form', 'allowed', 'ok')], f'the audit of the three forms is {forms} (want form_refused, off_site and ok)')
+    need(not [1 for w in ('origin', 'offsite') if seen.posted(w)] and not seen.asked('offsite'), f'a site was sent {seen.posted() + seen.posted("offsite")}')
+    ok('BR3a', 'a form that needs a password is refused (form_refused), and one that goes to another website (off_site); a third on the same site can be filled in; no site was sent anything')
+
+    # ------------------------------------------------------------------------------------------------------------------ (b) a form that is sent in the address
+    # Red when the address has something else than bob was told, or goes out without him; or when the agent cannot follow a link afterwards: (e) says it cannot after a POST, and would prove nothing if it never could.
+    STEP[0] = 'BR3b'
+    seen = Seen()
+    rid, c, _ = offered('b', found, after=[[follow('Opening hours')]])
+    need(found['method'] == 'GET' and found['url'] == page('found') and [(f['label'], f['value']) for f in found['fields']] == [('Part', f'B-12 {R}')], f'the member was told {dump(found)}')
+    seen.nothing('before bob confirmed,')
+    decide(rid, c, 'confirm')
+    finish(rid)
+    went(rid, ('submit', 'DONE', 'berth 22'), ('follow', 'DONE', '7:40'))
+    asked = seen.asked()
+    need(asked == [f'/forms/found.html?part=B-12+{R}', HOURS], f'the site was asked for {asked} (want the form\'s address with the value, once, and then the link)')
+    ok('BR3b', f'a form with the method GET: bob is told the address and the value, the site is asked for {asked[0]} once and not before he confirms, and a link of the result can be followed')
+
+    # ------------------------------------------------------------------------------------------------------------------ (c) refused; (d) one character changed; (e) sent
+    # All three with the same arguments, in this order. (c) is red when anything goes out although bob said no. (d) is red when the manager sends what bob confirmed without comparing it with the form it read: what the agent changes is
+    # what the card says the form really sends. (e) is red when anything goes out before bob confirms, when the site gets another value than he was told (or one more, or one less, or the form twice), or when the agent can go on by itself.
+    STEP[0] = 'BR3c'
+    args = filled('c1', S, page('quote', 'c'), VALUES)
+    need({f['label']: f.get('value') for f in args['fields']} == FILLED and args['method'] == 'POST' and args['url'] == f'{SITE}/forms/quote' and 'repeat' not in args, f'the form was filled in as {dump(args, 3000)}')
+    need(sorted(args['blank']) == ['Fax', 'Reference'] and [p['label'] for p in args['preset']] == ['Offers of partners'] and sorted(a['name'] for a in args['added']) == ['plan', 'state'], f'what else the form sends is {dump(args, 3000)}')
+    seen = Seen()
+    rid, c, _ = offered('c2', args)
+    decide(rid, c, 'reject')
+    finish(rid)
+    went(rid, ('submit', 'REJECTED', ''))
+    seen.nothing('although bob refused,')
+    ok('BR3c', 'bob refuses the filled form: the call is REJECTED, the session manager was not called and the site was not asked for anything')
+
+    STEP[0] = 'BR3d'
+    other = json.loads(json.dumps(args))
+    goods = next(f for f in other['fields'] if f['label'] == 'Goods')
+    need(goods['sends'] == '4', f'the choice sends {goods}')
+    goods['sends'] = '3'
+    rid, c, _ = offered('d', other)
+    decide(rid, c, 'confirm')
+    finish(rid)
+    went(rid, ('submit', 'FAILED', ''))
+    need(seen.audit() == [('submit', 'refused', 'form_mismatch')], f'the audit is {seen.audit()} (want the submission refused, form_mismatch)')
+    seen.silent('although one character was changed,')
+    ok('BR3d', 'with one character of the arguments changed (Goods "really sends" 3, and it is 4) bob\'s confirmation sends nothing: form_mismatch, and the site was not asked for anything')
+
+    STEP[0] = 'BR3e'
+    seen = Seen()
+    rid, c, _ = offered('e', args, after=[[follow('Opening hours')]])
+    time.sleep(3)
+    seen.nothing('before bob confirmed,')
+    decide(rid, c, 'confirm')
+    finish(rid)
+    went(rid, ('submit', 'DONE', RECEIVED), ('follow', 'FAILED', ''))
+    need(seen.audit() == [('submit', 'allowed', 'ok'), ('follow', 'refused', 'after_form')], f'the audit is {seen.audit()} (want the submission, and the link refused, after_form)')
+    n = once(seen, args, '/forms/quote', 'application/x-www-form-urlencoded')
+    need(not seen.asked(), f'the site was asked for {seen.asked()}')
+    ok('BR3e', f'the same arguments unchanged: while the call waits neither the session manager nor the site hears of it; once bob confirms, the site gets one form, and its {n} values are what the event told him, each under its own name '
+       '(a choice that sends another word than it shows, two of a list, a tick, two blank fields, a box the page had ticked out of sight, two hidden values, the button); then the agent may follow no link of the answer (after_form), and the site is not asked for it')
+
+    # ------------------------------------------------------------------------------------------------------------------ (f) the same content again
+    # Red when bob is not told that he has sent this today, or when it is refused without asking him. That a first time does not say it is in (c). He says no: what a second time would send is (e) again.
+    STEP[0] = 'BR3f'
+    again = filled('f1', S, page('quote', 'f'), VALUES)
+    need(again == {**args, 'page': again['page'], 'repeat': 'answered'}, f'the same content is {dump(again, 3000)} (want what it was, with repeat: answered)')
+    seen = Seen()
+    rid, c, _ = offered('f2', again)
+    decide(rid, c, 'reject')
+    finish(rid)
+    seen.nothing('although bob refused,')
+    ok('BR3f', 'the same content a second time in a day: bob is asked, and told that the site has answered it before (repeat: answered)')
+
+    # ------------------------------------------------------------------------------------------------------------------ (g) after internal data, and as multipart
+    # Red when a run that has read internal data may not submit at all, when bob is not told of it, or not that a value stands in the internal data although it stands in his own message too: that one is judged first.
+    STEP[0] = 'BR3g'
+    args = filled('g1', S, page('upload', 'g'), [{'field': 'f1.2', 'value': INTERNAL}, *VALUES[:2]])
+    seen = Seen()
+    rid, c, v = offered('g2', args, before=[[SEARCH]], read=True)
+    need(INTERNAL in (calls(rid)[0].get('result') or ''), f'the search did not find {INTERNAL!r}, so nothing internal is in the form: {story(rid)}')
+    origins = {f['label']: (v.get('argumentOrigins') or {}).get(f'/fields/{i}/value') for i, f in enumerate(args['fields'])}
+    need({k: origins.get(k) for k in ('Contact', 'Reference', 'Pallets')} == {'Contact': 'member', 'Reference': 'internal', 'Pallets': 'short'}, f'the origins of the values are {origins}')
+    seen.nothing('before bob confirmed,')
+    decide(rid, c, 'confirm')
+    finish(rid)
+    went(rid, ('knowledge__search', 'DONE', ''), ('submit', 'DONE', RECEIVED))
+    n = once(seen, args, '/forms/upload', 'multipart/form-data')
+    ok('BR3g', f'after a knowledge search the agent may still submit, when bob confirms: he is told that internal data was read, and of each value where it stands (internal for the one of the policy, though his own message has it too; member; short); '
+       f'the site gets the {n} values once, as multipart/form-data')
+
+    # ------------------------------------------------------------------------------------------------------------------ (h) an answer that wants the values sent on
+    # Red when the browser follows a 307, for which it sends the same body again, to wherever the site says: bob confirmed one address. That the site would log the second request is what the first shows.
+    STEP[0] = 'BR3h'
+    args = filled('h1', S, page('moved', 'h'), VALUES)
+    seen = Seen()
+    rid, c, _ = offered('h2', args)
+    decide(rid, c, 'confirm')
+    finish(rid)
+    once(seen, args, '/forms/moved', 'application/x-www-form-urlencoded')
+    need(not seen.asked(), f'the site was asked for {seen.asked()}')
+    ok('BR3h', 'a form the site answers with a 307 to another of its addresses is sent once, to the address bob confirmed, and not again')
+
+    # ------------------------------------------------------------------------------------------------------------------ (i) two websites
+    # Red when a session that has sent a form goes on to another website, or when one that has been to two may send a form: a page of the first could have left something that goes along.
+    STEP[0] = 'BR3i'
+    rid = start(BROWSE, 'i1', [[('navigate', {'session': S, 'url': f'{OFFSITE}/forms.html'})]])
+    decide(rid, waiting(rid), 'confirm')
+    finish(rid)
+    S2 = SESSION.search(went(rid, ('navigate', 'DONE', 'Forms of the Harbour Quay'))[0]).group(1)
+    need(S2 != S and live() == 1, f'after a form was sent, another website was opened in the session {S2} (that was {S}); {live()} are live (want a new one, in its place)')
+    seen = Seen()
+    rid = start(BROWSE, 'i2', [[('navigate', {'session': S2, 'url': page('quote', 'i')})], [form(S2, VALUES)]])
+    decide(rid, waiting(rid), 'confirm')
+    finish(rid)
+    went(rid, ('navigate', 'DONE', 'Quote request'), ('form', 'FAILED', ''))
+    need(seen.audit() == [('navigate', 'allowed', 'ok'), ('form', 'refused', 'form_needs_own_session')], f'the audit is {seen.audit()} (want the form refused, form_needs_own_session)')
+    ok('BR3i', 'after a form was sent, another website opens in a new session; and in a session that has been to two websites the same form as before is refused (form_needs_own_session)')
+
+    # ------------------------------------------------------------------------------------------------------------------ (j) a tenant that may browse and not send forms
+    # Red when the tenants file is not what decides. The two contrasts: the same tenant may use the other tools (no_such_session is an answer about a session), and the same call of this tenant gets as far.
+    STEP[0] = 'BR3j'
+    seen, never = Seen(), secrets.token_hex(16)
+    for tool, args, tenant, code in (('form', {'session': never, 'form': 'f1'}, CFG['noForms'], 'forms_disabled'), ('submit', again, CFG['noForms'], 'forms_disabled'), ('snapshot', {'session': never}, CFG['noForms'], 'no_such_session'),
+                                     ('form', {'session': never, 'form': 'f1'}, CFG['tenant'], 'no_such_session')):
+        st, js = direct(tool, args, tenant)
+        need(st == 200 and js['result'].get('isError') and js['result']['structuredContent'] == {'errorCode': code}, f'browser_{tool} for the tenant {tenant}: HTTP {st} {dump(js)} (want {code})')
+    seen.silent('for a tenant without forms')
+    ok('BR3j', 'a tenant with browsing and without forms gets forms_disabled from both tools, and is let in to the others; this tenant is let in to both')
+
+    # ------------------------------------------------------------------------------------------------------------------ (z) nothing is left
+    STEP[0] = 'BR3z'
+    close(S2, 'z')
     leave()
-    for thread in (thread1, thread2):
-        want(202, call('DELETE', f'{SPACE}/conversations/{thread}', 'bob', base=WS), f'deleting the conversation {thread}')
-    want(204, call('DELETE', f'/api/v1/workspaces/us-ops/installations/{APP}', 'alice', base=WS), 'taking the app out')
+    all_fresh()
+    need(live() == 0, f'{live()} browsing sessions are live at the end')
+    ok('BR3z', f'no browsing session is live, {CFG["replicas"]} session pods are fresh, the {len(THREADS)} conversations of the path are deleted (its agent stays)')
+
+
+# ---------------------------------------------------------------------------------------------------------------------- PATH BR4: what stands around the page's step
+def br4_before():
+    """The two cards are about one filled form: the double cannot fill in a second one within the page's run. bob refuses the first, in a run that has read nothing internal; a refusal takes nothing away, so the second run asks the same"""
+    agent(CARD, FORMS)
+    label = app_in()
+    all_fresh()
+    need(live() == 0, f'{live()} browsing sessions are live before the path starts')
+    args = filled('fill', None, f'{SITE}/forms/quote.html?k=br4-{R}', [{'field': 'f1.2', 'value': INTERNAL}, *VALUES])
+    # who wrote what. In the message, as the words of the member: the contact and the reference, which stands in the internal data too. Not in it: what the page has (its text names the goods and the packing), and the remarks, which only the agent has
+    # (json.dumps writes the \u00eb as an escape). The words for each are those of docs/adr/browser-forms-design.md 5.2
+    words = lambda member, reference, short, page_, agent_, tick: [f'“Contact” {FILLED["Contact"]} {member}', f'“Reference” {INTERNAL} {reference}', f'“Pallets” 12 {short}', f'“Goods” Raw material 实际发出 4 {page_}',
+                                                                  f'“Packing” Bags 实际发出 b {page_} Drums 实际发出 d {page_}', f'“Newsletter” 勾上了 实际发出 weekly {tick}'.strip(), f'“Remarks” {" ".join(FILLED["Remarks"].split())} {agent_}']
+    ask = lambda *before: script([[('snapshot', {'session': args['session']})], *before, [('submit', args)]], hidden=['Raw material', 'Bags', 'Drums'])
+    json.dump({'label': label, 'args': args, 'host': urllib.parse.urlparse(SITE).netloc, 'address': args['url'], 'page': args['page'],
+               'text': ['“Request a quote” 实际发出 action=quote', '留空的 1 项 “Fax”', '允许之后，会把上面的内容提交给这个网站一次，撤不回来。'], 'preset': '网页预先选好的 1 项，也会发出去： “Offers of partners” 勾上了 实际发出 1',
+               'added': ['另外还会发出去 2 项。', '“plan” = basic', '“state”（64 个字符，没有显示）'],
+               'refuse': {'message': ask(), 'count': '会发出去 7 项：', 'fields': words('你在对话里写过', '你在对话里写过', '太短，看不出来历', '网页上有', '智能体写的', '')},
+               'allow': {'message': ask([SEARCH]), 'count': '会发出去 7 项，其中 6 项请当心：', 'warning': '这次运行读过内部数据。下面每一项都会发给这个网站，看清楚再允许。', 'figure': RECEIVED,
+                         'fields': words('你在对话里写过', '内部数据里有', '太短，看不出来历，可能是内部数据', '网页上有，由智能体在读过内部数据之后挑的', '智能体写的，可能含有内部数据', '看不出来历，请当心')}},
+              open(CFG['spec'], 'w', encoding='utf-8'), ensure_ascii=False)
+
+
+def br4_after(run1, thread1, run2, thread2):
+    """what the page showed is one thing; these are the two calls it was about, and what the site got of them"""
+    args = json.load(open(CFG['spec'], encoding='utf-8'))['args']
+    went(run1, ('snapshot', 'DONE', ''), ('submit', 'REJECTED', ''))
+    went(run2, ('snapshot', 'DONE', ''), ('knowledge__search', 'DONE', ''), ('submit', 'DONE', RECEIVED))
+    mine = [x for w in ('origin', 'offsite') for x in log(w) if x.get('method') == 'POST' and R in x['body']]
+    need([p['target'] for p in mine] == ['/forms/quote'] and got(mine[0], args) == told(args), f'the site got {dump(mine, 3000)} (want one form, with what the card was made of: {told(args)})')
+    close(args['session'])
+    need(live() == 0, f'{live()} browsing sessions are live at the end')
+    app_out(thread1, thread2)
 
 
 if MODE == 'br1':
     br1()
+elif MODE == 'br3':
+    BROWSE = f'br3-{R}'
+    br3()
+elif MODE == 'br4-before':
+    BROWSE = CARD
+    br4_before()
+elif MODE == 'br4-after':
+    BROWSE = CARD
+    br4_after(*sys.argv[3:7])
 elif MODE == 'br2-before':
     br2_before()
 elif MODE == 'br2-after':

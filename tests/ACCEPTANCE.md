@@ -127,6 +127,10 @@ the path fails on one. The path's PASS line is printed by `path_u1.sh` (the mani
 PATH BR2 (deploy/compose/browser_browse.mjs) is another such path: the card on which a member allows the address an agent would open. It leaves a screenshot of both cards in `U1_ARTIFACTS` when it passes, too. PATH BR1 needs no
 browser on the machine: its Chromium is idp-browser's, in the session containers (compose, profile `browsing`) or pods (kind). A failure of BR1 names the step (`FAIL: PATH BR1x`); its evidence is in the logs of `browser-sessions`
 (one `"msg":"audit"` line for each call), `browser-proxy` (one `"msg":"egress"` line for each request of a session) and `web-origin` (one line for each request that arrived).
+PATH BR3 and BR4 are the same two for a web form that the agent fills in and the member confirms (docs/adr/browser-forms-design.md): BR3 (compose and kind) compares what the site got with what the event told the member, BR4
+(deploy/compose/browser_form.mjs, compose only) is the card. A form goes out over https only, so `web-origin` and `web-render-origin` serve https too, with a certificate of the test CA that the session containers are told of
+(`IDP_BROWSER_TEST_TRUST_SPKI`, `SSL_CERT_FILE`; the second takes the place of all public roots, so in a stack of the acceptance the browser opens no public https site). `web-origin` logs a line with the body for each form it was sent.
+A member may send twenty forms a day (UTC), which the session manager counts until it is started again: BR3 sends four and BR4 one, so on a stack that stays up the paths can be run four times.
 The setup of every run checks that the HOST's lists for the browser tools and the gateway's `hostOnlyTools` fit together (`tools/k8s_check.py --browser-wiring`) and is BLOCKED (exit 2) when they do not.
 
 ## CMI memory (KB5)

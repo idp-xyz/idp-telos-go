@@ -1,4 +1,4 @@
-// What the browser paths of the platform acceptance share (PATH U1: browser_kb.mjs; PATH U2: browser_surface.mjs): the browser, the sign-in through Keycloak, a member's context with its trace and screenshot on
+// What the browser paths of the platform acceptance share (PATH U1: browser_kb.mjs; PATH U2: browser_surface.mjs; PATH BR2 and BR4: browser_browse.mjs, browser_form.mjs): the browser, the sign-in through Keycloak, a member's context with its trace and screenshot on
 // failure, and the Content-Security-Policy complaints. A `securitypolicyviolation` is handed to Node as it happens (a binding of the context), so that a reload or a navigation loses none.
 // Environment: WS_URL, U1_ARTIFACTS, PLAYWRIGHT_CORE, CHROMIUM, PLAYWRIGHT_BROWSERS_PATH.
 import { createRequire } from 'node:module';
@@ -78,4 +78,35 @@ export async function member(browser, who, user, password, body, options = {}) {
   } finally {
     await ctx.close();
   }
+}
+
+// ---- the card on which a member allows a waiting call or refuses it (PATH BR2 and BR4)
+
+/** what a card shows under a name; null when it is not there */
+export const shown = async (card, id) => { const at = card.getByTestId(id), n = await at.count(); return n === 1 ? spaced(await at.innerText()) : n === 0 ? null : fail(`${id} is there ${n} times`); };
+export const spaced = (text) => text.replace(/\s+/g, ' ').trim();
+
+/** a new conversation with an agent, up to the card that asks the member; prints `run <id> <thread>` */
+export async function ask(page, agent, message) {
+  await page.goto(WS + '/');
+  await nav(page, '对话').click();
+  const picker = page.getByRole('combobox', { name: '智能体' });
+  await picker.waitFor({ timeout: 20000 });
+  await picker.selectOption({ label: agent });
+  await page.getByRole('textbox', { name: '消息' }).fill(message);
+  const [asked] = await Promise.all([page.waitForResponse((r) => r.url().endsWith('/actions/invoke') && r.request().method() === 'POST', { timeout: 30000 }), page.getByRole('button', { name: '发送', exact: true }).click()]);
+  if (!asked.ok()) fail(`the action was refused: HTTP ${asked.status()}`);
+  const { id, threadId } = (await asked.json()).result;
+  console.log(`run ${id} ${threadId}`);
+  const card = page.getByRole('group', { name: '需要你的确认' });
+  await card.waitFor({ timeout: 60000 });
+  return card;
+}
+
+/** 拒绝, until the run is over */
+export async function refuse(page, card) {
+  const [told] = await Promise.all([page.waitForResponse((r) => r.request().method() === 'POST' && /\/decide$/.test(new URL(r.url()).pathname), { timeout: 30000 }), card.getByRole('button', { name: '拒绝' }).click()]);
+  if (!told.ok() || told.request().postDataJSON().decision !== 'reject') fail(`拒绝 sent ${told.request().postData()}: HTTP ${told.status()}`);
+  await page.getByRole('button', { name: '发送', exact: true }).waitFor({ timeout: 60000 });
+  if (await card.count()) fail('the card is still there after the member refused the call');
 }

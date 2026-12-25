@@ -1,4 +1,4 @@
-# What deploy/compose/browse_check.py is told about the platform it runs on, sourced by path_br1.sh and path_br2.sh. The steps are the same on compose and on kind; what differs is here, and the caller (deploy/compose/e2e.sh,
+# What deploy/compose/browse_check.py is told about the platform it runs on, sourced by path_br1.sh to path_br4.sh. The steps are the same on compose and on kind; what differs is here, and the caller (deploy/compose/e2e.sh,
 # tests/kind/full.sh) supplies it: BR_MODE (compose or kubernetes), BR_REPLICAS and BR_FRESH_S (the session pods, and how long it takes until all are fresh again), HOST, ISSUER, L, TENANT, the two test sites BR_SITE and
 # BR_OFFSITE (host names, two different websites), M6_SSRF_TARGETS, the command lines that print a log BR_LOG_ORIGIN, BR_LOG_OFFSITE, BR_LOG_CANARY, BR_LOG_MANAGER, BR_LOG_PROXY, and BR_PODS (compose: the logs of the session containers
 # with their names; Kubernetes: the session pods as JSON); BR_PY, a Python that takes a program and its arguments, where BR_MCP and BR_OPS (the session manager's two ports) and BR_CANARY answer; BR_AUDIENCE, the endpoint as the

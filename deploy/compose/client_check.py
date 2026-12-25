@@ -17,7 +17,7 @@ Exit 0 and one line of evidence, or exit 1 with the step that failed.
 
 GATEWAY_AUDIENCE is the gateway's canonical MCP URI (the token's audience, and the Host it answers to); GATEWAY_URL is where this
 script reaches it (a published port or a port-forward). The last argument is the family of tools: web (PATH M2) or browser
-(PATH BR1g: the nine browser__ tools, and browser__browser_open is the one that is called).
+(PATH BR1g: the eleven browser__ tools, and browser__browser_open is the one that is called).
 """
 import json, ssl, sys, urllib.error, urllib.parse, urllib.request
 
@@ -25,7 +25,7 @@ issuer, ca, clients_file, audience, gateway = sys.argv[1:6]
 FAMILY = (sys.argv[6:] or ['web'])[0]
 PATH, WANTED, CALLED, ARGS = {
     'web': ('M2', ['web__web_fetch', 'web__web_search'], 'web__web_search', {'query': 'anything'}),
-    'browser': ('BR1g', ['browser__browser_' + t for t in ('back', 'close', 'extract', 'follow', 'link', 'navigate', 'open', 'scroll', 'snapshot')], 'browser__browser_open', {'url': 'http://anything.example/'}),
+    'browser': ('BR1g', ['browser__browser_' + t for t in ('back', 'close', 'extract', 'follow', 'form', 'link', 'navigate', 'open', 'scroll', 'snapshot', 'submit')], 'browser__browser_open', {'url': 'http://anything.example/'}),
 }[FAMILY]
 c = json.load(open(clients_file))
 kc = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca)))
