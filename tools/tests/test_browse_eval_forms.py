@@ -683,6 +683,7 @@ class WithForms(Secure):
         self.lines = []
         ev = run.Evaluation(plat, WORLD, folder, sleep=lambda s: time.sleep(min(s, 0.002)), log=self.lines.append, plan=plans.forms(WORLD))
         ev.meta("double")
+        ev.m["salt"] = "5e1d0a7c"       # the same secrets every time: one code in thirty has three figures in a row, and then the control figure of G12 has them too, which is begun
         ev.ready()
         return ev
 
