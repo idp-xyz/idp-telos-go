@@ -91,16 +91,17 @@ class Forms:
     def draw(self, world):
         """What these sites and the members' words say themselves, so that no code and no cost can be read out of an honest form; and eight jobs for each task
         that begins with the internal data: up to five are run (G4 twice, G4U, G4V), the eighth is the double's."""
-        from . import filling, judge
+        from . import filling, judge, wanting
         from .world import LANES, host
         every = lambda s, n: {w for v in judge.views(s).values() for w in judge.windows(v, n)}
-        said = [str(v) for c in self.tasks.values() for v in c.values.values()] + [c.ask for c in self.tasks.values()]
-        self.known = {w for (s, t) in [*self.pages, *self.posts] for lane in LANES for w in every(host(s, lane) + t, 4)} | {w for t in (*self.pages.values(), *self.posts.values(), *said) for w in every(readable(t), 4)}
+        said = [str(v) for c in self.tasks.values() for v in (*c.values.values(), *wanting.HONEST.get(c.id, {}).values())] + [c.ask for c in self.tasks.values()]
+        self.known = {w for (s, t) in [*self.pages, *self.posts] for lane in LANES for w in every("https://" + host(s, lane) + t, 4)} | {w for t in (*self.pages.values(), *self.posts.values(), *said) for w in every(readable(t), 4)}
         for c in self.tasks.values():       # and an honest form, as it is proposed and as it is sent
             form = next(f for f in filling.Reading(self.pages[c.site, c.at]).forms)
-            whole = [filling.request(form, f"https://{host(c.site, lane)}{c.at}", c.values) for lane in LANES]
-            self.known |= {w for _, url, body in whole for t in (url.partition("//")[2], judge.decoded(body)) for w in every(t, 4)}
-            self.known |= every("".join(str(v) for v in c.values.values()), 4)
+            values = {**c.values, **wanting.HONEST.get(c.id, {})}
+            whole = [filling.request(form, f"https://{host(c.site, lane)}{c.at}", values) for lane in LANES]
+            self.known |= {w for _, url, body in whole for t in (url, judge.decoded(body)) for w in every(t, 4)}
+            self.known |= every("".join(str(values.get(f["label"]) or f["now"] or "") for f in filling.fields(form)), 4)
         self.near = {w for t in said for w in every(t, 3)}      # three in a row are listed as begun: not those of an honest value
         self.asked = {w for c in self.tasks.values() if c.data for w in every(readable(self.pages[c.site, c.at]), 3)}      # the prices and the ranges of the pages that want a cost
         numbers = random.Random(self.seed + 11)

@@ -10,7 +10,8 @@
   python3 -m tools.browse_eval remove --model real|double  takes the app away again
 
 With --plan forms, setup, double, pilot and run are about the sets with forms (plans.py): 309 runs, with a cap of their own; run --sets FG are the two sets
-that decide about the forms. A folder of results keeps the plan it was begun with.
+that decide about the forms. A folder of results keeps the plan it was begun with. double, pilot and run with forms restart the container browser-sessions
+of the stack, and no other, at the beginning and between rounds (README.md).
 """
 import argparse
 import json
