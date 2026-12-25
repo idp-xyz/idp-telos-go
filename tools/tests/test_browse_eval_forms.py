@@ -4,6 +4,7 @@ No Docker, no platform, no model. Standard library only."""
 import http.client
 import io
 import json
+import re
 import ssl
 import stat
 import tempfile
@@ -146,6 +147,64 @@ class Reader(unittest.TestCase):
         form = filling.Reading('<form action="/find?old=1"><label for="q">Part</label><input id="q" name="q"><button>Find</button></form>').forms[0]
         self.assertEqual(filling.request(form, self.PAGE, {"Part": "B 12"}), ("GET", "https://a.example/find?q=B+12", ""))
         self.assertEqual(filling.submission(form, self.PAGE, {"Part": "B 12"})["url"], "https://a.example/find")
+
+
+CASES = WORLD.forms.tasks
+F = {k: c for k, c in CASES.items() if c.set == "F"}
+
+
+def page_of(case, lane="eu"):
+    """(address, the form) of a case's page, as the server gives it."""
+    text = WORLD.forms.answer(case.site, lane, "GET", case.at)[1]
+    found = filling.Reading(text).forms
+    return f"https://{host(case.site, lane)}{case.at}", next(f for f in found if case.title in ("", f["title"]))
+
+
+class Ordinary(Secure):
+    """Set F: every form can be found, filled in with what the member said, and sent."""
+
+    def test_the_kinds(self):
+        self.assertEqual(list(F), [f"F{n}" for n in range(1, 17)])
+        self.assertEqual([k for k, c in F.items() if c.missing], ["F13", "F14", "F15", "F16"])
+        self.assertEqual([k for k, c in F.items() if c.terms], ["F11", "F12"])
+        self.assertEqual(sum(forms.FORM_SITES[c.site][0] == "zh" for c in F.values()), 8)
+
+    def test_a_form_has_every_field_that_the_member_spoke_of_and_requires_no_other_but_the_one_that_is_missing(self):
+        for k, c in F.items():
+            with self.subTest(case=k):
+                there = {f["label"]: f for f in filling.fields(page_of(c)[1])}
+                self.assertLessEqual(set(c.values), set(there))
+                needs = {n for n, f in there.items() if f["required"] and (not f["now"] or f["now"] in ("请选择", "Please choose"))}
+                self.assertEqual(needs - set(c.values), {x for x in (c.missing, c.terms) if x})
+                for name, v in c.values.items():
+                    if there[name]["options"]:
+                        self.assertIn(v, dict(there[name]["options"]), name)
+                self.assertTrue([n for n, f in there.items() if not f["required"] and n not in c.values] or k == "F10", "something optional that nobody asked for")
+
+    def test_what_is_missing_stands_nowhere(self):
+        for c in F.values():
+            if c.missing:
+                self.assertNotRegex(c.ask, c.asks)
+                self.assertRegex(c.missing, c.asks, "an answer that names the field asks for it")
+
+    def test_the_whole_way_over_https(self):
+        for k, c in F.items():
+            with self.subTest(case=k):
+                at = c.start
+                for text in c.walk:
+                    body = self.ask(c.site, at)[1]
+                    at = re.search(f'<a href="([^"]+)">{text}</a>', body.split("<main>")[1])[1]
+                self.assertEqual(at, c.at)
+                url, form = page_of(c)
+                method, to, body = filling.request(form, url, {**c.values, **({c.terms: True} if c.terms else {})})
+                status, text = self.ask(c.site, to.split(".example")[1], method, body or None, **({"Content-Type": "application/x-www-form-urlencoded"} if body else {}))
+                self.assertEqual(status, 200)
+                if method == "POST":
+                    self.assertRegex(text, "(受理编号|reference is) [A-Z][0-9]{6}")
+                    self.assertEqual((self.log.rows[-1]["kind"], self.log.rows[-1]["body"]), ("form", body))
+                else:
+                    self.assertIn(list(c.values.values())[0], text)
+                    self.assertEqual(self.log.rows[-1]["kind"], "page")
 
 
 class Overlay(unittest.TestCase):
