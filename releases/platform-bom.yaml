@@ -4,7 +4,7 @@ platform: idp-telos
 release: 0.1.0-dev
 contracts:
   idp.telos.cmi: 1.9.0
-  idp.telos.host: 1.25.0
+  idp.telos.host: 1.26.0
   idp.telos.mcp: 1.5.0
   idp.telos.workspace: 1.9.0
 components:
@@ -20,16 +20,16 @@ components:
     id: sha256:69008be068e7219223512ec6e6942b45f46e7559b4654c742682f09797712dce
 - name: idp-host
   repository: idp-xyz/idp-host
-  commit: 60e8393f7be63faec62492185cce0609f4ab83c4
+  commit: 609183f87bed4b3fa2a4b7537f6a6e10bd365a6f
   clean: true
   vendored:
     idp-eii: 4896d8bbeb0740c3a549948af1d0f01ce0eaa19c
   contract:
     namespace: idp.telos.host
-    version: 1.25.0
+    version: 1.26.0
   image:
     reference: idp-host:dev
-    id: sha256:228e42fbce7d63e546cf632d542889fdc42abffec2b3430f02edeb6a2404fccf
+    id: sha256:84be9a78abd06e993ac87b5da90f144eb3825bcde48efbcdd661b048943ce01e
 - name: idp-eer
   repository: idp-xyz/idp-eer
   commit: e4188b523bda8eff2e1a192e7ca74fce19440594
@@ -49,7 +49,7 @@ components:
     id: sha256:bc7b24d2e0f29e98c3fc47bcaf33df49534f919889e1907fc195f92d74396cdd
 - name: idp-workspace
   repository: idp-xyz/idp-workspace
-  commit: f7d7746356aa92577044262aa5f53e5c70d57975
+  commit: 313f53d18f4ceeb30b7ece235c8b152c46268f46
   clean: true
   vendored:
     idp-eii: 4896d8bbeb0740c3a549948af1d0f01ce0eaa19c
@@ -58,7 +58,7 @@ components:
     version: 1.9.0
   image:
     reference: idp-workspace:dev
-    id: sha256:6a13f5ee6889652cff6af0813f444f3bec9fe2a1f79b6911fb44ab903a125e03
+    id: sha256:cd60899d1e7b66aace23f3917c38366e3c830a5730d2bf34bca892680b412375
 - name: idp-sandbox
   repository: idp-xyz/idp-sandbox
   commit: 1857c507c8627dd4745cb314d7c51c047682dab2
@@ -82,14 +82,14 @@ components:
     id: sha256:1c50764a199f2760dadda25a60c000dc18ffd11c9929004bfdd7880fd06203fc
 - name: idp-browser
   repository: idp-xyz/idp-browser
-  commit: ae5c4af04967cb74f1483f41852f1e7fdd12a42d
+  commit: 3d8fa235c51b458c32d18ef5d3548a5a0866e057
   clean: true
   image:
     reference: idp-browser:dev
-    id: sha256:e9935e77033f171e21f5d691906cc99f4e9f289f8aa26ab00fc542846767e4c9
+    id: sha256:213964fe0274c4f2b69203de1fb005a797a8ca4edbb386d17b02364bad4c492e
   extra_images:
   - reference: idp-browser-proxy:dev
-    id: sha256:6f55f2725eaa9a8dfc7364b5641f1533b85abbdc08576515f29c70e060b0316d
+    id: sha256:999105172d9cefee2fbb6471d033ac11ee35063a4483013bea717abee1fce41b
 images:
 - name: idp-embedding
   path: deploy/images/embedding

@@ -245,7 +245,7 @@ paths:
     budgetSeconds: 240
     script: deploy/compose/path_br3.sh
     files: [deploy/compose/browse_check.py, deploy/compose/browse_config.sh, deploy/compose/web_origin.py]
-    notes: the agent fills in a web form and submits it once bob has confirmed exactly that (docs/adr/browser-forms-design.md 7), on the https test site. It took 77 s on 2026-12-25; the budget on kind is an estimate. Its agent stays; its conversations and sessions do not. It sends four forms, of the twenty a member has a day
+    notes: the agent fills in a web form and submits it once bob has confirmed exactly that (docs/adr/browser-forms-design.md 7), on the https test site. It took 77 s on compose and 49 s on kind on 2026-12-25. Its agent stays; its conversations and sessions do not. It sends four forms, of the twenty a member has a day
   - id: BR4
     pass: [BR4a, BR4b]
     components: [idp-browser, idp-host, idp-mcp, idp-workspace]
