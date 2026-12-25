@@ -31,6 +31,7 @@ try {
   const picture = (card, name) => card.screenshot({ path: path.join(E.U1_ARTIFACTS, name) });
   await member(browser, 'bob-br4', E.BOB_USER, E.BOB_PASSWORD, async (page) => {
     // Red, too, when it warns although nothing internal was read (it would soon be read past), or when 拒绝 does not refuse.
+    await page.setViewportSize({ width: 1280, height: 2600 });   // the card scrolls inside the conversation, and a picture has only what is in sight: this window holds all of it
     let card = await ask(page, S.label, S.refuse.message);
     const plain = await common(card, S.refuse);
     await picture(card, 'br4-refuse.png');
