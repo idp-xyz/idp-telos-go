@@ -264,10 +264,10 @@ BROWSER_WIRING = [
     ("sequentialTools", ["browser__*"], True),
     ("publicResultTools", ["web__*", "browser__*"], False),
     ("guardedTools", ["browser__*"], False),
-    ("afterInternalTools", ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_close"], False),
+    ("afterInternalTools", ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_form", "browser__browser_submit", "browser__browser_close"], False),
 ]
 
-BROWSER_TOOLS = ["browser__browser_" + t for t in ("open", "navigate", "follow", "scroll", "back", "snapshot", "link", "extract", "close", "submit")]
+BROWSER_TOOLS = ["browser__browser_" + t for t in ("open", "navigate", "follow", "scroll", "back", "snapshot", "link", "extract", "form", "submit", "close")]
 
 
 def list_problems(where, got, want, others):

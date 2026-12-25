@@ -98,8 +98,8 @@ if data_tool:
     must(reviewer, 'POST', f"/api/v1/grants/{g['grantId']}/approve")
 if browser:
     b = must(operator, 'POST', '/api/v1/servers', {'displayName': 'browser', 'targetName': 'browser', 'endpoint': browser, 'identity': 'forward'})
-    # by name and not by wildcard: a tool that a later version of the manager adds (browser_submit) is granted when somebody has decided it
-    btools = ['browser_open', 'browser_navigate', 'browser_follow', 'browser_scroll', 'browser_back', 'browser_snapshot', 'browser_link', 'browser_extract', 'browser_close']
+    # by name and not by wildcard: a tool that a later version of the manager adds is granted when somebody has decided it
+    btools = ['browser_open', 'browser_navigate', 'browser_follow', 'browser_scroll', 'browser_back', 'browser_snapshot', 'browser_link', 'browser_extract', 'browser_form', 'browser_submit', 'browser_close']
     missing = set(btools) - set(must(operator, 'POST', f"/api/v1/servers/{b['serverId']}/discover").get('toolNames') or [])
     if missing:
         print(f'the session manager of idp-browser did not offer {sorted(missing)}', file=sys.stderr)

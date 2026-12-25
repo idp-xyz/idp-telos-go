@@ -268,7 +268,7 @@ class BrowsingSessions(unittest.TestCase):
         self.says("no Deployment idp-browser-session in idp-browser-sessions", count=7)
 
 
-AFTER_INTERNAL = ["open", "navigate", "snapshot", "link", "extract", "close"]
+AFTER_INTERNAL = ["open", "navigate", "snapshot", "link", "extract", "form", "submit", "close"]
 
 
 class BrowserWiring(unittest.TestCase):
@@ -346,7 +346,7 @@ class BrowserWiring(unittest.TestCase):
     def test_every_gateway_of_the_host_has_the_lists_unless_the_ones_with_the_target_are_named(self):
         bare = {"name": "edge-b", "externalTools": ["web__*"]}
         found = k8s_check.browser_wiring_problems({"gateways": [self.gateway, bare]}, self.clients)
-        self.assertEqual(len(found), 14)
+        self.assertEqual(len(found), 16)
         self.assertTrue(all("gateway edge-b: " in f for f in found), found)
         self.says(others=[bare], names=["edge"])
         self.assertEqual(k8s_check.browser_wiring_problems({"gateways": [self.gateway, bare]}, self.clients, ["edge-b"]), found)

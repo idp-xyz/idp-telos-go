@@ -491,11 +491,11 @@ gateways:
     externalTools: ["web__*", "browser__*"]
     confirmTools: ["web__web_open_url", "browser__browser_open", "browser__browser_navigate", "browser__browser_submit"]
     # the browser tools (docs/adr/browser-layer2-design.md 8c.4; the same six lists as deploy/kubernetes/full/kustomization.yaml, and tools/k8s_check.py knows them): one at a time; what they and the web tools
-    # return is not internal data; a run that has read internal data may call those of afterInternalTools alone. browser_submit does not exist yet: named here, it cannot come without the member's confirmation
+    # return is not internal data; a run that has read internal data may call those of afterInternalTools alone. browser_form only reads and may be used then, and browser_submit too: the member confirms every one and sees each value and where it comes from (docs/adr/browser-forms-design.md 5.1)
     sequentialTools: ["browser__*"]
     publicResultTools: ["web__*", "browser__*"]
     guardedTools: ["browser__*"]
-    afterInternalTools: ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_close"]
+    afterInternalTools: ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_form", "browser__browser_submit", "browser__browser_close"]
     # the tools a surface release may read business data from (idp-host D300), by their exact names: PATH S3's double offers a second, identical tool that is not named here
     dataTools: ["fin__shipment_profit"]
     # two-stage delivery (idp-host D268 to D278, idp-sandbox D44 to D50): every file given to a member is staged by one of these tools, checked by the HOST segment by segment, and committed (with the write ticket, which only the commit tool

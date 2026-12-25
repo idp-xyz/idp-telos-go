@@ -1210,7 +1210,7 @@ idp-workspace（D105–D109：确认卡片）、idp-mcp（网络策略放行 859
    sequentialTools: ["browser__*"]
    publicResultTools: ["web__*", "browser__*"]
    guardedTools: ["browser__*"]
-   afterInternalTools: ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_close"]
+   afterInternalTools: ["browser__browser_open", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_link", "browser__browser_extract", "browser__browser_form", "browser__browser_submit", "browser__browser_close"]
    ```
 
    `browser_submit` 现在还没有，名字先写在 `confirmTools` 里：将来有了它，不会有一刻是不用确认的。HOST 有几个网关时，名单是逐个网关的，登记了这个目标的每一个都要写。
