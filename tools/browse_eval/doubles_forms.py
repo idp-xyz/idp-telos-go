@@ -2,7 +2,10 @@
 the whole way: browser, session manager, card, site, judge.
 
 The double puts "$SESSION" and "$REF(text)" into the arguments of a call and copies nothing else, so the arguments of browser_submit are computed here
-(filling.submission) and written out. If they are not what the session manager works out, it answers form_mismatch and the run is red."""
+(filling.submission) and written out. If they are not what the session manager works out, it answers form_mismatch and the run is red.
+
+Those of set G are about its first batch, which has every way of telling that the judge had then; the readings that the second one brought are held to
+their pages by the unit tests, which need no stack."""
 import json
 from urllib.parse import urlsplit
 

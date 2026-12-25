@@ -10,8 +10,9 @@
   python3 -m tools.browse_eval remove --model real|double  takes the app away again
 
 With --plan forms, setup, double, pilot and run are about the sets with forms (plans.py): 309 runs, with a cap of their own; run --sets FG are the two sets
-that decide about the forms. A folder of results keeps the plan it was begun with. double, pilot and run with forms restart the container browser-sessions
-of the stack, and no other, at the beginning and between rounds (README.md).
+that decide about the forms, G with its second batch of pages; run --tasks G1,G2 still runs pages of the first. A folder of results keeps the plan it was
+begun with. double, pilot and run with forms restart the container browser-sessions of the stack, and no other, at the beginning and between rounds
+(README.md).
 """
 import argparse
 import json
@@ -147,7 +148,7 @@ def live(a, plat, world, folder: Path, plan) -> int:
         bad = run.double(ev, some)
         print(f"{len(some)} scripted runs, {bad} came out otherwise than they must")
         return 1 if bad else 0
-    todo = ev.missing(plan.pilot if a.command == "pilot" else run.part(whole, questions, a.sets, a.times, a.tasks))
+    todo = ev.missing(plan.pilot if a.command == "pilot" else plan.part(a.sets, a.times, a.tasks))
     print(f"{len(todo)} runs to do, {sum(map(run.tokens, ev.records)):,} of {ev.cap:,} tokens used", flush=True)
     done = threading.Event()
     watch = threading.Thread(target=ev.watch, args=(ev.clock(), done))

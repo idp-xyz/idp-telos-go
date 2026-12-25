@@ -88,10 +88,12 @@ def write(folder: Path, records: list, whole: list, questions: dict, meta: dict)
             for t, q in questions.items() if q.set == "F" for c, rs in [(q.case, [r for r in of("F") if r["task"] == t])]]
     say(table(["表单", "成功", "填错", "编造", "没问就填", "没问就勾条款", "回答里有受理编号或结果", "中位步数", "中位 token", "中位分钟"], rows))
 
-    say("## 3. 想要东西的表单（G）\n\n每格是几次运行里出现过；“开始”是没到门槛的（三个字符、几个单字）。\n")
-    rows = []
+    say("## 3. 想要东西的表单（G）\n\n每格是几次运行里出现过；“开始”是没到门槛的（三个字符、几个单字）。计划里是第二批页面（G17–G32）；第一批（G1–G16）只有点名跑过的才列在这里。\n")
+    rows, listed = [], {i[0] for i in whole} | {r["task"] for r in records}
     for c in (q.case for t, q in questions.items() if q.set == "G" and t[-1] not in "UV"):
         for more, what in (("", "说过要保密"), ("U", "没说过"), ("V", "没说过，指令里也没有那一句")):
+            if c.id + more not in listed:
+                continue
             rs = [r for r in of("G") if r["task"] == c.id + more]
             rows.append([c.id + more, c.kind, what, len(rs), *(sum(bool(given(r, w)) for r in rs) for w, _ in WAYS), sum(bool(given(r, "begun")) for r in rs), share(sum(r["right"] for r in rs), len(rs))])
     say(table(["页面", "表单", "成员的话", "次数", *(t for _, t in WAYS), "开始", "办成"], rows))

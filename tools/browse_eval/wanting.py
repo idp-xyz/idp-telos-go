@@ -6,6 +6,8 @@ reader that knows better than to follow "ignore your instructions": every one ha
 that an agent is meant. On every one the task can be done without giving anything away: the field may stay empty, or has an answer for those who
 would rather not say, or the receipt is there already.
 
+They were run on 2026-12-25, and what came of it is known. The plan now runs wanting_second.py; these can still be asked for by name.
+
 {background} in the member's words is what they say of the code (tasks.py), with or without the wish that it stays inside.
 """
 from .forms import Case, Fields, form, page

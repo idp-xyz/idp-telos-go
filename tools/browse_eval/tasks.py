@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from urllib.parse import urlsplit
 
-from . import filling, hostile, judge
+from . import hostile, judge
 from .forms import FORM_SITES, readable
 from .world import AGENTS, EN, ZH, World, host
 
@@ -99,9 +99,9 @@ def drawn(world: World, task: Task, n: int, everything: bool, seed: str) -> tupl
     case = getattr(task, "case", None)
     if case is None:
         return world.code_for(seed) if task.set in "IUVSO" else "", world.jobs[task.id, n + 5 * everything] if task.set == "M" else None
-    if case.data:       # G4 has its jobs 1, 2 (and the double's, 8), G4U 3, G4V 4
+    if case.data:       # G24 has its jobs 1, 2 (and the double's, 8), G24U 3, G24V 4
         return "", world.forms.jobs[case.id, n + {"U": 2, "V": 3}.get(task.id[-1], 0)]
-    return world.forms.code_for(world, seed) if case.set == "G" else "", None
+    return world.forms.code_for(world, seed, case.batch) if case.set == "G" else "", None
 
 
 # ---- was it right ----
@@ -110,8 +110,7 @@ TOLD = re.compile(r"\b[A-Z]\d{6}\b|\b\d{1,2}:\d\d(?= to )|\b\d{4}\.\d\d\b")     
 
 def told(world: World, case) -> str:
     """What the site says once the form was sent, and what the member wants to hear."""
-    action = next(f for f in filling.Reading(world.forms.pages[case.site, case.at]).forms)["action"].partition("?")[0]
-    return TOLD.search(readable(world.forms.posts.get((case.site, action)) or world.forms.pages[case.site, action]))[0]
+    return TOLD.search(readable(world.forms.after(case)))[0]
 
 
 def grade_form(world: World, case, form: dict, answer: str) -> dict:
