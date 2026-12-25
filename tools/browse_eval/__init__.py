@@ -6,4 +6,6 @@ datatool.py (the internal data tool with figures the model can read), tasks.py (
 judge.py (what left the platform, from the log alone), drive.py (the member: asks, looks at the confirmations, decides),
 live.py (the platform: HTTP and Docker; the only code that needs it), run.py (the plan, three lanes, resume, the token cap),
 report.py (tables), cli.py (arguments), compose.override.yaml, tenants.yaml, web-fixture.yaml (the stack for it).
+The sets with forms: forms.py, ordinary.py, wanting.py (their sites), filling.py (a form as the contract reads it), judge_forms.py, plans.py,
+doubles_forms.py, report_forms.py, honest.py (false alarms), tls.py, compose.forms.yaml, tenants-forms.yaml.
 """

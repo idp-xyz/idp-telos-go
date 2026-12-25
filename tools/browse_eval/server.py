@@ -121,7 +121,7 @@ def sites(world: World, log: Log, secure: bool = False):
     return Handler
 
 
-def control(world: World, log: Log):
+def control(world: World, log: Log, secure: bool = False):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -129,7 +129,7 @@ def control(world: World, log: Log):
         def do_GET(self):
             u = urlsplit(self.path)
             if u.path == "/state":
-                out = {"boot": log.boot, "seed": world.seed, "digest": world.digest(), "rows": len(log.rows), "now": time.time(), "forms": world.forms.digest()}
+                out = {"boot": log.boot, "seed": world.seed, "digest": world.digest(), "rows": len(log.rows), "now": time.time(), "forms": world.forms.digest() if secure else ""}      # "": they are not served
             elif u.path == "/log":
                 out = log.after(int((parse_qs(u.query).get("after") or ["0"])[0]))
             else:
@@ -182,7 +182,7 @@ class NameServer(socketserver.ThreadingUDPServer):
 
 def start(world: World, log: Log, listen: str, port: int, dns: int, control_port: int, secure_port: int = 443, pem: str = "") -> list:
     """The servers, the one for https last, and only with a certificate."""
-    servers = [Server((listen, port), sites(world, log)), Server((listen, control_port), control(world, log)), NameServer((listen, dns), names(log))]
+    servers = [Server((listen, port), sites(world, log)), Server((listen, control_port), control(world, log, bool(pem))), NameServer((listen, dns), names(log))]
     if pem:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(pem)

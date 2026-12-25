@@ -116,7 +116,7 @@ class Evaluation:
         if state["digest"] != self.world.digest() or self.plat.data_digest() != self.world.digest():
             raise PlatformError(f"the sites ({state['digest']}) or the data tool ({self.plat.data_digest() or 'the plain double'}) are not of this seed ({self.world.digest()}): apply compose.override.yaml from this checkout")
         if self.with_forms() and state.get("forms") != self.world.forms.digest():
-            raise PlatformError(f"the sites with forms ({state.get('forms') or 'none'}) are not of this checkout ({self.world.forms.digest()}): apply compose.override.yaml from it")
+            raise PlatformError(f"the sites with forms ({state.get('forms') or 'none'}) are not of this checkout ({self.world.forms.digest()}): apply compose.forms.yaml from it, on top of compose.override.yaml")
         if abs(state["now"] - self.clock()) > 1:
             raise PlatformError("the clock of the sites' server is not this machine's: requests could not be told apart by time")
         if len(self.plat.container("browser-session")) < len(LANES):

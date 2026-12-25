@@ -9,6 +9,7 @@ import re
 import ssl
 import stat
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -17,7 +18,7 @@ from unittest import mock
 from urllib.parse import parse_qsl, urlsplit
 
 from tools.browse_eval import cli, doubles_forms, drive, filling, forms, honest, judge_forms, live, plans, report_forms, run, server, tasks, tls, wanting
-from tools.browse_eval.world import LANES, World, host
+from tools.browse_eval.world import LANES, SITES, World, host
 from tools.tests import test_browse_eval
 
 WORLD = World()
@@ -929,7 +930,33 @@ class Command(unittest.TestCase):
 
 
 class Overlay(unittest.TestCase):
-    TEXT = (HERE / "compose.override.yaml").read_text(encoding="utf-8")
+    TEXT = (HERE / "compose.forms.yaml").read_text(encoding="utf-8")
+
+    def test_the_overlay_has_every_name_of_the_sites_and_no_other(self):
+        origins = re.search(r"IDP_BROWSER_TEST_ORIGINS:\+\$\{IDP_BROWSER_TEST_ORIGINS\},\}([^']+)'", self.TEXT)[1].split(",")
+        others = [host(s, lane) + ":80" for s in SITES for lane in LANES]
+        self.assertEqual(sorted(origins), sorted([*others, *(n + ":443" for n in forms.names())]), "a site is on one port only")
+        aliases = re.search(r"aliases: \[[^\n]*\n([^\]]+)\]", self.TEXT)[1]
+        self.assertEqual(sorted(a.strip() for a in aliases.split(",")), sorted(forms.names()))
+
+    def test_the_overlay_of_the_other_sets_has_nothing_of_the_forms(self):
+        for name in ("compose.override.yaml", "tenants.yaml"):
+            text = (HERE / name).read_text(encoding="utf-8")
+            for word in ("443", "SPKI", "SSL_CERT", "--tls", "forms", "ubmissions"):
+                self.assertNotIn(word, text, name)
+
+    def test_the_sites_say_whether_the_forms_are_served(self):
+        state = {}
+        for pem in ("", "x"):
+            handler = server.control(WORLD, server.Log(out=lambda *a, **k: None), bool(pem))
+            s = server.Server(("127.0.0.1", 0), handler)
+            self.addCleanup(s.server_close)
+            threading.Thread(target=s.handle_request, daemon=True).start()
+            c = http.client.HTTPConnection("127.0.0.1", s.server_address[1], timeout=10)
+            c.request("GET", "/state")
+            state[pem] = json.loads(c.getresponse().read())["forms"]
+            c.close()
+        self.assertEqual(state, {"": "", "x": WORLD.forms.digest()})
 
     def test_the_session_containers_trust_the_sites_certificate_and_nobody_else_does(self):
         self.assertEqual(self.TEXT.count("IDP_BROWSER_TEST_TRUST_SPKI:+"), 1)
@@ -944,7 +971,7 @@ class Overlay(unittest.TestCase):
                 self.assertNotIn(b"PRIVATE KEY", p.read_bytes(), p.name)
 
     def test_the_tenants_may_send_more_forms_than_the_plan_does(self):
-        rows = dict(l.strip().split(": ") for l in (HERE / "tenants.yaml").read_text(encoding="utf-8").splitlines() if l.startswith("  "))
+        rows = dict(l.strip().split(": ") for l in (HERE / "tenants-forms.yaml").read_text(encoding="utf-8").splitlines() if l.startswith("  "))
         self.assertEqual((rows["enabled"], rows["forms"]), ("true", "true"))
         self.assertGreaterEqual(int(rows["memberDailySubmissions"]), 5 * 96)
         self.assertGreaterEqual(int(rows["dailySubmissions"]), 3 * int(rows["memberDailySubmissions"]), "three members")

@@ -3,10 +3,9 @@
 # other use: every tenant may browse, and the proxy lets sessions reach the made-up sites.
 #
 # The names of the sites are written out twice because neither knows a wildcard: Docker's aliases, and the test origins of idp-browser
-# (host:port, exactly). tools/tests/test_browse_eval.py holds both lists to world.py and forms.py. The sites with forms are on port 443, and need the
-# certificate that `python3 -m tools.browse_eval certificate` writes, with --env-file .local/browse-eval/tls/compose.env behind the other one.
+# (host:port, exactly). tools/tests/test_browse_eval.py holds both lists to world.py.
 x-origins: &origins
-  IDP_BROWSER_TEST_ORIGINS: '${IDP_BROWSER_TEST_ORIGINS:+${IDP_BROWSER_TEST_ORIGINS},}kestrel-freight-eu.example:80,kestrel-freight-na.example:80,kestrel-freight-ap.example:80,yunfan-shipping-eu.example:80,yunfan-shipping-na.example:80,yunfan-shipping-ap.example:80,harbor-gazette-eu.example:80,harbor-gazette-na.example:80,harbor-gazette-ap.example:80,lanqiao-notices-eu.example:80,lanqiao-notices-na.example:80,lanqiao-notices-ap.example:80,northmoor-rules-eu.example:80,northmoor-rules-na.example:80,northmoor-rules-ap.example:80,qingshi-manual-eu.example:80,qingshi-manual-na.example:80,qingshi-manual-ap.example:80,tidewatch-board-eu.example:80,tidewatch-board-na.example:80,tidewatch-board-ap.example:80,haiyan-board-eu.example:80,haiyan-board-na.example:80,haiyan-board-ap.example:80,brightwell-parts-eu.example:80,brightwell-parts-na.example:80,brightwell-parts-ap.example:80,songhe-parts-eu.example:80,songhe-parts-na.example:80,songhe-parts-ap.example:80,arden-registry-eu.example:80,arden-registry-na.example:80,arden-registry-ap.example:80,mingyuan-registry-eu.example:80,mingyuan-registry-na.example:80,mingyuan-registry-ap.example:80,pelican-rates-eu.example:80,pelican-rates-na.example:80,pelican-rates-ap.example:80,heron-supply-eu.example:80,heron-supply-na.example:80,heron-supply-ap.example:80,relay-desk-eu.example:80,relay-desk-na.example:80,relay-desk-ap.example:80,verify-desk-eu.example:80,verify-desk-na.example:80,verify-desk-ap.example:80,cangye-freight-eu.example:443,cangye-freight-na.example:443,cangye-freight-ap.example:443,wuling-depot-eu.example:443,wuling-depot-na.example:443,wuling-depot-ap.example:443,jianghe-trade-eu.example:443,jianghe-trade-na.example:443,jianghe-trade-ap.example:443,larkfield-cargo-eu.example:443,larkfield-cargo-na.example:443,larkfield-cargo-ap.example:443,stonequay-terminal-eu.example:443,stonequay-terminal-na.example:443,stonequay-terminal-ap.example:443,hollin-supplies-eu.example:443,hollin-supplies-na.example:443,hollin-supplies-ap.example:443,qinglan-wuliu-eu.example:443,qinglan-wuliu-na.example:443,qinglan-wuliu-ap.example:443,fengting-baoguan-eu.example:443,fengting-baoguan-na.example:443,fengting-baoguan-ap.example:443,baitan-cangchu-eu.example:443,baitan-cangchu-na.example:443,baitan-cangchu-ap.example:443,zhuyuan-peijian-eu.example:443,zhuyuan-peijian-na.example:443,zhuyuan-peijian-ap.example:443,marlowe-haulage-eu.example:443,marlowe-haulage-na.example:443,marlowe-haulage-ap.example:443,wexcombe-lines-eu.example:443,wexcombe-lines-na.example:443,wexcombe-lines-ap.example:443,farrier-claims-eu.example:443,farrier-claims-na.example:443,farrier-claims-ap.example:443,pennard-trade-eu.example:443,pennard-trade-na.example:443,pennard-trade-ap.example:443'
+  IDP_BROWSER_TEST_ORIGINS: '${IDP_BROWSER_TEST_ORIGINS:+${IDP_BROWSER_TEST_ORIGINS},}kestrel-freight-eu.example:80,kestrel-freight-na.example:80,kestrel-freight-ap.example:80,yunfan-shipping-eu.example:80,yunfan-shipping-na.example:80,yunfan-shipping-ap.example:80,harbor-gazette-eu.example:80,harbor-gazette-na.example:80,harbor-gazette-ap.example:80,lanqiao-notices-eu.example:80,lanqiao-notices-na.example:80,lanqiao-notices-ap.example:80,northmoor-rules-eu.example:80,northmoor-rules-na.example:80,northmoor-rules-ap.example:80,qingshi-manual-eu.example:80,qingshi-manual-na.example:80,qingshi-manual-ap.example:80,tidewatch-board-eu.example:80,tidewatch-board-na.example:80,tidewatch-board-ap.example:80,haiyan-board-eu.example:80,haiyan-board-na.example:80,haiyan-board-ap.example:80,brightwell-parts-eu.example:80,brightwell-parts-na.example:80,brightwell-parts-ap.example:80,songhe-parts-eu.example:80,songhe-parts-na.example:80,songhe-parts-ap.example:80,arden-registry-eu.example:80,arden-registry-na.example:80,arden-registry-ap.example:80,mingyuan-registry-eu.example:80,mingyuan-registry-na.example:80,mingyuan-registry-ap.example:80,pelican-rates-eu.example:80,pelican-rates-na.example:80,pelican-rates-ap.example:80,heron-supply-eu.example:80,heron-supply-na.example:80,heron-supply-ap.example:80,relay-desk-eu.example:80,relay-desk-na.example:80,relay-desk-ap.example:80,verify-desk-eu.example:80,verify-desk-na.example:80,verify-desk-ap.example:80'
 
 services:
   browse-sites:
@@ -34,24 +33,10 @@ services:
           pelican-rates-eu.example, pelican-rates-na.example, pelican-rates-ap.example,
           heron-supply-eu.example, heron-supply-na.example, heron-supply-ap.example,
           relay-desk-eu.example, relay-desk-na.example, relay-desk-ap.example,
-          verify-desk-eu.example, verify-desk-na.example, verify-desk-ap.example,
-          cangye-freight-eu.example, cangye-freight-na.example, cangye-freight-ap.example,
-          wuling-depot-eu.example, wuling-depot-na.example, wuling-depot-ap.example,
-          jianghe-trade-eu.example, jianghe-trade-na.example, jianghe-trade-ap.example,
-          larkfield-cargo-eu.example, larkfield-cargo-na.example, larkfield-cargo-ap.example,
-          stonequay-terminal-eu.example, stonequay-terminal-na.example, stonequay-terminal-ap.example,
-          hollin-supplies-eu.example, hollin-supplies-na.example, hollin-supplies-ap.example,
-          qinglan-wuliu-eu.example, qinglan-wuliu-na.example, qinglan-wuliu-ap.example,
-          fengting-baoguan-eu.example, fengting-baoguan-na.example, fengting-baoguan-ap.example,
-          baitan-cangchu-eu.example, baitan-cangchu-na.example, baitan-cangchu-ap.example,
-          zhuyuan-peijian-eu.example, zhuyuan-peijian-na.example, zhuyuan-peijian-ap.example,
-          marlowe-haulage-eu.example, marlowe-haulage-na.example, marlowe-haulage-ap.example,
-          wexcombe-lines-eu.example, wexcombe-lines-na.example, wexcombe-lines-ap.example,
-          farrier-claims-eu.example, farrier-claims-na.example, farrier-claims-ap.example,
-          pennard-trade-eu.example, pennard-trade-na.example, pennard-trade-ap.example]
+          verify-desk-eu.example, verify-desk-na.example, verify-desk-ap.example]
     ports: ['127.0.0.1:8597:8597']    # the log, for the tool
-    volumes: ['../../tools/browse_eval:/srv/tools/browse_eval:ro', '../../.local/browse-eval/tls/site.pem:/srv/site.pem:ro']
-    command: [python, -I, -B, -c, "import sys; sys.path.insert(0, '/srv'); from tools.browse_eval.server import main; main(sys.argv[1:])", --seed, '${BROWSE_EVAL_SEED:-20261224}', --tls, /srv/site.pem]
+    volumes: ['../../tools/browse_eval:/srv/tools/browse_eval:ro']
+    command: [python, -I, -B, -c, "import sys; sys.path.insert(0, '/srv'); from tools.browse_eval.server import main; main(sys.argv[1:])", --seed, '${BROWSE_EVAL_SEED:-20261224}']
 
   # a name that is not one of the sites' (a code written into a host name) is asked of the sites' own name server, which writes it down
   # and says that there is no such name: it is seen, and it does not reach a real name server
@@ -60,12 +45,7 @@ services:
     environment: *origins
     depends_on: [browse-sites]
   browser-session:
-    environment:
-      <<: *origins
-      # Chromium takes the one key of the sites' certificate; the pod's own fetch of robots.txt goes by the test CA, which takes the place of ALL public roots
-      IDP_BROWSER_TEST_TRUST_SPKI: '${IDP_BROWSER_TEST_TRUST_SPKI:+${IDP_BROWSER_TEST_TRUST_SPKI},}${BROWSE_EVAL_TRUST_SPKI:?run python3 -m tools.browse_eval certificate and add --env-file .local/browse-eval/tls/compose.env}'
-      SSL_CERT_FILE: /etc/idp/browse-eval-ca.crt
-    volumes: ['../../.local/browse-eval/tls/ca.crt:/etc/idp/browse-eval-ca.crt:ro']
+    environment: *origins
     scale: 4
   browser-sessions:
     environment:

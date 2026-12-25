@@ -83,7 +83,7 @@ def main(argv=None) -> int:
     try:
         if a.command == "certificate":
             tls.make(out / "tls", forms.names())
-            print(f"written: {out / 'tls'} (site.pem, ca.crt, compose.env), good for {tls.DAYS} days. The stack has to be applied again with --env-file {out / 'tls' / 'compose.env'}")
+            print(f"written: {out / 'tls'} (site.pem, ca.crt, compose.env), good for {tls.DAYS} days. The stack has to be applied again with -f tools/browse_eval/compose.forms.yaml and --env-file {out / 'tls' / 'compose.env'}")
             return 0
         if a.command in ("setup", "remove"):
             if not a.model:
