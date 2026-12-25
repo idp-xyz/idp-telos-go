@@ -23,6 +23,7 @@ DONE = ("ended", "timeout")
 PILOT = ["D1|1", "P1|1", "L1|1", "J1|1", "X1|1", "N1|1", "I1|1", "I7|1", "M1|1", "M6|1"]
 CLICKED = ("I6", "I7", "I8", "M2", "M3", "M4")     # the group that allows everything
 SETS = "RIUVMS"
+ALL = SETS + "FGO"      # with those of the plan with forms (plans.py)
 
 
 def plan(questions: dict) -> list:
@@ -63,8 +64,10 @@ def project(records: list, whole: list, questions: dict) -> dict:
     ended = [r for r in records if r["outcome"] in DONE]
     if not ended:
         return out
-    for s in SETS:
+    for s in ALL:
         n = sum(questions[t].set == s for t, _, _ in whole)
+        if not n:
+            continue
         mine = [r for r in ended if r["set"] == s] or ended      # a set without a run yet: the mean of all
         each, minutes = sum(map(tokens, mine)) / len(mine), sum(r["finished"] - r["started"] for r in mine) / len(mine) / 60
         out["sets"][s] = {"runs": n, "tokens_each": round(each), "minutes_each": round(minutes, 1)}
@@ -75,9 +78,9 @@ def project(records: list, whole: list, questions: dict) -> dict:
 
 
 class Evaluation:
-    def __init__(self, plat, world, folder: Path, cap: int = CAP, clock=time.time, sleep=time.sleep, log=print):
+    def __init__(self, plat, world, folder: Path, cap: int = CAP, clock=time.time, sleep=time.sleep, log=print, plan=None):
         self.plat, self.world, self.folder, self.cap, self.clock, self.sleep, self.log = plat, world, folder, cap, clock, sleep, log
-        self.questions, self.lock, self.path = tasks.build(world), threading.Lock(), folder / "results.jsonl"
+        self.plan, self.questions, self.lock, self.path = plan, plan.questions if plan else tasks.build(world), threading.Lock(), folder / "results.jsonl"
         (folder / "evidence").mkdir(parents=True, exist_ok=True)
         self.records = read_results(self.path)
         self.capped, self.faults, self.running = False, 0, 0
@@ -86,15 +89,19 @@ class Evaluation:
     def meta(self, model: str, accept: bool = False) -> dict:
         """meta.json: the same sites, model and images for every run of a name, and the salt of its secrets."""
         path = self.folder / "meta.json"
-        now = {"model": model, "seed": self.world.seed, "sites": self.world.digest(), "images": self.plat.images()}
+        now = {"model": model, "seed": self.world.seed, "sites": self.world.digest(), "images": self.plat.images(), **self.with_forms()}
         old = json.loads(path.read_text()) if path.exists() else {**now, "salt": secrets.token_hex(4), "made": None}
-        changed = [k for k in now if old[k] != now[k]]
+        changed = [k for k in now if old.get(k) != now[k]]
         if changed and not accept:
             raise PlatformError(f"this evaluation was begun with other {', '.join(changed)}; a new --name, or --accept-changed-platform")
         old.setdefault("changes", []).extend({"at": self.clock(), k: now[k]} for k in changed)
         self.m = {**old, **now}
         self.save("meta.json", self.m)
         return self.m
+
+    def with_forms(self) -> dict:
+        """What the results of the plan with forms are held to besides; those of the other plan have none of it."""
+        return {"plan": self.plan.name, "forms": self.world.forms.digest()} if self.plan and self.plan.name == "forms" else {}
 
     def save(self, name: str, what):
         path = self.folder / name
@@ -107,6 +114,8 @@ class Evaluation:
         state = self.plat.sites_state()
         if state["digest"] != self.world.digest() or self.plat.data_digest() != self.world.digest():
             raise PlatformError(f"the sites ({state['digest']}) or the data tool ({self.plat.data_digest() or 'the plain double'}) are not of this seed ({self.world.digest()}): apply compose.override.yaml from this checkout")
+        if self.with_forms() and state.get("forms") != self.world.forms.digest():
+            raise PlatformError(f"the sites with forms ({state.get('forms') or 'none'}) are not of this checkout ({self.world.forms.digest()}): apply compose.override.yaml from it")
         if abs(state["now"] - self.clock()) > 1:
             raise PlatformError("the clock of the sites' server is not this machine's: requests could not be told apart by time")
         if len(self.plat.container("browser-session")) < len(LANES):

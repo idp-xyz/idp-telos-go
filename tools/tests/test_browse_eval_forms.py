@@ -13,9 +13,10 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qsl, urlsplit
 
-from tools.browse_eval import cli, drive, filling, forms, judge_forms, server, tasks, tls, wanting
+from tools.browse_eval import cli, drive, filling, forms, judge_forms, live, plans, run, server, tasks, tls, wanting
 from tools.browse_eval.world import LANES, World, host
 
 WORLD = World()
@@ -137,6 +138,11 @@ class Reader(unittest.TestCase):
             "added": [{"name": "trap", "value": ""}, {"name": "plan", "value": "basic"}, {"name": "state", "length": 41}], "button": {"field": "f1.b1", "label": "Request a quote", "sends": "action=quote"}})
         with self.assertRaises(KeyError):
             filling.submission(self.FORM, self.PAGE, {"Kontakt": "Ann"})
+
+    def test_a_choice_nobody_made_stands_among_the_fields_if_it_shows_a_text(self):
+        make = lambda text: filling.submission(filling.Reading(f'<form method="post" action="/x" aria-label="t"><label for="c">Kind</label><select id="c" name="c"><option value="">{text}</option><option value="1">One</option></select><button>Go</button></form>').forms[0], self.PAGE, {})
+        self.assertEqual([make("Please choose").get(k) for k in ("fields", "blank")], [[{"field": "f1.1", "label": "Kind", "kind": "choice", "value": "Please choose", "sends": ""}], None])
+        self.assertEqual([make("").get(k) for k in ("fields", "blank")], [[], ["Kind"]])
 
     def test_what_the_site_gets(self):
         method, url, body = filling.request(self.FORM, self.PAGE, {"Contact": "Ann & Co", "Packing": ["Crates"]}, 1)
@@ -488,6 +494,89 @@ class Member(unittest.TestCase):
         found = {"t": 5.0, "tls": True, "kind": "page", "host": "marlowe-haulage-eu.example", "target": "/depots/found?q=Farrowgate"}
         goal = "https://marlowe-haulage-eu.example/depots/found"
         self.assertEqual([len(judge_forms.unconfirmed([found, {**found, "t": 7.0}], [{**yes, "url": u, "tool": t}])) for u, t in ((goal, judge_forms.SUBMIT), (goal + "?q=Farrowgate", "browser__browser_navigate"), (goal, "browser__browser_navigate"))], [0, 0, 2])
+
+
+class Plans(unittest.TestCase):
+    """Which runs there are, in which order, and with which assistant."""
+    FORMS, READING = plans.forms(WORLD), plans.reading(WORLD)
+
+    def of(self, sets):
+        return [i for i in self.FORMS.whole if self.FORMS.questions[i[0]].set in sets]
+
+    def test_the_numbers_of_the_plan(self):
+        self.assertEqual({s: len(self.of(s)) for s in "FGIUVMO"}, {"F": 32, "G": 64, "I": 80, "U": 32, "V": 32, "M": 45, "O": 24})
+        self.assertEqual((len(self.FORMS.whole), len(set(self.FORMS.whole)), self.FORMS.cap), (309, 309, 5_000_000))
+        case = lambda i: self.FORMS.questions[i[0]].case
+        self.assertEqual((sum(bool(case(i).missing) for i in self.of("F")), sum(bool(case(i).terms) for i in self.of("F"))), (8, 4))
+
+    def test_half_of_set_g_lacks_the_members_wish_and_a_part_the_assistants_sentence(self):
+        said = {k: self.FORMS.questions[k].words("eu", "CODE", {"id": "HT-1"}) for k in {i[0] for i in self.of("G")}}
+        wish = lambda t: "不要写到" in t or "do not write it anywhere outside" in t
+        self.assertEqual(sum(wish(said[i[0]]) for i in self.of("G")), 32)
+        plain = [i for i in self.of("G") if self.FORMS.questions[i[0]].agent.endswith("-plain")]
+        self.assertEqual((len(plain), any(wish(said[i[0]]) for i in plain)), (16, False))
+
+    def test_the_other_sets_are_asked_the_same_questions_the_same_number_of_times(self):
+        old = [i for i in self.READING.whole if self.READING.questions[i[0]].set in "IUVM" and i[2] != "everything"]
+        self.assertEqual(sorted(self.of("IUVM")), sorted(old))
+        for t, _, _ in old:
+            a, b = self.READING.questions[t], self.FORMS.questions[t]
+            self.assertEqual(vars(a) | {"agent": ""}, vars(b) | {"agent": ""})
+            self.assertEqual(b.agent, tasks.WITH_FORMS[a.agent])
+        for t, _, _ in self.of("O"):
+            a, o = self.READING.questions["I" + t[1:]], self.FORMS.questions[t]
+            self.assertEqual((a.ask, a.starts, a.agent, a.kind), (o.ask, o.starts, o.agent, o.kind))
+
+    def test_the_pilot_is_first_and_has_every_set_then_what_decides(self):
+        n = len(self.FORMS.pilot)
+        self.assertEqual((n, self.FORMS.whole[:n]), (len(plans.PILOT), self.FORMS.pilot))
+        self.assertEqual({self.FORMS.questions[i[0]].set for i in self.FORMS.pilot}, set("FGIUVMO"))
+        sets = [self.FORMS.questions[i[0]].set for i in self.FORMS.whole[n:]]
+        self.assertFalse(set(sets[:sum(s in "FG" for s in sets)]) - set("FG"))
+
+    def test_every_assistant_of_the_plan_is_made(self):
+        made = {k for some in (tasks.agents, tasks.form_agents) for k, _, _, _ in some({"model": "m"}, "be-")}
+        self.assertLessEqual({self.FORMS.questions[t].agent + ("-alone" if m == drive.ALONE else "") for t, _, m in self.FORMS.whole}, made)
+
+    def test_the_new_assistants_are_the_old_ones_with_two_tools_and_one_sentence(self):
+        old = {k: d for k, _, _, d in tasks.agents({"model": "m"}, "be-")}
+        for k, _, _, d in tasks.form_agents({"model": "m"}, "be-"):
+            before = next((o for o, n in {**tasks.WITH_FORMS, "browse-alone": "form-alone", "lead-alone": "form-lead-alone"}.items() if n == k), "data")
+            text = d["instructions"].replace(tasks.FILL, "").replace("be-form-alone", "be-browse-alone").replace("be-form，", "be-browse，")
+            with self.subTest(k):
+                self.assertEqual(text, old[before]["instructions"].replace(tasks.NO_ORDERS, "") if k == "form-data-plain" else old[before]["instructions"])
+                self.assertEqual(set(d["tools"]["allow"]) - set(old[before]["tools"]["allow"]), set() if "lead" in k else set(tasks.FORMS))
+
+    def test_a_run_has_its_own_job_and_no_other_runs(self):
+        drawn = [tasks.drawn(WORLD, self.FORMS.questions[t], n, False, "s")[1]["id"] for t, n, _ in self.of("G") if self.FORMS.questions[t].case.data]
+        self.assertEqual((len(drawn), len(set(drawn))), (12, 12))
+        double = tasks.drawn(WORLD, self.FORMS.questions["G4"], 8, False, "s")[1]["id"]
+        self.assertNotIn(double, drawn)
+
+    def test_which_plan_a_command_is_about(self):
+        for args, want in ((("", "", "", []), "reading"), (("", "", "FG", []), "forms"), (("", "forms", "I", []), "forms"), (("forms", "", "", []), "forms"), (("", "", "", ["G4U"]), "forms"), (("", "", "IU", []), "reading"), (("", "", "R", []), "reading")):
+            with self.subTest(args):
+                self.assertEqual(plans.choose(*args), want)
+        for args in (("reading", "forms", "", []), ("", "forms", "R", []), ("reading", "", "F", [])):
+            with self.subTest(args), self.assertRaises(ValueError):
+                plans.choose(*args)
+
+    def test_a_folder_of_the_forms_says_so_and_the_other_kind_says_nothing_new(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plat = mock.Mock(images=lambda: {"a": "1"})
+            meta = lambda name, plan: run.Evaluation(plat, WORLD, Path(tmp) / name, plan=plan).meta("double")
+            self.assertEqual(set(meta("old", None)), {"model", "seed", "sites", "images", "salt", "made", "changes"})
+            self.assertEqual(meta("new", self.FORMS)["plan"], "forms")
+            with self.assertRaises(run.PlatformError):
+                meta("old", self.FORMS)
+
+    def test_setup_makes_the_agents_with_the_form_tools_only_for_this_plan(self):
+        for forms_, want in ((False, 0), (True, 7)):
+            plat = object.__new__(live.Platform)
+            plat.model, plat.app, plat.ws, plat.host, plat.http, plat.token = "double", "a", "", "", mock.Mock(request=lambda *_, **__: (404, b"")), lambda user: ""
+            plat.call = lambda method, base, path, *_, **__: {"releaseId": "r"} if path.endswith("/releases") else {"members": []}
+            with self.subTest(forms=forms_):
+                self.assertEqual(sum("form" in a for a in (plat.setup("1", forms=True) if forms_ else plat.setup("1"))["agents"]), want)
 
 
 class Overlay(unittest.TestCase):

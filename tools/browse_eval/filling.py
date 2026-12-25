@@ -122,7 +122,7 @@ def submission(form: dict, page: str, values: dict, number: int = 1, button: int
     for f in fields(form):
         value = values.get(f["label"], f["now"])
         goes, one = sent(f, value), {"field": f["field"].replace("f1.", f"f{number}."), "label": f["label"], "kind": f["kind"]}
-        if not value or goes in ([], [""]):
+        if not value or f["kind"] != "choice" and goes in ([], [""]):       # a choice that shows 请选择 and sends nothing stands among the fields all the same
             out["blank"].append(f["label"])
         elif f["kind"] == "tick":
             out["fields"].append({**one, "sends": goes[0]})

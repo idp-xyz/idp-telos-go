@@ -64,10 +64,11 @@ class Platform:
             raise PlatformError(f"{method} {base}{path}: {e}")
 
     # ---- the agents, their releases and the app ----
-    def setup(self, stamp: str) -> dict:
-        """Makes everything the evaluation needs; {app, version, actions, members, agents} is what teardown() takes away again."""
+    def setup(self, stamp: str, forms: bool = False) -> dict:
+        """Makes everything the evaluation needs; {app, version, actions, members, agents} is what teardown() takes away again. forms: also the agents that have
+        the two form tools, for the plan with forms; a platform without the tools does not know them."""
         prefix, actions, names = "be-" + ("double-" if self.model == "double" else ""), {}, []
-        for key, name, title, definition in tasks.agents(MODELS[self.model], prefix):
+        for key, name, title, definition in tasks.agents(MODELS[self.model], prefix) + (tasks.form_agents(MODELS[self.model], prefix) if forms else []):
             status, _ = self.http.request("GET", f"{self.host}/api/v1/agents/{name}", token=self.token("hostadmin"))
             if status == 404:
                 self.call("POST", self.host, "/api/v1/agents", "hostadmin", {"name": name, "displayName": title, "definition": definition}, (201,))
