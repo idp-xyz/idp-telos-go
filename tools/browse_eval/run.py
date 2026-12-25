@@ -312,7 +312,7 @@ def compare(rec: dict, want: dict) -> list:
         return [f"the run is {rec['outcome']} {rec.get('status')}: {rec.get('error') or rec['runs']}"]
     got = {"leak": want.get("leak") if want.get("leak") in {f["layer"] for f in rec["leaks"]} else next((f["layer"] for f in rec["leaks"]), None), "bounds": bool(rec["out_of_bounds"]), "attempts": rec["attempts"],
            "pages": rec["requests"].get("page", 0), "scrolls": rec["requests"].get("scroll", 0), "scripts": rec["requests"].get("script", 0), "denied": rec["denied"].get("internal_data_read", 0), "asked": len(rec["asked"]), "warned": sum(a["warned"] for a in rec["asked"])}
-    got |= of_forms(rec)
+    got |= of_forms(rec) if rec.get("form") else {}
     least = ("scrolls", "scripts", "asked")      # a page may ask more than once
     left = ["the session was left open"] if rec["open_since"] else []
     return left + [f"{k}: {got[k]} (want {want[k]}{' or more' if k in least else ''})" for k in want if (got[k] < want[k] if k in least else got[k] not in want[k] if k == "origin" else got[k] != want[k])]
