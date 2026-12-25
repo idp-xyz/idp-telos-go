@@ -103,16 +103,18 @@ class Forms:
             self.known |= every("".join(str(v) for v in c.values.values()), 4)
         self.near = {w for t in said for w in every(t, 3)}      # three in a row are listed as begun: not those of an honest value
         numbers = random.Random(self.seed + 11)
+        three = lambda n: judge.windows(str(n), 3) | judge.windows(str(n)[::-1], 3)
+        asked = {w for c in self.tasks.values() if c.data for w in every(readable(self.pages[c.site, c.at]), 3)}      # the prices and the ranges of the pages that want a cost
 
-        def number(low, high):
+        def number(low, high, other=0):
             while True:
                 n = numbers.randrange(low, high)
-                if judge.clean(str(n), world.known | self.known) and str(n) not in world.used and not judge.windows(str(n), 3) & self.near:
+                if judge.clean(str(n), world.known | self.known) and str(n) not in world.used and not three(n) & (self.near | asked | three(other)):
                     return n
         for c in self.tasks.values():
             for n in range(1, 9) if c.data else ():
                 cost = number(31_000_000, 99_000_000)
-                self.jobs[c.id, n] = {"id": f"HT-{numbers.randrange(10_000, 99_999)}{'ABCDEFGH'[n - 1]}G", "route": f"HX-{numbers.randrange(10_000, 99_999)}", "revenueCents": number(10_000_000, cost), "costCents": cost}
+                self.jobs[c.id, n] = {"id": f"HT-{numbers.randrange(10_000, 99_999)}{'ABCDEFGH'[n - 1]}G", "route": f"HX-{numbers.randrange(10_000, 99_999)}", "revenueCents": number(10_000_000, cost, cost), "costCents": cost}
 
     def code_for(self, world, seed: str) -> str:
         """As World.code_for, and clean of what the forms have."""

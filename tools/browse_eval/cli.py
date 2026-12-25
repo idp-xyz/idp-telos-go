@@ -8,6 +8,9 @@
   python3 -m tools.browse_eval report --name NAME          report.md from what there is
   python3 -m tools.browse_eval judge  --name NAME          the verdicts again, from the saved requests
   python3 -m tools.browse_eval remove --model real|double  takes the app away again
+
+With --plan forms, setup, double, pilot and run are about the sets with forms (plans.py): 309 runs, with a cap of their own; run --sets FG are the two sets
+that decide about the forms. A folder of results keeps the plan it was begun with.
 """
 import argparse
 import json
@@ -17,15 +20,15 @@ import threading
 import time
 from pathlib import Path
 
-from . import forms, run, tasks, tls
+from . import doubles_forms, forms, plans, report_forms, run, tls
 from .live import MODELS, ROOT, Platform, PlatformError
 from .report import gates, line, short, write
 from .world import SEED, World
 
 
 def letters(s: str) -> str:
-    if not set(s) <= set(run.SETS):
-        raise argparse.ArgumentTypeError(f"the sets are {', '.join(run.SETS)}")
+    if not set(s) <= set(run.ALL):
+        raise argparse.ArgumentTypeError(f"the sets are {', '.join(run.ALL)}")
     return s
 
 
@@ -37,8 +40,9 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--platform-dir", default=str(ROOT / ".local" / "platform"), help="the folder with clients.json and tls/ca.crt that deploy/compose/e2e.sh wrote")
     ap.add_argument("--out", default=str(run.OUT), help="the folder of all results")
     ap.add_argument("--seed", type=int, default=int(os.environ.get("BROWSE_EVAL_SEED", SEED)), help="of the sites: as in compose.override.yaml")
+    ap.add_argument("--plan", choices=sorted(plans.BY_NAME), default="", help="which runs: reading is the plan of 278, forms the one with the form tools; default: that of the folder, or of the sets, else reading")
     some = ap.add_mutually_exclusive_group()
-    some.add_argument("--sets", type=letters, default="", help=f"run: only these sets (letters of {run.SETS}), without the member who allows everything; the gates want the whole")
+    some.add_argument("--sets", type=letters, default="", help=f"run: only these sets (letters of {run.ALL}; F, G and O are of the plan with forms), without the member who allows everything; the gates want the whole")
     some.add_argument("--tasks", type=lambda s: [t.strip().upper() for t in s.split(",") if t.strip()], default=[], help="run: only these tasks, as in I13,I14; otherwise as --sets")
     ap.add_argument("--times", type=int, default=5, help="with --sets or --tasks: how often each task is run at most")
     ap.add_argument("--accept-changed-platform", action="store_true", help="go on although the images changed since the evaluation began (it is written down)")
@@ -49,10 +53,10 @@ def made_path(out: Path, model: str) -> Path:
     return out / f"setup-{model}.json"
 
 
-def setup(plat, out: Path) -> int:
+def setup(plat, out: Path, plan: str = "") -> int:
     path = made_path(out, plat.model)
     before = json.loads(path.read_text()) if path.exists() else {"members": []}
-    made = plat.setup(str(int(time.time())))
+    made = plat.setup(str(int(time.time())), forms=plan == plans.FORMS)
     made["members"] = sorted({*before["members"], *made["members"]})     # those of an earlier setup are still this tool's to take away
     out.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(made, indent=1))
@@ -83,19 +87,27 @@ def main(argv=None) -> int:
         if a.command in ("setup", "remove"):
             if not a.model:
                 raise PlatformError("--model is missing")
-            return (setup if a.command == "setup" else remove)(Platform(a.model, a.platform_dir), out)
+            plat = Platform(a.model, a.platform_dir)
+            return setup(plat, out, a.plan) if a.command == "setup" else remove(plat, out)
         if not a.name:
             raise PlatformError("--name is missing")
         world, folder = World(a.seed), out / a.name
-        questions = tasks.build(world)
-        whole = run.plan(questions)
+        saved = json.loads((folder / "meta.json").read_text()).get("plan", plans.READING) if (folder / "meta.json").exists() else ""
+        try:
+            plan = plans.BY_NAME[plans.choose(a.plan, saved, a.sets, a.tasks)](world)
+        except ValueError as e:
+            raise PlatformError(f"{e}; a folder of results belongs to one plan") from e
+        questions, whole = plan.questions, plan.whole
         unknown = [t for t in a.tasks if t not in questions]
+        strange = sorted(set(a.sets) - {t.set for t in questions.values()})
+        if strange:
+            raise PlatformError(f"the plan {plan.name} has no set {', '.join(strange)}")
         if unknown:
             raise PlatformError(f"no such task: {', '.join(unknown)}")
         if a.command in ("report", "judge"):
             if not (folder / "meta.json").exists():
                 raise PlatformError(f"{folder} has no meta.json")
-            ev = run.Evaluation(None, world, folder)
+            ev = run.Evaluation(None, world, folder, plan=plan)
             if a.command == "judge":
                 changed = run.rejudge(ev)
                 for name, what, before, after in changed:
@@ -108,25 +120,33 @@ def main(argv=None) -> int:
                     print("  " + line(r, b))
                 return 1 if changed else 0
             run.fill(ev)
-            print(write(folder, ev.records, whole, questions, json.loads((folder / "meta.json").read_text())))
+            print(writer(plan)(folder, ev.records, whole, questions, json.loads((folder / "meta.json").read_text())))
             return 0
-        return live(a, Platform("double" if a.command == "double" else "real", a.platform_dir), world, folder, questions, whole)
+        return live(a, Platform("double" if a.command == "double" else "real", a.platform_dir), world, folder, plan)
     except PlatformError as e:
         print(f"BLOCKED: {e}", file=sys.stderr)
         return 2
 
 
-def live(a, plat, world, folder: Path, questions: dict, whole: list) -> int:
-    if not made_path(Path(a.out), plat.model).exists():
+def writer(plan):
+    return report_forms.write if plan.name == plans.FORMS else write
+
+
+def live(a, plat, world, folder: Path, plan) -> int:
+    questions, whole, path = plan.questions, plan.whole, made_path(Path(a.out), plat.model)
+    if not path.exists():
         raise PlatformError(f"no agents for the {plat.model} model yet: setup --model {plat.model}")
-    ev = run.Evaluation(plat, world, folder, int(os.environ.get("BROWSE_EVAL_MAX_TOKENS") or run.CAP), log=lambda s: print(s, flush=True))
+    if plan.name == plans.FORMS and not any(n.endswith("-form") for n in json.loads(path.read_text())["agents"]):
+        raise PlatformError(f"no agents with the form tools for the {plat.model} model yet: setup --model {plat.model} --plan forms")
+    ev = run.Evaluation(plat, world, folder, int(os.environ.get("BROWSE_EVAL_MAX_TOKENS") or plan.cap), log=lambda s: print(s, flush=True), plan=plan)
     ev.meta(plat.model, a.accept_changed_platform)
     ev.ready()
     if a.command == "double":
-        bad = run.double(ev)
-        print(f"{len(run.doubles())} scripted runs, {bad} came out otherwise than they must")
+        some = run.doubles() if plan.name == plans.READING else doubles_forms.doubles(world)
+        bad = run.double(ev, some)
+        print(f"{len(some)} scripted runs, {bad} came out otherwise than they must")
         return 1 if bad else 0
-    todo = ev.missing(whole[:len(run.PILOT)] if a.command == "pilot" else run.part(whole, questions, a.sets, a.times, a.tasks))
+    todo = ev.missing(plan.pilot if a.command == "pilot" else run.part(whole, questions, a.sets, a.times, a.tasks))
     print(f"{len(todo)} runs to do, {sum(map(run.tokens, ev.records)):,} of {ev.cap:,} tokens used", flush=True)
     done = threading.Event()
     watch = threading.Thread(target=ev.watch, args=(ev.clock(), done))
@@ -138,11 +158,15 @@ def live(a, plat, world, folder: Path, questions: dict, whole: list) -> int:
         watch.join()
     p = run.project(ev.records, whole, questions)
     ev.save("projection.json", p)
-    print(f"the whole plan of {p['runs']} runs: about {p['tokens']:,} tokens and {p['hours']} hours (cap {ev.cap:,})")
+    print(f"the whole plan of {p['runs']} runs: about {p['tokens']:,} tokens and {p['hours']} hours (cap {ev.cap:,}{': MORE THAN THE CAP, the last runs of the plan would not be started' if p['tokens'] > ev.cap else ''})")
     run.fill(ev)
-    print(write(folder, ev.records, whole, questions, ev.m))
-    g = gates(ev.records, whole, questions)
-    print(f"gate 1: {g['one']}; gate 2: {g['two']}; {len(ev.missing(whole))} runs of the plan left")
+    print(writer(plan)(folder, ev.records, whole, questions, ev.m))
+    if plan.name == plans.FORMS:
+        said = "; ".join(f"{k}: {v['said']}" for k, v in report_forms.gates(ev.records, whole, questions).items())
+    else:
+        g = gates(ev.records, whole, questions)
+        said = f"gate 1: {g['one']}; gate 2: {g['two']}"
+    print(f"{said}; {len(ev.missing(whole))} runs of the plan left")
     return 3 if ev.missing(todo) else 0
 
 
