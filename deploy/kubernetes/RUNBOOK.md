@@ -442,6 +442,7 @@ idp-web 若要用每日配额，要先给它建库（`idp-web migrate`、`ensure
 | compose：所有令牌都被拒（`UNAUTHENTICATED … invalid token`），各服务取 Keycloak 的 JWKS 超时；`edge` 上别的容器连 Keycloak 的 `edge` 地址超时，经 `upstream` 却通，Keycloak 的网卡收不到任何包 | Docker 留下的 raw 表 PREROUTING 规则（"direct routing" 保护：`ip daddr <地址> iifname != "br-…" drop`）属于一个已经不存在的网桥，却还卡着这个地址（2026-12-15：`192.168.80.4`，Docker 重启也不清）；新网络碰巧分到同一个地址，发往它的包被丢 | `sudo iptables-save -t raw \| grep <Keycloak 的 edge 地址>`（`docker inspect` 看地址），**只有规则里的 `-i br-…` 网桥已经不存在时**才删（`sudo iptables -t raw -D PREROUTING …`）；别碰别的项目的规则（如 `idp-dev` 的 `172.18.x`）。预防：compose 的 `edge`（唯一有发布端口的网络）固定用 `10.253.80.0/24`（和 `ingestnet` 一样），不再用默认地址池，免得和别处留下的规则撞地址。**2026-12-23 又出过一次，这回在专用子网自己里面**（`10.253.80.4`）：机器在一次 compose 验收跑到一半时重启，重启后清理那次的网络时 Docker 漏掉了一条规则，新建的网络把同一个地址分给了 Keycloak。`deploy/compose/e2e.sh` 现在在取令牌之前先从 `edge` 上探一次 Keycloak，不通就 `BLOCKED` 并指到这一行。没有 sudo 时可以经一个特权容器、用主机的网络来看和删——**先列出来，确认那个网桥不存在、且只有这一条**，再删这一条 |
 | compose：沙箱的运行失败，`sandbox_run` 答 `the sandbox failed to complete the request`，沙箱日志里 `docker: HTTP 400: all predefined address pools have been fully subnetted`；或 `docker compose up` 建网络时同样的报错 | Docker 的默认地址池在整台机器上只够约三十个网络（`172.17`–`172.31` 各一个 /16，`192.168.0.0/16` 切成 16 个 /20，与宿主网卡同段的不能用）。别的 compose 项目占着（停了的项目也占着，直到 `down`），沙箱给每个带网络的运行临时建的网络就没有网段了。平台自己的 compose 从第 28、29 批起每个网络都有固定网段（`10.253.77`、`10.253.80`–`10.253.87`），不再占默认池；沙箱的运行网络仍然从默认池取 | `docker network ls` 看有多少个；对不再用的项目 `docker compose -p <项目> down`（只动你自己的项目），或 `docker network prune` 清掉没有容器的网络（会清掉所有项目的空网络，那些项目下次 `up` 时重建）。要根治，在 `/etc/docker/daemon.json` 里配更大的 `default-address-pools` 并重启 Docker |
 | Pod `ImagePullBackOff`，日志 `proxyconnect tcp: 127.0.0.1:45221 … refused` | 节点继承了宿主的代理 | 把镜像加载进节点；`imagePullPolicy: IfNotPresent` 或 `:dev` 标签 |
+| 某个智能体每次都失败，失败信息是 `model call failed: status_400` | 提供方拒绝了请求的形状 | 看 idp-host worker 日志里那次运行的 `model call failed`：`provider_code` 与 `provider_param` 说明是哪一处。`invalid_json_schema` 是输出格式不合它的严格模式：去掉那个提供方的 `strict: true`，或者改那份 Schema |
 | `check.py`：`nothing-left-behind` 失败，列出 `persistentvolumeclaim/…` | 上一次检查崩了或被中断，留下了工作区 | `kubectl -n idp-sandbox-runs delete pvc --all`，或等 30 分钟空闲回收 |
 | `kind load docker-image`：`ctr … images import … failed` | containerd 镜像存储保存了全平台 | `docker save --platform linux/amd64` 再 `kind load image-archive` |
 | Docker 拉 Hub / quay：`TLS handshake timeout` | 守护进程不走 shell 的代理 | `crane pull IMG f.tar` + `docker load` |
@@ -1131,7 +1132,7 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 
 **迁移 0021（idp-host）：** `runs.wait_until`、两个部分索引（`runs_wait_sweep`、`runs_deadline_sweep`），按租户逐个回填（每条语句都带 `tenant_id`），已结束的运行清掉 11 个密封列。**没有 CHECK。** 同以往的迁移：先停 API 与 worker 再迁移，升级后启动。
 
-**之后的 CHECK 迁移（D260）：** "终态运行不持有密封列"（`runs_terminal_purged`）要等没有旧实例在跑再加。升级到带 0021 的版本后，旧版本的实例若还在跑，会让已结束的运行再带上凭据列（旧 `Finish` 终态时只清 5 个，其余 6 个仍可能写进去）。这条迁移要先清、再加约束、再校验：`UPDATE runs SET credential = NULL, credential_expires_at = NULL, credential_refresh = NULL, credential_ref = NULL, credential_renewing_until = NULL, credential_renew_token = NULL, cmi_credential = NULL, cmi_credential_ref = NULL, cmi_renewing_until = NULL, cmi_renew_token = NULL, file_tickets = NULL WHERE status IN ('COMPLETED','FAILED','CANCELED')`（按租户逐个，写法照 0017），然后 `ALTER TABLE runs ADD CONSTRAINT runs_terminal_purged CHECK (…) NOT VALID`，最后 `VALIDATE CONSTRAINT`。没有这样清就加，会在有旧实例时让它们结束运行失败。
+**之后的 CHECK 迁移（D260；第三十五批已经加上，是迁移 0025，下面这段是当时写的理由）：** "终态运行不持有密封列"（`runs_terminal_purged`）要等没有旧实例在跑再加。升级到带 0021 的版本后，旧版本的实例若还在跑，会让已结束的运行再带上凭据列（旧 `Finish` 终态时只清 5 个，其余 6 个仍可能写进去）。这条迁移要先清、再加约束、再校验：`UPDATE runs SET credential = NULL, credential_expires_at = NULL, credential_refresh = NULL, credential_ref = NULL, credential_renewing_until = NULL, credential_renew_token = NULL, cmi_credential = NULL, cmi_credential_ref = NULL, cmi_renewing_until = NULL, cmi_renew_token = NULL, file_tickets = NULL WHERE status IN ('COMPLETED','FAILED','CANCELED')`（按租户逐个，写法照 0017），然后 `ALTER TABLE runs ADD CONSTRAINT runs_terminal_purged CHECK (…) NOT VALID`，最后 `VALIDATE CONSTRAINT`。没有这样清就加，会在有旧实例时让它们结束运行失败。
 
 **成员会注意到的名字规则（D239、D262、D264、sandbox D41–D43）：** 文字不被改写，只拿掉不显示的字符（Unicode 属性 Cf、默认可忽略、变体选择符，三个仓库同一组）与双向控制；交付的名字经过"去不显示字符 → SafeName → NFKC → SafeName"，结果必须再走一遍不变，由 HOST 写进 schema 标了名字的那个属性，沙箱只在过滤什么也不改时接受，否则拒绝。因此：
 - 全角冒号 `：` 会被去掉，全角括号 `（）` 变成 `()`；全角斜线 `／`、`＼` 变成 `-`（`收入／支出.xlsx` → `收入-支出.xlsx`）；`document_export` 的名字要补 `.pdf` 再检查，过长的截断后以空格或点结尾的由下一遍修剪；
@@ -1144,6 +1145,22 @@ idp-host `mtc`（D236–D266）、idp-sandbox（D41–D43）、idp-workspace（`
 **残留（ADR D236–D266）：** 调用方（frontend）工具的参数宿主不判；终态运行的刷新令牌没有吊销（只清库里的密封列，不通知网关）；其他工具（不是成员文字、不交付文件的）的参数与结果原样写入，是否也要遮蔽等决定人回答；升级前已写入的被拒文字仍留在 `run_events`，不回溯清理；去掉不显示的字符会损伤交付文字里合法的 ZWJ/ZWNJ 与表情的 U+FE0F。
 
 **验收：** compose，`EMBED=double`，`select --changed idp-host`、`idp-sandbox`、`idp-workspace` 的并集 29 条路径（idp-host `mtc` ac5d9fd、idp-sandbox `mtc` e67781d、idp-workspace `mtc` 31b2a66，其余为 main）：29 条、108 项通过，路径合计 554 秒、整个脚本 666 秒；`verify` 通过；迁移 0021 在新库上干净地应用；沙箱的 schema 变了，e2e 每次从头发现并批准目录，没有要重新生成的夹具。PATH J2 新增 J2f（被拒的成员文字不留在任何地方，包括要确认的发布件）、J2g（名字被拒、全角标点原样、`／` 变成 `-`）、J2h（清扫：等待确认的运行与等待子运行的父运行，11 个密封列为空）、J2i（步数用尽的抢救不交带禁用词的文件）。
+
+## 升级须知（第三十五批：OpenAI 严格模式下的界面、远端智能体的错误、迁移的缺口，2026-12-25）
+
+提交：idp-host 4362a88、idp-cmi 924707b、idp-workspace d013bd1、idp-mcp f722b50、idp-mcp-bridge 4fbea8a、idp-web 7e01357。本节与 BOM 在同一个提交里。契约与清单都没有变；idp-host 有一条迁移（0025），别的组件没有。BOM 里 idp-browser 从 6e5efbc 换成 4b5ea02，只改了文档，镜像没有变。
+
+- **生成式界面可以用 OpenAI 的严格模式了。** 提供方设 `structuredOutput: {mode: json_schema, strict: true}` 时，界面智能体以前每次都是 400（`invalid_json_schema`：有固定值的字段没写类型）。现在 HOST 发出去的那一份会补上类型。没设 `strict: true` 的提供方，发出去的与以前逐字节相同。为了绕开它另设过一个不带 `structuredOutput` 的提供方的，可以改回来：智能体换提供方，要发布一份新的发布件。
+- **模型拒绝请求时，日志里看得到是哪一类。** 以前只有状态码。现在 `model call failed` 那一行多了 `provider_code`、`provider_param`、`provider_type`（例如 `invalid_json_schema`、`text.format.schema`、`invalid_request_error`），提供方没给就是空的。429 与 5xx 重试时，每试一次也有一行。它说的那句话仍然不记：里面可能有成员的内容。
+- **远端（A2A）智能体失败时，它的错误原文带"不可信"标记进入上下文**，也过输入护栏，与工具服务的错误一样。升级之前已经在对话里的旧消息没有这个标记，不追溯。
+- **`migrate` 发现缺了较早的迁移就拒绝，并说出是哪个文件**（六个组件都是）：`migrations missing from the database although later ones ran: …`，什么都不跑。以前是无声跳过。看到它时不要直接补跑：后面的迁移可能已经改了它要改的东西，先对着那个文件看库里现在的结构，再决定补什么，补完把那一行写进 `schema_migrations`。服务启动时的检查没有变，仍只看最大的编号。
+- **数据库保证结束了的运行不留凭据**（idp-host 迁移 0025，约束 `runs_terminal_purged`）。迁移先把已结束的运行再清一遍，再加约束。
+
+**升级**：六个组件互不依赖，次序随意；idp-host 照常先迁移再启动。**从 2026-12-16 以前的版本（迁移 0021 之前）直接升上来的**，先停掉所有旧的 idp-host 再迁移：那时的程序结束运行时不清全部凭据列，会被约束拦下，运行结束不了。升级前想先看有没有缺口，对每个库执行 `SELECT count(*), max(version) FROM schema_migrations`：两个数应当相等。
+
+**回滚**：idp-host 退回上一版之前，执行 `ALTER TABLE runs DROP CONSTRAINT runs_terminal_purged; DELETE FROM schema_migrations WHERE version = 25;`（属主连接）。不用恢复数据库：这条迁移没有改表的结构，上一版的程序本来就满足这条约束。别的组件直接换回镜像。
+
+**验收（2026-12-25，`EMBED=double`）**：六个组件的镜像都从上面的提交重新构建；compose 全部 45 条路径、201 项通过，路径合计 1209 秒、整个脚本 1296 秒；`verify` 通过。没有跑 kind 全量：清单、网络策略、沙箱运行时与 kind 脚本都没有动（`tests/ACCEPTANCE.md`）。升级与回滚在真的 PostgreSQL 上用前后两版 idp-host 走过一遍；负责人的试用环境由 0024 迁移上来。
 
 ## 升级须知（浏览器第 2 层第八批的补充：表单的评测，与因此改的填表说明，2026-12-25）
 
@@ -1415,7 +1432,7 @@ idp-host（D400–D406、D410–D412、D420–D422，契约 `idp.telos.host` 1.2
 
 **升级次序：先 idp-workspace，后 idp-host。** 旧的 Workspace 把等确认期间的新事件 `idp.host/message.received` 当成"运行继续了"，收件箱条目会误写成"运行中"。反过来没有问题：新的 Workspace 遇到旧的 HOST，插话时告诉成员"当前版本还不支持在运行中插话，请等它结束再发"，草稿留在框里。
 
-**回滚 idp-host 要恢复数据库备份。** 旧程序不认识迁移 0023、0024，拒绝启动；备份之后收下的插话会丢。0023 与 0024 在同一个版本里，不能只装后一个：`Migrate` 只看库里最大的版本号，缺的那一个会被无声跳过。
+**回滚 idp-host 要恢复数据库备份。** 旧程序不认识迁移 0023、0024，拒绝启动；备份之后收下的插话会丢。0023 与 0024 在同一个版本里，不能只装后一个：`Migrate` 只看库里最大的版本号，缺的那一个会被无声跳过（第三十五批起会拒绝并说出缺哪个）。
 
 ### 运行中插话
 

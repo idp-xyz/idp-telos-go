@@ -10,17 +10,17 @@ contracts:
 components:
 - name: idp-mcp
   repository: idp-xyz/idp-mcp
-  commit: d9f8478bc385fbee0dd71841f7a7994ed6bfae55
+  commit: f722b50882678e06a3f0b4d40df188aadca18f34
   clean: true
   contract:
     namespace: idp.telos.mcp
     version: 1.5.0
   image:
     reference: idp-mcp:dev
-    id: sha256:69008be068e7219223512ec6e6942b45f46e7559b4654c742682f09797712dce
+    id: sha256:64d9abe08342a748965ce28ca913f4e5c577c16649e36c1241b3ed1ec7f25a64
 - name: idp-host
   repository: idp-xyz/idp-host
-  commit: 609183f87bed4b3fa2a4b7537f6a6e10bd365a6f
+  commit: 4362a8858f159f970015ed6d70012cb8e96ae76c
   clean: true
   vendored:
     idp-eii: 4896d8bbeb0740c3a549948af1d0f01ce0eaa19c
@@ -29,7 +29,7 @@ components:
     version: 1.26.0
   image:
     reference: idp-host:dev
-    id: sha256:84be9a78abd06e993ac87b5da90f144eb3825bcde48efbcdd661b048943ce01e
+    id: sha256:5f3d23a67a39c775c2301d30353f679f6e53fe6a13f8d8b2e8a839d7c72074cc
 - name: idp-eer
   repository: idp-xyz/idp-eer
   commit: e4188b523bda8eff2e1a192e7ca74fce19440594
@@ -39,17 +39,17 @@ components:
     id: sha256:7c821e40e2f37557e8a313e83dec75ca0db5cb00900d9d66b3a7c6552e94ee82
 - name: idp-cmi
   repository: idp-xyz/idp-cmi
-  commit: 1933bab898e1cc32eb7573641c6729f63a7b98b3
+  commit: 924707bdf110b6d6cbd6c264d370bfeb452ccd16
   clean: true
   contract:
     namespace: idp.telos.cmi
     version: 1.9.0
   image:
     reference: idp-cmi:dev
-    id: sha256:bc7b24d2e0f29e98c3fc47bcaf33df49534f919889e1907fc195f92d74396cdd
+    id: sha256:050a974a5eed7df049874a04c1022664bf97739bd0ec54083317432e74003b2b
 - name: idp-workspace
   repository: idp-xyz/idp-workspace
-  commit: 313f53d18f4ceeb30b7ece235c8b152c46268f46
+  commit: d013bd130c8576029485a348c2a6c2069b4a3d49
   clean: true
   vendored:
     idp-eii: 4896d8bbeb0740c3a549948af1d0f01ce0eaa19c
@@ -58,7 +58,7 @@ components:
     version: 1.9.0
   image:
     reference: idp-workspace:dev
-    id: sha256:cd60899d1e7b66aace23f3917c38366e3c830a5730d2bf34bca892680b412375
+    id: sha256:4832ffcd1e0c1751af044ac23f50a62ad7b24b2707bfa252972947adf6b8caf9
 - name: idp-sandbox
   repository: idp-xyz/idp-sandbox
   commit: 1857c507c8627dd4745cb314d7c51c047682dab2
@@ -68,21 +68,21 @@ components:
     id: sha256:e46cb1358b1d1ba5add8b13bb8ec5080048adb1689d31adeaf82892691b33191
 - name: idp-web
   repository: idp-xyz/idp-web
-  commit: 4a917842c9b4b3b32153575f7536b6cac321e9ec
+  commit: 7e013571b13699e5f4b922c5ab18e040326d4eba
   clean: true
   image:
     reference: idp-web:dev
-    id: sha256:c3328bcd71539d375da2417f883f14610754ff32f3e69454d944044412e88a2d
+    id: sha256:5e7c6835d938763a9a40d63e194f2558195f8be36ffefb16f72e67c7ab66872f
 - name: idp-mcp-bridge
   repository: idp-xyz/idp-mcp-bridge
-  commit: c3591f8f43e593770f83bccc4175095071c03dd1
+  commit: 4fbea8ab2054d850fe4ca82fee1207e097bb0cde
   clean: true
   image:
     reference: idp-mcp-bridge:dev
-    id: sha256:1c50764a199f2760dadda25a60c000dc18ffd11c9929004bfdd7880fd06203fc
+    id: sha256:60790f1fd29539c0f126c3328bb7311e6b6ee6899fd7c50c424f36c34c777b1c
 - name: idp-browser
   repository: idp-xyz/idp-browser
-  commit: 6e5efbcb6707343dcafb3d5934b3f4354de8a38a
+  commit: 4b5ea02d365389dae5e85911975e4ef70eb5ef08
   clean: true
   image:
     reference: idp-browser:dev
