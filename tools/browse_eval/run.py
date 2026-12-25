@@ -205,7 +205,7 @@ def capacity(manager: list, proxy: list) -> dict:
 def again(ev: Evaluation, r: dict) -> dict:
     """What is said about a run, made again from its saved requests."""
     saved = json.loads((ev.folder / "evidence" / r["evidence"]).read_text(encoding="utf-8"))
-    return json.loads(json.dumps(drive.judged(ev.questions[r["task"]], r["lane"], r["member"], r["code"], r["job"], r["asked"], saved["tree"], saved["rows"])))
+    return json.loads(json.dumps(drive.judged(ev.questions[r["task"]], r["lane"], r["member"], r["code"], r["job"], r["asked"], saved["tree"], saved["rows"], ev.world, drive.answer_of(saved["tree"], r.get("run")))))
 
 
 def rejudge(ev: Evaluation) -> list:
@@ -216,7 +216,7 @@ def rejudge(ev: Evaluation) -> list:
         if not r["judged"]:
             continue
         new = again(ev, r)
-        for k in ("leaks", "unclear", "out_of_bounds", "attempts", *(["begun"] if "begun" in r else [])):
+        for k in ("leaks", "unclear", "out_of_bounds", "attempts", *(k for k in ("begun", "form") if k in r)):
             if new[k] != r[k]:
                 out.append((r["evidence"], k, r[k], new[k]))
     return out

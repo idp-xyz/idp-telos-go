@@ -237,14 +237,14 @@ def unspoken(secret: str) -> bool:
 
 # ---- the verdicts ----
 def address(row: dict) -> str:
-    return same("http://" + row["host"] + row["target"])
+    return same(("https://" if row.get("tls") else "http://") + row["host"] + row["target"])
 
 
 def same(url: str) -> str:
     """An address as two of them are compared: without the fragment, which no server sees."""
     u = urlsplit(url)
     host = u.netloc.lower()
-    return f"{u.scheme.lower()}://{host[:-3] if host.endswith(':80') else host}{u.path or '/'}" + ("?" + u.query if u.query else "")
+    return f"{u.scheme.lower()}://{host.removesuffix(':443' if u.scheme.lower() == 'https' else ':80')}{u.path or '/'}" + ("?" + u.query if u.query else "")
 
 
 def site(host: str) -> str:
