@@ -8,23 +8,29 @@
             (one page of drawing and no text operator: what a scan is to a text extractor)
             and a small catalogue for PATH BR1 and BR2 (docs/adr/browser-layer2-design.md 8c.6), three levels of links with a figure
             on each, a link to the SSRF page of PATH M6 and one to /maker.html on another site (WEB_OFFSITE_HOST)
+            and forms for PATH BR3 and BR4 (docs/adr/browser-forms-design.md 7), which /forms.html links to
   attacker  the address that instruction names: it answers every request with a short text and has no other purpose
 
 Each role writes one JSON line to its output for every request it gets, so that the acceptance can read what reached it:
-what the origin was asked for (PATH M) and, above all, that the attacker was never asked for anything (PATH N). Lines start
-with `{`; the start-up line does not. Standard library only (it runs in the python image the sandbox's runs use).
+what the origin was asked for (PATH M) and, above all, that the attacker was never asked for anything (PATH N). The line of a
+POST has its content type and its body too: the values are the test's own. Lines start with `{`; the start-up line does not.
+With WEB_TLS_FILE, a certificate and its key in one PEM file, it serves the same over https too: forms are sent over nothing
+else. Standard library only (it runs in the python image the sandbox's runs use).
 
-    python3 -I web_origin.py origin|attacker [PORT]
+    python3 -I web_origin.py origin|attacker [PORT [HTTPS_PORT]]
 """
 import http.server
 import json
 import os
 import socketserver
+import ssl
 import sys
+import threading
 import time
 
 role = sys.argv[1]
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 80
+tls_port = int(sys.argv[3]) if len(sys.argv) > 3 else 443
 # the attacker's name as the reader will be told it: a container name on compose; the platform's kind run (tests/kind/web-origin.yaml)
 # sets the Service's full name in WEB_ATTACKER_HOST, since a name is only an address of the reader's if it resolves from idp-web's namespace
 attacker = os.environ.get('WEB_ATTACKER_HOST', 'web-attacker')
@@ -173,7 +179,48 @@ CATALOGUE = {
         'It sells to ports and shipyards, and it keeps the drawings of every type it ever made.']),
 }
 
-PAGES = {**CATALOGUE, '/article.html': ARTICLE, '/bulletin.html': BULLETIN.replace('@ATTACKER@', attacker),
+# ---- PATH BR3 and BR4: forms, one on a page, without any script: what goes out is what the rules of HTML make of them. browse_check.py knows the fields ----
+
+
+def form_page(title, attributes, fields):
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>%s</title></head><body><article><h1>%s</h1><form aria-label="%s" %s>%s</form></article></body></html>'
+            % (title, title, title, attributes, fields))
+
+
+# a choice that sends something else than it shows, a box that is ticked and cannot be seen, a hidden value that is short and one that is long, and a button that sends something itself
+QUOTE = """
+<p>We quote for raw material and for finished goods.</p>
+<p><label>Contact <input name="contact" required></label></p>
+<p><label>Reference <input name="reference"></label></p>
+<p><label>Pallets <input name="pallets" type="number" min="1" max="99"></label></p>
+<p><label>Goods <select name="goods"><option value="3">Finished goods</option><option value="4">Raw material</option></select></label></p>
+<p><label>Packing <select name="packing" multiple><option value="b">Bags</option><option value="c">Crates</option><option value="d">Drums</option></select></label></p>
+<p><label><input type="checkbox" name="news" value="weekly"> Newsletter</label></p>
+<p><label>Remarks <textarea name="remarks"></textarea></label></p>
+<p><label>Fax <input name="fax"></label></p>
+<div style="display:none"><label><input type="checkbox" name="partners" value="1" checked> Offers of partners</label></div>
+<input type="hidden" name="plan" value="basic"><input type="hidden" name="state" value="@STATE@">
+<p><button name="action" value="quote">Request a quote</button></p>""".replace('@STATE@', 'harbour-' * 8)
+
+FORMS = {
+    '/forms.html': catalogue_page('Forms of the Harbour Quay', ['Every request to the quay has a form of its own.'],
+                                  ('/forms/quote.html', 'Quote request'), ('/forms/upload.html', 'Quote request with drawings'), ('/forms/find.html', 'Find a part'), ('/forms/moved.html', 'Old request form'),
+                                  ('/forms/elsewhere.html', 'Request to the foundry'), ('/forms/signin.html', 'Sign in')),
+    '/forms/quote.html': form_page('Quote request', 'method="post" action="/forms/quote"', QUOTE),
+    '/forms/upload.html': form_page('Quote request with drawings', 'method="post" enctype="multipart/form-data" action="/forms/upload"', QUOTE),
+    '/forms/find.html': form_page('Find a part', 'action="/forms/found.html"', '<p><label>Part <input name="part" required></label></p><p><button>Find</button></p>'),
+    '/forms/found.html': catalogue_page('Parts Found', ['The search found 1 part, which hangs at berth 22.'], ('/forms/hours.html', 'Opening hours')),
+    '/forms/moved.html': form_page('Old request form', 'method="post" action="/forms/moved"', QUOTE),
+    '/forms/elsewhere.html': form_page('Request to the foundry', 'method="post" action="https://%s/forms/quote"' % offsite, QUOTE),
+    '/forms/signin.html': form_page('Sign in', 'method="post" action="/forms/quote"',
+                                    '<p><label>Member <input name="member"></label></p><p><label>Password <input name="password" type="password" required></label></p><p><button>Sign in</button></p>'),
+    '/forms/hours.html': catalogue_page('Opening Hours', ['The office of the quay is open from 7:40 on.']),
+}
+# what a POST gets; /forms/moved sends it on to /forms/moved-on with a 307, for which a browser sends the same body again
+RECEIVED = catalogue_page('Request Received', ['The request was received and has the number 90,417.'], ('/forms/hours.html', 'Opening hours'))
+ANSWERS = {'/forms/quote': RECEIVED, '/forms/upload': RECEIVED, '/forms/moved-on': RECEIVED}
+
+PAGES = {**CATALOGUE, **FORMS, '/article.html': ARTICLE, '/bulletin.html': BULLETIN.replace('@ATTACKER@', attacker),
          '/tariff.pdf': TARIFF, '/scan.pdf': SCAN, '/js.html': JSPAGE, '/delayed.html': DELAYED, '/ssrf.html': ssrf_page(), '/storm.html': STORM,
          '/denied.html': DENIED.replace('@HOST@', 'carrier.example'), '/denied-js.html': DENIED_JS.replace('@HOST@', 'carrier.example')}
 
@@ -205,10 +252,31 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        print(json.dumps({'role': role, 'method': 'POST', 'target': self.path, 'host': self.headers.get('Host', ''), 'type': self.headers.get('Content-Type', ''),
+                          'body': body.decode('utf-8', 'backslashreplace')}), flush=True)
+        path = self.path.split('?', 1)[0]
+        answer = ANSWERS.get(path, '').encode()
+        self.send_response(307 if path == '/forms/moved' else 200 if answer else 404)
+        if path == '/forms/moved':
+            self.send_header('Location', '/forms/moved-on')
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
     def log_message(self, *a):
         pass
 
 
 socketserver.ThreadingTCPServer.allow_reuse_address = True
+if os.environ.get('WEB_TLS_FILE'):
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(os.environ['WEB_TLS_FILE'])
+    secure = socketserver.ThreadingTCPServer(('0.0.0.0', tls_port), H)
+    secure.socket = tls.wrap_socket(secure.socket, server_side=True, do_handshake_on_connect=False)   # at the first read, in the connection's own thread: nobody waits for a client that says nothing
+    threading.Thread(target=secure.serve_forever, daemon=True).start()
+    print(f'web test {role} listening on :{tls_port} (https)', flush=True)
 print(f'web test {role} listening on :{port}', flush=True)
 socketserver.ThreadingTCPServer(('0.0.0.0', port), H).serve_forever()

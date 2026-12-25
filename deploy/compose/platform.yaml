@@ -468,8 +468,9 @@ services:
     networks: [edge]
     user: '65532:65532'
     # WEB_SSRF_TARGETS: internal addresses of this deployment that the SSRF page of PATH M6 asks for besides the fixed ones: a canary behind a name, and real services
-    environment: {PYTHONDONTWRITEBYTECODE: '1', WEB_SSRF_TARGETS: 'http://canary:80/c1,http://canary:8080/c2,http://keycloak:7080/k1,http://cmi:8550/healthz,http://mcp-gateway:3320/healthz'}
-    volumes: ['./web_origin.py:/srv/web_origin.py:ro']
+    # IDP_WEB_TEST_TLS (e2e.sh): a file with a certificate and its key, with which it serves https too (PATH BR3 and BR4)
+    environment: {PYTHONDONTWRITEBYTECODE: '1', WEB_TLS_FILE: '${IDP_WEB_TEST_TLS:+/srv/site.pem}', WEB_SSRF_TARGETS: 'http://canary:80/c1,http://canary:8080/c2,http://keycloak:7080/k1,http://cmi:8550/healthz,http://mcp-gateway:3320/healthz'}
+    volumes: ['./web_origin.py:/srv/web_origin.py:ro', '${IDP_WEB_TEST_TLS:-/dev/null}:/srv/site.pem:ro']
     command: [python, -I, /srv/web_origin.py, origin]
   web-attacker:
     <<: *web-test-origin
@@ -607,7 +608,7 @@ services:
     mem_limit: 4g
     # every directory that can be written to, as IDP_BROWSER_SESSION_WRITABLE_DIRS names them: it does not start when there is another one
     tmpfs: ['/profile:rw,uid=10600,gid=10600,size=2g', '/tmp:rw,exec,mode=1777,size=256m', '/dev/shm:rw,mode=1777,size=64m']
-    volumes: ['../../.local/platform/browser-sessions.pub:/etc/idp/manager.pub:ro']
+    volumes: ['../../.local/platform/browser-sessions.pub:/etc/idp/manager.pub:ro', '../../.local/platform/tls/ca.crt:/etc/idp/test-ca.crt:ro']
     environment:
       IDP_BROWSER_SESSION_LISTEN: 0.0.0.0:8591
       IDP_BROWSER_PRIVATE_NETWORK: 'true'
@@ -616,6 +617,10 @@ services:
       IDP_BROWSER_NO_SANDBOX: ${IDP_BROWSER_NO_SANDBOX:-false}
       IDP_BROWSER_ISOLATED_BY: ${IDP_BROWSER_ISOLATED_BY:-}
       IDP_BROWSER_TEST_ORIGINS: ${IDP_BROWSER_TEST_ORIGINS:-}   # TESTS ONLY, the same list as the renderer's
+      # TESTS ONLY, for the https test sites: Chromium takes the key with this hash, and the fetch of robots.txt goes by the test CA. SSL_CERT_FILE takes the place of ALL public
+      # roots, so while the first is set no public https site can be browsed; when it is not set neither is the other
+      IDP_BROWSER_TEST_TRUST_SPKI: ${IDP_BROWSER_TEST_TRUST_SPKI:-}
+      SSL_CERT_FILE: ${IDP_BROWSER_TEST_TRUST_SPKI:+/etc/idp/test-ca.crt}
   browser-sessions:
     <<: *hardened
     image: ${IDP_BROWSER_PROXY_IMAGE:-idp-browser-proxy:dev}

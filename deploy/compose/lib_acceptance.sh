@@ -53,6 +53,17 @@ acceptance_report() {   # the table; a path that was open (the script failed ins
   _acc report --timings "$TIMINGS" --mode "$ACC_MODE" --embed "$EMBED" || true
 }
 
+# ---- the https test sites (deploy/compose/web_origin.py; PATH BR3 and BR4): a certificate of the test CA for these names, with its key in one file, $L/tls/site.pem ----
+# Needs from the caller: L with tls/ca.crt and tls/ca.key. Prints the SHA-256 of its public key: Chromium has no test CA, and takes this one key (IDP_BROWSER_TEST_TRUST_SPKI)
+site_certificate() {   # site_certificate DAYS NAME...
+  local days="$1" t="$L/tls"; shift
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=$1" -keyout "$t/site.key" -out "$t/site.csr" 2>/dev/null
+  printf 'subjectAltName=%s\n' "$(printf 'DNS:%s,' "$@" | sed 's/,$//')" > "$t/site.ext"
+  openssl x509 -req -in "$t/site.csr" -CA "$t/ca.crt" -CAkey "$t/ca.key" -CAcreateserial -days "$days" -extfile "$t/site.ext" -out "$t/site.crt" 2>/dev/null
+  cat "$t/site.crt" "$t/site.key" > "$t/site.pem"; chmod 644 "$t/site.pem"   # read by the container's user; a throw-away key
+  openssl x509 -in "$t/site.crt" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A
+}
+
 # ---- H6: the CMI's erasure is a four-eyes operation (idp-cmi D82; docs/adr/h6-erasure-design.md section 3) ----
 # An eraser (eli, role cmi-eraser) requests with an Idempotency-Key, another eraser (eva) approves, and the erasure takes effect at the approval; the administrator can only read its status.
 # Needs from the caller: CMI, `user_token NAME`, `field`. cmi_erasure_request BODY prints the erasure's id (201, awaiting_approval); cmi_erasure_approve ID (200, pending); cmi_erasure_wait ID [SECONDS]

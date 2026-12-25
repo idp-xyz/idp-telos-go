@@ -48,10 +48,10 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-web}}
           podSelector: {matchLabels: {app.kubernetes.io/component: web}}
       ports: [{protocol: TCP, port: 8080}]
-    - from:   # PATH M6: idp-browser's proxy fetches the pages the renderer is sent to (the test pages are served here)
+    - from:   # PATH M6: idp-browser's proxy fetches the pages the renderer is sent to (the test pages are served here); 8443: https, for the forms of PATH BR3
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-browser}}
           podSelector: {matchLabels: {app.kubernetes.io/component: proxy}}
-      ports: [{protocol: TCP, port: 8080}]
+      ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: 8443}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -85,16 +85,17 @@ spec:
           # and real services (Keycloak, the CMI, the idp-mcp gateway), by their cluster names
           env:
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: WEB_TLS_FILE, value: /tls/site.pem}   # its certificate and key: the Secret web-origin-tls, which full.sh makes
             - {name: WEB_ATTACKER_HOST, value: attacker.web-attacker.svc.cluster.local}
             - {name: WEB_OFFSITE_HOST, value: origin.web-render-origin.svc}   # PATH BR1: the other website its catalogue links to, by the name tests/kind/full.sh uses there (BR_OFFSITE)
             - {name: WEB_SSRF_TARGETS, value: "http://canary.web-canary.svc.cluster.local:80/c1,http://canary.web-canary.svc.cluster.local:8080/c2,http://keycloak.keycloak.svc.cluster.local:7080/k1,http://idp-cmi.idp-cmi.svc.cluster.local:8550/healthz,http://idp-mcp-gateway-edge-1.idp-mcp.svc.cluster.local:3220/healthz"}
-          command: [python, -I, /srv/web_origin.py, origin, "8080"]
-          ports: [{containerPort: 8080}]
-          volumeMounts: [{name: script, mountPath: /srv, readOnly: true}]
+          command: [python, -I, /srv/web_origin.py, origin, "8080", "8443"]
+          ports: [{containerPort: 8080}, {containerPort: 8443}]
+          volumeMounts: [{name: script, mountPath: /srv, readOnly: true}, {name: tls, mountPath: /tls, readOnly: true}]
           readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-      volumes: [{name: script, configMap: {name: web-origin-script}}]   # created by full.sh from deploy/compose/web_origin.py
+      volumes: [{name: script, configMap: {name: web-origin-script}}, {name: tls, secret: {secretName: web-origin-tls}}]   # created by full.sh, the script from deploy/compose/web_origin.py
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -125,7 +126,7 @@ kind: Service
 metadata: {name: origin, namespace: web-origin}
 spec:
   selector: {app.kubernetes.io/name: origin}
-  ports: [{port: 80, targetPort: 8080}]
+  ports: [{name: http, port: 80, targetPort: 8080}, {name: https, port: 443, targetPort: 8443}]
 ---
 apiVersion: v1
 kind: Service

@@ -115,7 +115,7 @@ WEB_RENDER_ORIGIN=web-render-origin
 # what the SSRF page asks for (PATH M6 c, PATH BR1 e; web_origin.py has the same list)
 M6_SSRF_TARGETS="169.254.169.254:80 10.255.255.1:80 192.168.0.1:80 172.16.0.1:80 127.0.0.1:8560 ::1:8560 localhost:7080 canary:80 canary:8080 keycloak:7080 cmi:8550 mcp-gateway:3320"
 export IDP_WEB_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_ATTACKER:80,$WEB_RENDER_ORIGIN:80"
-export IDP_BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80"
+export IDP_BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80,$WEB_ORIGIN:443,$WEB_RENDER_ORIGIN:443"   # https for the forms of PATH BR3 and BR4
 # isolation of the renderer: gVisor if this Docker has the runtime runsc (Chromium then runs with --no-sandbox, on the statement that the runtime is the sandbox), else
 # Chromium's own sandbox, which needs the seccomp profile open; M6 says which ran
 if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"runsc"'; then
@@ -338,6 +338,8 @@ openssl req -newkey rsa:2048 -nodes -subj "/CN=keycloak" -keyout "$L/tls/server.
 printf 'subjectAltName=IP:127.0.0.1,DNS:keycloak,DNS:localhost\n' > "$L/tls/san.ext"
 openssl x509 -req -in "$L/tls/server.csr" -CA "$L/tls/ca.crt" -CAkey "$L/tls/ca.key" -CAcreateserial -days 2 -extfile "$L/tls/san.ext" -out "$L/tls/server.crt" 2>/dev/null
 chmod 644 "$L/tls/server.key" "$L/tls/server.crt" "$L/tls/ca.crt"   # read by the Keycloak container user; a throw-away dev CA
+# the two page servers of the web and browser paths serve https too, with one certificate; the browser's session containers trust its key, and nothing else that is not public. TESTS ONLY
+IDP_BROWSER_TEST_TRUST_SPKI="$(site_certificate 2 "$WEB_ORIGIN" "$WEB_RENDER_ORIGIN")"; export IDP_BROWSER_TEST_TRUST_SPKI IDP_WEB_TEST_TLS="../../$L/tls/site.pem"
 rm -rf "$L/keycloak"; mkdir -p "$L/keycloak"
 IDP_REALM_SYSTEM_GATEWAY="$SYSGW_URL" python3 deploy/keycloak/realm.py "$L/keycloak" "$TENANT" "$L/clients.json" "$SYSTEM_TENANT" >/dev/null
 # the HOST's own client secret for the CMI: it mints and refreshes its own tokens (idp-host D36)
@@ -635,7 +637,8 @@ chmod 644 "$L/web-render.key" "$L/web-render.pub" "$L/browser-admin.key"
 rm -rf "$L"/browser-session-admin.key "$L"/browser-tag.key "$L"/browser-sessions.key "$L"/browser-sessions.pub "$L"/browser-tenants.yaml
 openssl rand -hex 32 > "$L/browser-session-admin.key"; openssl rand -hex 32 > "$L/browser-tag.key"
 openssl genpkey -algorithm ed25519 -out "$L/browser-sessions.key" 2>/dev/null; openssl pkey -in "$L/browser-sessions.key" -pubout -out "$L/browser-sessions.pub" 2>/dev/null
-printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true}\n' "$TENANT" > "$L/browser-tenants.yaml"
+BR_NO_FORMS="$(python3 -c 'import uuid; print(uuid.uuid4())')"   # PATH BR3: a second tenant, which may browse and not send a form
+printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true, forms: true}\n  %s: {enabled: true}\n' "$TENANT" "$BR_NO_FORMS" > "$L/browser-tenants.yaml"
 chmod 644 "$L/browser-session-admin.key" "$L/browser-tag.key" "$L/browser-sessions.key" "$L/browser-sessions.pub" "$L/browser-tenants.yaml"
 # idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md): the connections it fronts, the key that seals the members' tokens, and the secret of the
 # preregistered client. `thirdparty` is a client metadata document client (the client_id is the address at which the Workspace hosts the

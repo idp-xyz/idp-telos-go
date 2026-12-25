@@ -35,6 +35,8 @@
 #   PATH BR1 an agent browses a site that bob confirmed (idp-browser's layer 2, docs/adr/browser-layer2-design.md): the steps are deploy/compose/path_br1.sh, shared
 #           with deploy/compose/e2e.sh; here a pod that had a session is deleted and another one takes its place, and what runs Chromium is isolated as M6 says. The
 #           tenants file that lets this run's tenant browse is in the overlay this script renders; with MODEL=live it is NOT_RUN
+#   PATH BR3 the agent fills in a web form and sends it once bob has confirmed exactly that (docs/adr/browser-forms-design.md): the steps are deploy/compose/path_br3.sh,
+#           shared with deploy/compose/e2e.sh. Forms go out over https only: the two page servers have a certificate of the test CA, which the overlay tells the session pods of
 #   PATH O  a third party's MCP server with the member's own OAuth authorization, through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md section 4):
 #           the steps are deploy/compose/path_o.sh, shared with deploy/compose/e2e.sh (bob connects, his run reaches the third party with his token and
 #           nothing of TELOS, alice is told to authorize, an expired token is refreshed, a wrong iss stores nothing, bob disconnects, no secret is in
@@ -283,6 +285,7 @@ openssl req -newkey rsa:2048 -nodes -subj "/CN=postgresql.databases.svc.cluster.
 PGSAN=""; for n in postgresql postgresql-rw postgresql-ro postgresql-r; do PGSAN+="DNS:$n,DNS:$n.databases,DNS:$n.databases.svc,DNS:$n.databases.svc.cluster.local,"; done
 printf 'subjectAltName=%sDNS:localhost\nextendedKeyUsage=serverAuth\n' "$PGSAN" > "$L/tls/pg-san.ext"
 openssl x509 -req -in "$L/tls/pg.csr" -CA "$L/tls/ca.crt" -CAkey "$L/tls/ca.key" -CAcreateserial -days 30 -extfile "$L/tls/pg-san.ext" -out "$L/tls/pg.crt" 2>/dev/null
+SITE_SPKI="$(site_certificate 30 "$BR_SITE" "$BR_OFFSITE")"   # PATH BR3: the two page servers' https (lib_acceptance.sh); the session pods are told the hash of the key and the CA, in the overlay below
 IDP_REALM_GATEWAY="$GATEWAY_URL" IDP_REALM_SYSTEM_GATEWAY="$SYSGW_URL" IDP_REALM_SHELL="$WS" python3 deploy/keycloak/realm.py "$L/keycloak" "$TENANT" "$L/clients.json" "$SYSTEM_TENANT" >/dev/null
 secret_of() { python3 -c "import json,sys; d=json.load(open('$L/clients.json')); print(d['users'].get(sys.argv[1]) or d[sys.argv[1]])" "$1"; }
 SYSTEM_SUBJECT="$(python3 -c "import json; print(json.load(open('$L/clients.json'))['ids']['idp-cmi-ingest'])")"   # the `sub` of the CMI's ingest tokens (a fixed id in the realm)
@@ -313,7 +316,7 @@ cp tests/kind/web-origin.yaml "$L/overlay/web-origin.yaml"
 # (tests/kind/gvisor-node.sh installs it in a throwaway cluster), else Chromium's own sandbox (no runtimeClass, --no-sandbox off, the seccomp profile open for it);
 # M6 says which ran. The patches go by the place of a variable in the list, so each first tests the name there: a manifest that has moved on fails the render
 cp tests/kind/browser-origin.yaml "$L/overlay/browser-origin.yaml"
-BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80,$BR_SITE:80,$BR_OFFSITE:80"   # the long names for M6, the short ones for BR1
+BROWSER_TEST_ORIGINS="$WEB_ORIGIN:80,$WEB_RENDER_ORIGIN:80,$BR_SITE:80,$BR_OFFSITE:80,$BR_SITE:443,$BR_OFFSITE:443"   # the long names for M6, the short ones for BR1; https for the forms of BR3
 RENDER_URL=http://idp-browser.idp-browser.svc.cluster.local:8590/render   # as shipped (IDP_BROWSER_CALLER_AUDIENCE): the audience of idp-web's signature
 if kubectl get runtimeclass gvisor >/dev/null 2>&1; then
   BROWSER_ISOLATION="gVisor (RuntimeClass gvisor, runsc), Chromium --no-sandbox"
@@ -373,8 +376,9 @@ YAML
 # dailySearches: 3 is the daily quota PATH M3 uses up (PATH M searches once, M3 the other two and is refused the next; M3 then zeroes the
 # count so that PATH N has its own searches)
 printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true, openUrl: true, dailySearches: 3, alwaysRender: [%s]}\n' "$TENANT" "$WEB_RENDER_ORIGIN" > "$L/overlay/web-tenants.yaml"
-# PATH BR1: this run's tenant may browse; the shipped file has nobody
-printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true}\n' "$TENANT" > "$L/overlay/browser-tenants.yaml"
+# PATH BR1 and BR3: this run's tenant may browse and send forms, and a second one (BR3) may only browse; the shipped file has nobody
+BR_NO_FORMS="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+printf 'default: {enabled: false}\ntenants:\n  %s: {enabled: true, forms: true}\n  %s: {enabled: true}\n' "$TENANT" "$BR_NO_FORMS" > "$L/overlay/browser-tenants.yaml"
 cat > "$L/overlay/tenants.yaml" <<EOF
 default:
   hosts: []
@@ -440,6 +444,10 @@ patches:
   - target: {kind: Deployment, name: idp-browser-session, namespace: idp-browser-sessions}
     patch: |-
       - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_BROWSER_TEST_ORIGINS, value: "$BROWSER_TEST_ORIGINS"}}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_BROWSER_TEST_TRUST_SPKI, value: "$SITE_SPKI"}}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: SSL_CERT_FILE, value: /etc/idp/test-ca/ca.crt}}   # for robots.txt; in the place of ALL public roots: no public https site can be browsed in this cluster
+      - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: test-ca, mountPath: /etc/idp/test-ca, readOnly: true}}
+      - {op: add, path: /spec/template/spec/volumes/-, value: {name: test-ca, configMap: {name: idp-browser-test-ca}}}
   - target: {kind: Deployment, name: idp-sandbox-egress, namespace: idp-sandbox}
     patch: |-
       - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: IDP_EGRESS_ALLOW_PRIVATE, value: "true"}}
@@ -707,7 +715,9 @@ openssl genpkey -algorithm ed25519 -out "$L/browser-sessions.key" 2>/dev/null; o
 mksecret idp-browser idp-browser-sessions-signing-key --from-file=manager.key="$L/browser-sessions.key"
 kubectl -n idp-browser-sessions create configmap idp-browser-session-manager-key --from-file=manager.pub="$L/browser-sessions.pub" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 mksecret idp-browser idp-browser-sessions-tag-key --from-literal=tag.key="$(openssl rand -hex 32)"
+kubectl -n idp-browser-sessions create configmap idp-browser-test-ca --from-file=ca.crt="$L/tls/ca.crt" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 for ns_ in web-origin web-attacker web-render-origin web-canary; do kubectl -n "$ns_" create configmap web-origin-script --from-file=web_origin.py=deploy/compose/web_origin.py >/dev/null; done
+for ns_ in web-origin web-render-origin; do mksecret "$ns_" web-origin-tls --from-file=site.pem="$L/tls/site.pem"; done
 # idp-sandbox: the key its service signs a run's egress credential with and its proxy verifies it with (D21)
 mksecret idp-sandbox idp-sandbox-egress-key --from-literal=egress.key="$(openssl rand -hex 32)"
 # KB3 (idp-cmi D62, D67, D70): the key that signs and verifies the CMI's file-endpoint tickets, the secret of the CMI's workload client, the key the SYSTEM gateway signs the caller it forwards with
@@ -1668,12 +1678,9 @@ echo "PASS: PATH M6h — probe pods against idp-browser (${M6H}): only idp-web's
 path_end M6; else path_skip M6; fi
 fi
 
-# ---- PATH BR1: an agent browses a site that bob confirmed (idp-browser's layer 2; docs/adr/browser-layer2-design.md 8c.6; the steps are in deploy/compose/path_br1.sh and browse_check.py, shared with the compose acceptance, and use the
-# model double's steps: flow). What they need to know of this cluster, as deploy/compose/browse_config.sh names it: ----
-if want BR1; then path_start BR1
-if [[ "$MODEL" == live ]]; then
-  echo "NOT_RUN: PATH BR1 uses the model double's steps flow (MODEL=fake)"
-else
+# ---- PATH BR1 and BR3: an agent browses a site that bob confirmed (idp-browser's layer 2; docs/adr/browser-layer2-design.md 8c.6), and fills in and sends a form there (docs/adr/browser-forms-design.md 7). The steps are in
+# deploy/compose/path_br1.sh, path_br3.sh and browse_check.py, shared with the compose acceptance, and use the model double's steps: flow. What they need to know of this cluster, as deploy/compose/browse_config.sh names it: ----
+if { want BR1 || want BR3; } && [[ "$MODEL" != live ]]; then
 BR_KC=(kubectl --context "kind-$CLUSTER")
 BR_MODE=kubernetes BR_REPLICAS="$("${BR_KC[@]}" -n idp-browser-sessions get deploy idp-browser-session -o jsonpath='{.spec.replicas}')" BR_FRESH_S=300
 BR_LOG_ORIGIN=("${BR_KC[@]}" -n web-origin logs deploy/origin) BR_LOG_OFFSITE=("${BR_KC[@]}" -n web-render-origin logs deploy/origin) BR_LOG_CANARY=("${BR_KC[@]}" -n web-canary logs deploy/canary)
@@ -1687,9 +1694,22 @@ GATEWAY_AUDIENCE="$GATEWAY_URL" GATEWAY_LOCAL=http://127.0.0.1:17320/mcp
 for port_ in 17595 17596 17597; do for _ in $(seq 1 60); do (exec 3<>"/dev/tcp/127.0.0.1/$port_") 2>/dev/null && break; sleep 1; done; done
 # PATH M6h's last probe pod has the proxy's label: until it is gone the proxy's Service may send the manager to it
 kubectl -n idp-browser wait --for=delete pod/probe --timeout=120s >/dev/null 2>&1 || true
-source deploy/compose/path_br1.sh
+fi
+if want BR1; then path_start BR1
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH BR1 uses the model double's steps flow (MODEL=fake)"
+else
+  source deploy/compose/path_br1.sh
 fi
 path_end BR1; else path_skip BR1; fi
+
+if want BR3; then path_start BR3
+if [[ "$MODEL" == live ]]; then
+  echo "NOT_RUN: PATH BR3 uses the model double's steps flow (MODEL=fake)"
+else
+  source deploy/compose/path_br3.sh
+fi
+path_end BR3; else path_skip BR3; fi
 
 if want O; then path_start O
 # ---- PATH O: a third party's MCP server with the member's own OAuth authorization, through idp-mcp-bridge (plan idp-mcp-bridge-oauth-plan.md section 4) ----

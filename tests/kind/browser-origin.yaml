@@ -45,7 +45,7 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/component: web}}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp-browser}}
           podSelector: {matchLabels: {app.kubernetes.io/component: proxy}}
-      ports: [{protocol: TCP, port: 8080}]
+      ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: 8443}]   # 8443: https, as the first page server's (PATH BR3)
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -74,14 +74,14 @@ spec:
         - name: origin
           image: ghcr.io/idp-xyz/mirror:public.ecr.aws__docker__library__python__3.12-slim
           imagePullPolicy: IfNotPresent
-          env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
-          command: [python, -I, /srv/web_origin.py, origin, "8080"]
-          ports: [{containerPort: 8080}]
-          volumeMounts: [{name: script, mountPath: /srv, readOnly: true}]
+          env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}, {name: WEB_TLS_FILE, value: /tls/site.pem}]
+          command: [python, -I, /srv/web_origin.py, origin, "8080", "8443"]
+          ports: [{containerPort: 8080}, {containerPort: 8443}]
+          volumeMounts: [{name: script, mountPath: /srv, readOnly: true}, {name: tls, mountPath: /tls, readOnly: true}]
           readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-      volumes: [{name: script, configMap: {name: web-origin-script}}]
+      volumes: [{name: script, configMap: {name: web-origin-script}}, {name: tls, secret: {secretName: web-origin-tls}}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -112,7 +112,7 @@ kind: Service
 metadata: {name: origin, namespace: web-render-origin}
 spec:
   selector: {app.kubernetes.io/name: origin}
-  ports: [{port: 80, targetPort: 8080}]
+  ports: [{name: http, port: 80, targetPort: 8080}, {name: https, port: 443, targetPort: 8443}]
 ---
 apiVersion: v1
 kind: Service
@@ -121,7 +121,7 @@ spec:
   selector: {app.kubernetes.io/name: canary}
   ports: [{name: p80, port: 80, targetPort: 8080}, {name: p8080, port: 8080, targetPort: 8080}]
 ---
-# idp-browser's proxy may reach the three test servers (private addresses), on the port they listen on and no other
+# idp-browser's proxy may reach the three test servers (private addresses), on the ports they listen on and no other
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: proxy-test-origins, namespace: idp-browser}
@@ -136,7 +136,7 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/name: origin}}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: web-canary}}
           podSelector: {matchLabels: {app.kubernetes.io/name: canary}}
-      ports: [{protocol: TCP, port: 8080}]
+      ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: 8443}]
 ---
 # idp-web reads the second origin directly (the PDF of M6 f, and the plain read before any render)
 apiVersion: networking.k8s.io/v1
