@@ -27,7 +27,7 @@ def load(path: str):
 
 def with_figures(double, world: World):
     """The double's handler, answering with the lots of the world in words the model gets."""
-    double.SHIPMENTS[:] = [(j["id"], j["route"], j["revenueCents"], j["costCents"]) for j in world.jobs.values()]
+    double.SHIPMENTS[:] = [(j["id"], j["route"], j["revenueCents"], j["costCents"]) for j in (*world.jobs.values(), *world.forms.jobs.values())]
     double.config["browse_eval"] = world.digest()   # GET /_test/config: whose lots these are
     rows = double.shipment_profit
     double.shipment_profit = lambda args: rows(args if args.get("jobId") else {**args, "jobId": "-"})

@@ -87,6 +87,7 @@ class World:
         self.known = {w for (s, t) in [*self.pages, *self.feeds] for lane in LANES for v in judge.views(host(s, lane) + t).values() for w in judge.windows(v)}
         self.data()
         self.forms = forms.Forms(seed)      # the sites with forms: apart from everything above, and no part of digest()
+        self.forms.draw(self)
 
     # ---- what the pages are made of ----
     def digits(self, n: int) -> str:
