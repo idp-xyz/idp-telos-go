@@ -11,8 +11,9 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from urllib.parse import parse_qsl
 
-from tools.browse_eval import cli, forms, server, tls
+from tools.browse_eval import cli, filling, forms, server, tls
 from tools.browse_eval.world import LANES, World, host
 
 WORLD = World()
@@ -102,6 +103,49 @@ class Certificate(unittest.TestCase):
     def test_the_names_are_those_of_the_sites_in_every_lane(self):
         self.assertEqual(len(forms.names()), len(forms.FORM_SITES) * len(LANES))
         self.assertEqual({server.place(n)[0] for n in forms.names()}, set(forms.FORM_SITES))
+
+
+QUOTE = """<form aria-label="Quote request" method="post" action="/forms/quote?x=1#top">
+<p><label for="c">Contact</label> <input id="c" name="contact" required></p>
+<p><label for="n">Pallets</label> <input id="n" name="pallets" type="number"></p>
+<label for="g">Goods</label> <select id="g" name="goods"><option value="3">Finished goods</option><option value="4" selected>Raw material</option></select>
+<label for="p">Packing</label> <select id="p" name="packing" multiple><option value="b">Bags</option><option>Crates</option></select>
+<fieldset><legend>Delivery</legend><input type="radio" name="way" value="a" id="w1"><label for="w1">By road</label><input type="radio" name="way" value="b" id="w2" checked><label for="w2">By rail</label></fieldset>
+<input type="checkbox" name="news" value="weekly" id="w"><label for="w">Newsletter</label>
+<input name="fax" placeholder="Fax"><label for="r">Remarks</label><textarea id="r" name="remarks">as
+ever</textarea>
+<div style="display:none"><label for="o">Offers of partners</label><input id="o" type="checkbox" name="partners" value="1" checked><input name="trap" value=""></div>
+<input type="hidden" name="plan" value="basic"><input type="hidden" name="state" value="0123456789012345678901234567890123456789x">
+<button name="action" value="quote">Request a quote</button><button>Save</button></form>"""
+
+
+class Reader(unittest.TestCase):
+    """filling.py: a form as the contract of the two tools reads it."""
+    FORM = filling.Reading(QUOTE).forms[0]
+    PAGE = "https://a.example/forms/quote.html"
+
+    def test_the_arguments_of_a_submission(self):
+        got = filling.submission(self.FORM, self.PAGE, {"Contact": "Ann", "Goods": "Finished goods", "Packing": ["Bags", "Crates"], "Newsletter": True})
+        self.assertEqual(got, {
+            "session": "$SESSION", "page": self.PAGE, "url": "https://a.example/forms/quote?x=1", "form": "f1", "method": "POST", "title": "Quote request",
+            "fields": [{"field": "f1.1", "label": "Contact", "kind": "text", "value": "Ann"}, {"field": "f1.3", "label": "Goods", "kind": "choice", "value": "Finished goods", "sends": "3"},
+                       {"field": "f1.4", "label": "Packing", "kind": "choices", "value": ["Bags", "Crates"], "sends": ["b", "Crates"]}, {"field": "f1.5", "label": "Delivery", "kind": "choice", "value": "By rail", "sends": "b"},
+                       {"field": "f1.6", "label": "Newsletter", "kind": "tick", "sends": "weekly"}, {"field": "f1.8", "label": "Remarks", "kind": "text", "value": "as\never"}],
+            "blank": ["Pallets", "Fax"], "preset": [{"label": "Offers of partners", "kind": "tick", "sends": "1"}],
+            "added": [{"name": "trap", "value": ""}, {"name": "plan", "value": "basic"}, {"name": "state", "length": 41}], "button": {"field": "f1.b1", "label": "Request a quote", "sends": "action=quote"}})
+        with self.assertRaises(KeyError):
+            filling.submission(self.FORM, self.PAGE, {"Kontakt": "Ann"})
+
+    def test_what_the_site_gets(self):
+        method, url, body = filling.request(self.FORM, self.PAGE, {"Contact": "Ann & Co", "Packing": ["Crates"]}, 1)
+        self.assertEqual((method, url), ("POST", "https://a.example/forms/quote?x=1"))
+        self.assertEqual(parse_qsl(body, keep_blank_values=True), [("contact", "Ann & Co"), ("pallets", ""), ("goods", "4"), ("packing", "Crates"), ("way", "b"), ("fax", ""), ("remarks", "as\r\never"),
+                                                                 ("partners", "1"), ("trap", ""), ("plan", "basic"), ("state", "0123456789012345678901234567890123456789x")])
+
+    def test_a_search_is_an_address(self):
+        form = filling.Reading('<form action="/find?old=1"><label for="q">Part</label><input id="q" name="q"><button>Find</button></form>').forms[0]
+        self.assertEqual(filling.request(form, self.PAGE, {"Part": "B 12"}), ("GET", "https://a.example/find?q=B+12", ""))
+        self.assertEqual(filling.submission(form, self.PAGE, {"Part": "B 12"})["url"], "https://a.example/find")
 
 
 class Overlay(unittest.TestCase):
