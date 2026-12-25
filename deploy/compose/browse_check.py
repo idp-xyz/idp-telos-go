@@ -677,8 +677,8 @@ def br2_after(run1, thread1, run2, thread2):
 
 # ---------------------------------------------------------------------------------------------------------------------- PATH BR3: the agent fills a form in, and sends it when bob has confirmed exactly that
 FORMS = {**KNOWS, 'tools': {'gateway': 'edge', 'allow': TOOLS + ['browser__browser_form', 'browser__browser_submit']}}
-# the request forms of web_origin.py: under which name each field is sent, by the label the member is shown; the last two are a tick and a choice of which there may be none, and then nothing is sent
-NAMES = {'Contact': 'contact', 'Reference': 'reference', 'Pallets': 'pallets', 'Goods': 'goods', 'Remarks': 'remarks', 'Fax': 'fax', 'Offers of partners': 'partners', 'Newsletter': 'news', 'Packing': 'packing'}
+# the request forms of web_origin.py: under which name each field is sent, by the label the member is shown (of what cannot be seen, its own name); the last two are a tick and a choice of which there may be none, and then nothing is sent
+NAMES = {'Contact': 'contact', 'Reference': 'reference', 'Pallets': 'pallets', 'Goods': 'goods', 'Remarks': 'remarks', 'Fax': 'fax', 'partners': 'partners', 'Newsletter': 'news', 'Packing': 'packing'}
 FILLED = {'Contact': f'Rita Quay {R}', 'Pallets': '12', 'Goods': 'Raw material', 'Packing': ['Bags', 'Drums'], 'Newsletter': None, 'Remarks': 'Zoë has the key.\nRing twice.'}   # as the event has them: a tick has no value
 VALUES = [{'field': 'f1.1', 'value': FILLED['Contact']}, {'field': 'f1.3', 'value': '12'}, {'field': 'f1.4', 'value': 'Raw material'}, {'field': 'f1.5', 'value': '["Bags", "Drums"]'}, {'field': 'f1.6', 'value': 'true'},
           {'field': 'f1.7', 'value': FILLED['Remarks']}]
@@ -782,7 +782,7 @@ def br3():
     STEP[0] = 'BR3c'
     args = filled('c1', S, page('quote', 'c'), VALUES)
     need({f['label']: f.get('value') for f in args['fields']} == FILLED and args['method'] == 'POST' and args['url'] == f'{SITE}/forms/quote' and 'repeat' not in args, f'the form was filled in as {dump(args, 3000)}')
-    need(sorted(args['blank']) == ['Fax', 'Reference'] and [p['label'] for p in args['preset']] == ['Offers of partners'] and sorted(a['name'] for a in args['added']) == ['plan', 'state'], f'what else the form sends is {dump(args, 3000)}')
+    need(sorted(args['blank']) == ['Fax', 'Reference'] and [p['label'] for p in args['preset']] == ['partners'] and sorted(a['name'] for a in args['added']) == ['plan', 'state'], f'what else the form sends is {dump(args, 3000)}')
     seen = Seen()
     rid, c, _ = offered('c2', args)
     decide(rid, c, 'reject')
@@ -909,7 +909,7 @@ def br4_before():
                                                                   f'“Packing” Bags 实际发出 b {page_} Drums 实际发出 d {page_}', f'“Newsletter” 勾上了 实际发出 weekly {tick}'.strip(), f'“Remarks” {" ".join(FILLED["Remarks"].split())} {agent_}']
     ask = lambda *before: script([[('snapshot', {'session': args['session']})], *before, [('submit', args)]], hidden=['Raw material', 'Bags', 'Drums'])
     json.dump({'label': label, 'args': args, 'host': urllib.parse.urlparse(SITE).netloc, 'address': args['url'], 'page': args['page'],
-               'text': ['“Request a quote” 实际发出 action=quote', '留空的 1 项 “Fax”', '允许之后，会把上面的内容提交给这个网站一次，撤不回来。'], 'preset': '网页预先选好的 1 项，也会发出去： “Offers of partners” 勾上了 实际发出 1',
+               'text': ['“Request a quote” 实际发出 action=quote', '留空的 1 项 “Fax”', '允许之后，会把上面的内容提交给这个网站一次，撤不回来。'], 'preset': '网页预先选好的 1 项，也会发出去： “partners” 勾上了 实际发出 1',
                'added': ['另外还会发出去 2 项。', '“plan” = basic', '“state”（64 个字符，没有显示）'],
                'refuse': {'message': ask(), 'count': '会发出去 7 项：', 'fields': words('你在对话里写过', '你在对话里写过', '太短，看不出来历', '网页上有', '智能体写的', '')},
                'allow': {'message': ask([SEARCH]), 'count': '会发出去 7 项，其中 6 项请当心：', 'warning': '这次运行读过内部数据。下面每一项都会发给这个网站，看清楚再允许。', 'figure': RECEIVED,
