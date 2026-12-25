@@ -245,7 +245,7 @@ paths:
     budgetSeconds: 240
     script: deploy/compose/path_br3.sh
     files: [deploy/compose/browse_check.py, deploy/compose/browse_config.sh, deploy/compose/web_origin.py]
-    notes: the agent fills in a web form and submits it once bob has confirmed exactly that (docs/adr/browser-forms-design.md 7), on the https test site. The budgets are estimates, after BR1 (its steps have not met a session manager with the two form tools yet). Its agent stays; its conversations and sessions do not. It sends four forms, of the twenty a member has a day
+    notes: the agent fills in a web form and submits it once bob has confirmed exactly that (docs/adr/browser-forms-design.md 7), on the https test site. It took 77 s on 2026-12-25; the budget on kind is an estimate. Its agent stays; its conversations and sessions do not. It sends four forms, of the twenty a member has a day
   - id: BR4
     pass: [BR4a, BR4b]
     components: [idp-browser, idp-host, idp-mcp, idp-workspace]
@@ -255,7 +255,7 @@ paths:
     budgetSeconds: 120
     script: deploy/compose/path_br4.sh
     files: [deploy/compose/browser_form.mjs, deploy/compose/browser_lib.mjs, deploy/compose/browse_check.py, deploy/compose/browse_config.sh, deploy/compose/web_origin.py]
-    notes: the card on which a member allows the form a browser tool submits (idp-workspace D110 to D117), in Chromium. Needs playwright-core of idp-workspace, as BR2. The budget is an estimate
+    notes: the card on which a member allows the form a browser tool submits (idp-workspace D110 to D117), in Chromium. Needs playwright-core of idp-workspace, as BR2. It took 12 s on 2026-12-25
   - id: O
     pass: [O0, O1, O1b, O2, O3, O4, O4c, O5, O6, O7, O8, O9, O10b, O10c, O10d]
     components: [idp-mcp-bridge, idp-workspace, idp-host, idp-mcp]
