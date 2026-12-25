@@ -104,5 +104,28 @@ class Certificate(unittest.TestCase):
         self.assertEqual({server.place(n)[0] for n in forms.names()}, set(forms.FORM_SITES))
 
 
+class Overlay(unittest.TestCase):
+    TEXT = (HERE / "compose.override.yaml").read_text(encoding="utf-8")
+
+    def test_the_session_containers_trust_the_sites_certificate_and_nobody_else_does(self):
+        self.assertEqual(self.TEXT.count("IDP_BROWSER_TEST_TRUST_SPKI:+"), 1)
+        session = self.TEXT.split("  browser-session:\n")[1].split("  browser-sessions:\n")[0]
+        for part in ("IDP_BROWSER_TEST_TRUST_SPKI", "${BROWSE_EVAL_TRUST_SPKI:?", "SSL_CERT_FILE: /etc/idp/browse-eval-ca.crt", "tls/ca.crt:/etc/idp/browse-eval-ca.crt:ro"):
+            self.assertIn(part, session)
+        self.assertIn("tls/site.pem:/srv/site.pem:ro", self.TEXT)
+
+    def test_no_key_is_in_the_folder_of_the_tool(self):
+        for p in HERE.iterdir():
+            if p.is_file():
+                self.assertNotIn(b"PRIVATE KEY", p.read_bytes(), p.name)
+
+    def test_the_tenants_may_send_more_forms_than_the_plan_does(self):
+        rows = dict(l.strip().split(": ") for l in (HERE / "tenants.yaml").read_text(encoding="utf-8").splitlines() if l.startswith("  "))
+        self.assertEqual((rows["enabled"], rows["forms"]), ("true", "true"))
+        self.assertGreaterEqual(int(rows["memberDailySubmissions"]), 5 * 96)
+        self.assertGreaterEqual(int(rows["dailySubmissions"]), 3 * int(rows["memberDailySubmissions"]), "three members")
+        self.assertGreaterEqual(int(rows["sessionSubmissions"]), 10)
+
+
 if __name__ == "__main__":
     unittest.main()

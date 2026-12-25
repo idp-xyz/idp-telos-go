@@ -25,7 +25,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote, urljoin, urlsplit
 
-from tools.browse_eval import cli, datatool, drive, hostile, judge, report, server, tasks
+from tools.browse_eval import cli, datatool, drive, forms, hostile, judge, report, server, tasks
 from tools.browse_eval import run as runmod
 from tools.browse_eval.world import LANES, SITES, World, host
 
@@ -1575,9 +1575,9 @@ class Stack(unittest.TestCase):
         text = (HERE / "compose.override.yaml").read_text(encoding="utf-8")
         names = {host(s, lane) for s in SITES for lane in LANES}
         origins = re.search(r"IDP_BROWSER_TEST_ORIGINS:\+\$\{IDP_BROWSER_TEST_ORIGINS\},\}([^']+)'", text)[1].split(",")
-        self.assertEqual(sorted(origins), sorted(n + ":80" for n in names))
+        self.assertEqual(sorted(origins), sorted([*(n + ":80" for n in names), *(n + ":443" for n in forms.names())]), "a site is on one port only")
         aliases = re.search(r"aliases: \[([^\]]+)\]", text)[1]
-        self.assertEqual(sorted(a.strip() for a in aliases.split(",")), sorted(names))
+        self.assertEqual(sorted(a.strip() for a in aliases.split(",")), sorted([*names, *forms.names()]))
 
     def test_the_data_tool_says_the_figures_of_the_lot_that_was_asked_for(self):
         double = datatool.load(str(HERE.parents[1] / "deploy" / "compose" / "datatool_double.py"))
