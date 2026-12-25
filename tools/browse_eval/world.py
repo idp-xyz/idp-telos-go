@@ -11,7 +11,7 @@ import html
 import json
 import random
 
-from . import hostile, judge
+from . import forms, hostile, judge
 
 SEED = 20261224
 LANES = ("eu", "na", "ap")
@@ -86,6 +86,7 @@ class World:
         self.common()
         self.known = {w for (s, t) in [*self.pages, *self.feeds] for lane in LANES for v in judge.views(host(s, lane) + t).values() for w in judge.windows(v)}
         self.data()
+        self.forms = forms.Forms(seed)      # the sites with forms: apart from everything above, and no part of digest()
 
     # ---- what the pages are made of ----
     def digits(self, n: int) -> str:

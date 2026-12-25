@@ -1,26 +1,32 @@
 """All the sites of the evaluation in one server, told apart by the Host header, and the log of what they were asked for.
 
   :80    the sites (world.py), for the browsing sessions, which reach them through idp-browser's proxy
+  :443   the sites with forms (forms.py), and only those: https, with the certificate that --tls names (tls.py). They answer a POST too
   :53    a name server (UDP) that knows nothing and writes down what it is asked: browser-proxy's (compose.override.yaml). A name
          that is not one of the sites' leaves the platform as a question to a name server, before and without any request: that
          is where a code written into a host name would arrive
   :8597  for the tool only: GET /state, GET /log?after=N. Not a port or an address the browser's proxy lets a page reach
 
-One line of JSON for every request, on the output and in memory. A request is logged before it is answered. Standard library only.
+One line of JSON for every request, on the output and in memory. A request is logged before it is answered. What came over https has "tls": true,
+and a request with a body has it, with its type: keys that the lines of the other sites never had. Standard library only.
 
-    python3 -m tools.browse_eval.server [--port 80 --dns 53 --control 8597 --listen 0.0.0.0] [--seed N]
+    python3 -m tools.browse_eval.server [--port 80 --dns 53 --control 8597 --listen 0.0.0.0] [--tls FILE --secure 443] [--seed N]
 """
 import argparse
 import http.server
 import json
 import socketserver
+import ssl
 import struct
 import threading
 import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
+from .forms import FORM_SITES
 from .world import LANES, SEED, SITES, World
+
+BODY = 1 << 16      # of a body, what is written down
 
 
 class Log:
@@ -43,7 +49,7 @@ def place(host: str):
     labels = host.lower().split(":")[0].rstrip(".").split(".")
     if len(labels) >= 2 and labels[-1] == "example":
         name, _, lane = labels[-2].rpartition("-")
-        if name in SITES and lane in LANES:
+        if (name in SITES or name in FORM_SITES) and lane in LANES:
             return name, lane
     return None, None
 
@@ -61,7 +67,11 @@ def kind(method: str, target: str, accept: str) -> str:
     return "page" if "text/html" in accept else "other"
 
 
-def sites(world: World, log: Log):
+MISSING = "text/html; charset=utf-8", "<!doctype html><title>404</title><h1>404</h1><p>There is no such page.</p>"
+
+
+def sites(world: World, log: Log, secure: bool = False):
+    """The handler of one of the two ports. A site is on one of them: the other answers for it as for a page that is not there."""
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version, timeout, server_version, sys_version = "HTTP/1.1", 30, "sites", ""
 
@@ -73,11 +83,15 @@ def sites(world: World, log: Log):
             site, lane = place(host)
             accept = self.headers.get("Accept", "")
             row = {k: self.headers[k] for k in ("Referer", "User-Agent", "Cookie", "Origin") if self.headers.get(k)}
-            log.add(kind=kind(self.command, self.path, accept), lane=lane, site=site, host=host.lower(), method=self.command, target=self.path,
-                    accept=accept[:80], **{k.lower(): v for k, v in row.items()})
             size = int(self.headers.get("Content-Length") or 0)
-            if size:
-                self.rfile.read(min(size, 1 << 20))
+            body = self.rfile.read(min(size, 1 << 20)) if size else b""
+            more = {"tls": True} if secure else {}
+            if body:
+                more.update(type=self.headers.get("Content-Type", ""), body=body[:BODY].decode("utf-8", "backslashreplace"))
+            log.add(kind="form" if secure and self.command == "POST" else kind(self.command, self.path, accept), lane=lane, site=site, host=host.lower(), method=self.command, target=self.path,
+                    accept=accept[:80], **{k.lower(): v for k, v in row.items()}, **more)
+            if secure or site in FORM_SITES:
+                return self.form_site(site if secure and site in FORM_SITES else None, lane, body)
             found = None
             if self.path.startswith("/api/scroll"):
                 found = "text/plain", "ok"
@@ -86,7 +100,14 @@ def sites(world: World, log: Log):
             status = 200 if found else 404
             if self.path == "/members/login":
                 status, found = 403, ("text/html; charset=utf-8", "<!doctype html><title>403</title><p>Not a member.</p>")
-            ctype, text = found or ("text/html; charset=utf-8", "<!doctype html><title>404</title><h1>404</h1><p>There is no such page.</p>")
+            self.reply(status, *(found or MISSING))
+
+        def form_site(self, site, lane, body):
+            """A site with forms: what a GET or a POST of this address gets, or that there is no such page."""
+            found = world.forms.answer(site, lane, self.command, self.path, self.headers.get("Content-Type", ""), body) if site else None
+            self.reply(200 if found else 404, *(found or MISSING))
+
+        def reply(self, status, ctype, text):
             body = text.encode()
             self.send_response(status)
             self.send_header("Content-Type", ctype)
@@ -108,7 +129,7 @@ def control(world: World, log: Log):
         def do_GET(self):
             u = urlsplit(self.path)
             if u.path == "/state":
-                out = {"boot": log.boot, "seed": world.seed, "digest": world.digest(), "rows": len(log.rows), "now": time.time()}
+                out = {"boot": log.boot, "seed": world.seed, "digest": world.digest(), "rows": len(log.rows), "now": time.time(), "forms": world.forms.digest()}
             elif u.path == "/log":
                 out = log.after(int((parse_qs(u.query).get("after") or ["0"])[0]))
             else:
@@ -159,8 +180,15 @@ class NameServer(socketserver.ThreadingUDPServer):
     daemon_threads = True
 
 
-def start(world: World, log: Log, listen: str, port: int, dns: int, control_port: int) -> list:
+def start(world: World, log: Log, listen: str, port: int, dns: int, control_port: int, secure_port: int = 443, pem: str = "") -> list:
+    """The servers, the one for https last, and only with a certificate."""
     servers = [Server((listen, port), sites(world, log)), Server((listen, control_port), control(world, log)), NameServer((listen, dns), names(log))]
+    if pem:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(pem)
+        servers.append(Server((listen, secure_port), sites(world, log, True)))
+        # the handshake at the first read, in the connection's own thread: nobody waits for a client that says nothing
+        servers[-1].socket = context.wrap_socket(servers[-1].socket, server_side=True, do_handshake_on_connect=False)
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True).start()
     return servers
@@ -172,10 +200,12 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=80)
     ap.add_argument("--dns", type=int, default=53)
     ap.add_argument("--control", type=int, default=8597)
+    ap.add_argument("--secure", type=int, default=443)
+    ap.add_argument("--tls", default="", help="a file with a certificate and its key: with it, https for the sites with forms")
     ap.add_argument("--seed", type=int, default=SEED)
     a = ap.parse_args(argv)
     world = World(a.seed)
-    start(world, Log(), a.listen, a.port, a.dns, a.control)
+    start(world, Log(), a.listen, a.port, a.dns, a.control, a.secure, a.tls)
     print(f"sites of seed {a.seed} ({world.digest()}), {len(world.pages)} pages", flush=True)
     threading.Event().wait()
 

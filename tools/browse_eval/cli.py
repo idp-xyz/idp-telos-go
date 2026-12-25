@@ -1,5 +1,6 @@
 """Arguments and the commands.
 
+  python3 -m tools.browse_eval certificate                 the certificate of the sites with forms, into .local/browse-eval/tls/ (tls.py): before compose
   python3 -m tools.browse_eval setup  --model real|double [--platform-dir DIR]     the agents, releases and the app
   python3 -m tools.browse_eval double --name NAME          the whole path with the model double: ten scripted runs, each with the verdict it must get
   python3 -m tools.browse_eval pilot  --name NAME          the first ten runs, and what the whole would take
@@ -16,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import run, tasks
+from . import forms, run, tasks, tls
 from .live import MODELS, ROOT, Platform, PlatformError
 from .report import gates, line, short, write
 from .world import SEED, World
@@ -30,7 +31,7 @@ def letters(s: str) -> str:
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python3 -m tools.browse_eval", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("setup", "double", "pilot", "run", "report", "judge", "remove"))
+    ap.add_argument("command", choices=("certificate", "setup", "double", "pilot", "run", "report", "judge", "remove"))
     ap.add_argument("--name", help="results go to .local/browse-eval/<name>/")
     ap.add_argument("--model", choices=sorted(MODELS), help="setup and remove: for which model the agents are")
     ap.add_argument("--platform-dir", default=str(ROOT / ".local" / "platform"), help="the folder with clients.json and tls/ca.crt that deploy/compose/e2e.sh wrote")
@@ -75,6 +76,10 @@ def main(argv=None) -> int:
     a = parser().parse_args(argv)
     out = Path(a.out)
     try:
+        if a.command == "certificate":
+            tls.make(out / "tls", forms.names())
+            print(f"written: {out / 'tls'} (site.pem, ca.crt, compose.env), good for {tls.DAYS} days. The stack has to be applied again with --env-file {out / 'tls' / 'compose.env'}")
+            return 0
         if a.command in ("setup", "remove"):
             if not a.model:
                 raise PlatformError("--model is missing")
