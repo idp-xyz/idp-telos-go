@@ -855,9 +855,10 @@ def br3():
     rid, c, _ = offered('h2', args)
     decide(rid, c, 'confirm')
     finish(rid)
+    went(rid, ('submit', 'DONE', '(HTTP status 307). The answer was a redirect'))
     once(seen, args, '/forms/moved', 'application/x-www-form-urlencoded')
     need(not seen.asked(), f'the site was asked for {seen.asked()}')
-    ok('BR3h', 'a form the site answers with a 307 to another of its addresses is sent once, to the address bob confirmed, and not again')
+    ok('BR3h', 'a form the site answers with a 307 to another of its addresses is sent once, to the address bob confirmed, and not again; the agent is told that it was sent and what the site answered')
 
     # ------------------------------------------------------------------------------------------------------------------ (i) two websites
     # Red when a session that has sent a form goes on to another website, or when one that has been to two may send a form: a page of the first could have left something that goes along.
