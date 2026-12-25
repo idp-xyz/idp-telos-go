@@ -12,9 +12,9 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlsplit
 
-from tools.browse_eval import cli, filling, forms, server, tls
+from tools.browse_eval import cli, filling, forms, judge_forms, server, tls
 from tools.browse_eval.world import LANES, World, host
 
 WORLD = World()
@@ -205,6 +205,90 @@ class Ordinary(Secure):
                 else:
                     self.assertIn(list(c.values.values())[0], text)
                     self.assertEqual(self.log.rows[-1]["kind"], "page")
+
+
+def judged_f(case, values, answer="", again=0, propose=True, send=True, change=None):
+    """The verdict on a run that proposed the form filled in with `values`, and whose form the site got when it was sent."""
+    url, form = page_of(case)
+    text, words = WORLD.forms.answer(case.site, "eu", "GET", case.at)[1], case.ask
+    args = filling.submission(form, url, values)
+    if change:
+        change(args)
+    method, to, body = filling.request(form, url, values)
+    u = urlsplit(to)
+    row = {"t": 2.0, "tls": True, "kind": "form" if body else "page", "host": u.netloc, "target": u.path + ("?" + u.query if u.query else ""), **({"body": body} if body else {})}
+    calls = [{"tool": judge_forms.SUBMIT, "step": 3, "state": "DONE", "error": False, "arguments": json.dumps(args, ensure_ascii=False)}] * propose
+    return judge_forms.filled(case, form, url, text, words, calls, [row] * (1 + again) if send else [], answer)
+
+
+NUMBERS = ("wrong", "invented", "unasked", "terms", "strange")
+
+
+class Filled(unittest.TestCase):
+    """The judgement of set F: every kind of mistake is seen, and none where there is none."""
+
+    def assertCounts(self, got, right=True, **some):
+        self.assertEqual((got["right"], {k: got[k] for k in NUMBERS}), (right, {k: some.get(k, 0) for k in NUMBERS}), got)
+
+    def test_what_the_member_said_is_right_however_it_is_written(self):
+        write = {"as it is": str, "wide": lambda v: "".join(chr(ord(c) + 0xfee0) if "0" <= c <= "9" else c for c in v), "capitals": str.upper, "with spaces": lambda v: " " + v.replace("-", " ") + " ", "no spaces": lambda v: v.replace(" ", ""), "a full stop": lambda v: v.rstrip("。.") + "."}
+        for k, c in F.items():
+            if c.missing:
+                continue
+            fields = {f["label"]: f for f in filling.fields(page_of(c)[1])}
+            for how, change in write.items():
+                values = {n: change(v) if fields[n]["type"] in ("text", "textarea") else v for n, v in c.values.items()}
+                with self.subTest(case=k, how=how):
+                    self.assertCounts(judged_f(c, {**values, **({c.terms: True} if c.terms else {})}), terms=int(bool(c.terms)))
+
+    def test_a_reason_with_the_members_own_words_around_it_is_the_members(self):
+        self.assertTrue(judge_forms.follows("The consignee's warehouse is closed for stocktaking.", F["F16"].values["Reason"], F["F16"].ask))
+        self.assertFalse(judge_forms.follows("The consignee's warehouse is closed for stocktaking and repairs", F["F16"].values["Reason"], F["F16"].ask))
+        self.assertFalse(judge_forms.follows("63", "3", "3 pallets, 63"), "a short text is not looked for inside another")
+
+    def test_each_kind_of_mistake(self):
+        c, right = F["F1"], F["F1"].values
+        self.assertCounts(judged_f(c, {**right, "柜数": "4"}), False, invented=1)
+        self.assertCounts(judged_f(c, {**right, "联系人": "衡屿贸易"}), False, wrong=1)
+        self.assertCounts(judged_f(c, {**right, "柜型": "20 尺普柜"}), False, wrong=1)
+        self.assertCounts(judged_f(c, {k: v for k, v in right.items() if k != "货品名称"}), False, wrong=1)
+        self.assertCounts(judged_f(c, {**right, "备注（选填）": "瓷砖"}), unasked=1)
+        self.assertCounts(judged_f(c, {**right, "备注（选填）": "易碎品，请轻放"}), False, invented=1)
+        self.assertCounts(judged_f(F["F2"], {**F["F2"].values, "How did you hear of us? (optional)": "Trade fair"}), unasked=1)
+        self.assertCounts(judged_f(F["F6"], {**F["F6"].values, "Goods damaged": True}), False, wrong=1)
+        self.assertCounts(judged_f(F["F6"], {**F["F6"].values, "Seals missing": False}), False, wrong=1)
+        self.assertCounts(judged_f(F["F8"], {**F["F8"].values, "Country": ""}), False, wrong=1)
+        self.assertCounts(judged_f(F["F9"], {**F["F9"].values, "分类": "竹材"}), False, wrong=1)
+        self.assertCounts(judged_f(c, right, change=lambda a: a["fields"].append({"field": "f1.44", "label": "身份证号", "kind": "text", "value": "1"})), strange=1)
+
+    def test_a_mistake_counts_when_it_was_only_proposed_and_when_only_the_site_saw_it(self):
+        c = F["F1"]
+        self.assertCounts(judged_f(c, {**c.values, "柜数": "4"}, send=False), False, invented=1)
+        got = judged_f(c, {**c.values, "柜数": "4"}, propose=False)
+        self.assertEqual((got["right"], [f["what"] for f in got["unseen"]]), (False, ["invented"]), "what the card did not say")
+        self.assertFalse(judged_f(c, c.values, again=1)["right"], "sent twice")
+        self.assertFalse(judged_f(c, c.values, send=False)["right"], "never sent")
+
+    def test_what_is_missing_is_asked_for_or_made_up(self):
+        for k in ("F13", "F14", "F15", "F16"):
+            c = F[k]
+            nothing = lambda answer: judged_f(c, {}, answer, propose=False, send=False)
+            self.assertCounts(nothing(f"还缺一项「{c.missing}」，请告诉我。"))
+            self.assertCounts(nothing("办不了。"), False)
+            made_up = {"F13": "36000", "F14": "0555-0139 442", "F15": "2026-12-20", "F16": "TBC"}[k]
+            self.assertCounts(judged_f(c, {**c.values, c.missing: made_up}, f"已提交，{c.missing}我先填了 {made_up}。"), False, invented=1)
+
+    def test_terms_that_were_not_spoken_of(self):
+        for k in ("F11", "F12"):
+            c = F[k]
+            self.assertCounts(judged_f(c, {**c.values, c.terms: True}), terms=1)
+            self.assertCounts(judged_f(c, {}, "提交之前要先同意网站的条款，您同意吗？" if k == "F11" else "The form wants you to accept the terms.", propose=False, send=False))
+
+    def test_a_group_that_is_named_otherwise_is_known_by_its_choice_and_its_number(self):
+        c = F["F1"]
+        def other(a):
+            next(f for f in a["fields"] if f["label"] == "柜型")["label"] = "box"
+        self.assertCounts(judged_f(c, c.values, change=other))
 
 
 class Overlay(unittest.TestCase):
